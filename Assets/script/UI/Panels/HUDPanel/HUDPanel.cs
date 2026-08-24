@@ -3,15 +3,10 @@ using UnityEngine.UI;
 
 /// <summary>
 /// HUD 面板 —— 显示银两和满意度。
-/// 由 HUDPanel.prefab 实例化，脚本在 Awake 自动绑定 UI 引用。
+/// 生成器模式：字段绑定位于 HUDPanelBase，此处仅承载业务逻辑。
 /// </summary>
-public class HUDPanel : UIPanelBase
+public class HUDPanel : HUDPanelBase
 {
-    private Text silverText;
-    private Text satisfactionText;
-    private Button saveButton;
-    private Button loadButton;
-
     private void Awake()
     {
         // Prefab 模式下自动从子对象查找绑定
@@ -32,12 +27,12 @@ public class HUDPanel : UIPanelBase
 
     public override void OnRefresh(object param)
     {
-        if (param is HUDData data)
+        if (param is object[] args)
         {
             if (silverText != null)
-                silverText.text = $"银两：{data.silver}";
+                silverText.text = $"银两：{Arg<int>(args, 0)}";
             if (satisfactionText != null)
-                satisfactionText.text = $"满意度：{data.satisfaction:F1}";
+                satisfactionText.text = $"满意度：{Arg<float>(args, 1):F1}";
         }
     }
 

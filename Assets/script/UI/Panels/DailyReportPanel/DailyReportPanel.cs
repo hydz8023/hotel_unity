@@ -3,17 +3,10 @@ using UnityEngine.UI;
 
 /// <summary>
 /// 每日结算面板 —— 显示当日收支与满意度。
-/// 由 DailyReportPanel.prefab 实例化，脚本在 Awake 自动绑定 UI 引用。
+/// 生成器模式：字段绑定位于 DailyReportPanelBase，此处仅承载业务逻辑。
 /// </summary>
-public class DailyReportPanel : UIPanelBase
+public class DailyReportPanel : DailyReportPanelBase
 {
-    private Text titleText;
-    private Text incomeText;
-    private Text expenseText;
-    private Text profitText;
-    private Text satisfactionText;
-    private Button closeButton;
-
     private void Awake()
     {
         if (titleText == null)
@@ -35,18 +28,21 @@ public class DailyReportPanel : UIPanelBase
 
     public override void OnRefresh(object param)
     {
-        if (param is DailyReportData data)
+        if (param is object[] args)
         {
+            int income = Arg<int>(args, 1);
+            int expense = Arg<int>(args, 2);
+
             if (titleText != null)
-                titleText.text = $"第 {data.day} 日结算";
+                titleText.text = $"第 {Arg<int>(args, 0)} 日结算";
             if (incomeText != null)
-                incomeText.text = $"收入：{data.income}";
+                incomeText.text = $"收入：{income}";
             if (expenseText != null)
-                expenseText.text = $"支出：{data.expense}";
+                expenseText.text = $"支出：{expense}";
             if (profitText != null)
-                profitText.text = $"盈亏：{data.profit}";
+                profitText.text = $"盈亏：{income - expense}";
             if (satisfactionText != null)
-                satisfactionText.text = $"满意度：{data.satisfaction:F1}";
+                satisfactionText.text = $"满意度：{Arg<float>(args, 3):F1}";
         }
     }
 

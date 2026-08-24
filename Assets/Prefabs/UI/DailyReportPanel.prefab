@@ -373,6 +373,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b8f77d8d3f099b343b871f12b25aee9a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  closeButton: {fileID: 2736246418736375187}
+  titleText: {fileID: 5150225111816558632}
+  incomeText: {fileID: 7211984462708954880}
+  expenseText: {fileID: 3997657987647478206}
+  profitText: {fileID: 6786262830751127023}
+  satisfactionText: {fileID: 6164413542041809636}
 --- !u!1 &4372458910928556976
 GameObject:
   m_ObjectHideFlags: 0

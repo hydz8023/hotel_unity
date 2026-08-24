@@ -16,10 +16,21 @@ namespace Hotel.Editor.UI
     /// UI 面板代码生成器。
     /// 选中 Assets/Prefabs/UI/ 下的预制体，自动生成 Base 类 + Concrete 类，并自动绑定引用。
     /// </summary>
+    [InitializeOnLoad]
     public static class UIPanelCodeGenerator
     {
         private const string TargetPrefabRoot = "Assets/Prefabs/UI";
         private const string OutputRoot = "Assets/script/UI/Panels";
+
+        // 待绑定任务（使用 SessionState，跨域重载保留，用于编译完成后自动绑定）
+        private const string PendingBindKey = "Hotel.Editor.UI.UIPanelCodeGenerator.PendingBind";
+        private const string PendingBindTimeKey = "Hotel.Editor.UI.UIPanelCodeGenerator.PendingBindTime";
+        private const float PendingBindTimeoutSeconds = 120f;
+
+        static UIPanelCodeGenerator()
+        {
+            EditorApplication.update += OnEditorUpdate;
+        }
 
         private static readonly Dictionary<Type, string> ControlPrefixMap = new Dictionary<Type, string>
         {
@@ -131,21 +142,20 @@ namespace Hotel.Editor.UI
             // 4. 生成 Concrete 类（仅首次）
             string concreteClassName = prefabName;
             string concreteFilePath = Path.Combine(outputDir, $"{concreteClassName}.cs");
+            bool concreteCreated = false;
             if (!File.Exists(concreteFilePath))
             {
                 string concreteCode = GenerateConcreteClassCode(prefabName, concreteClassName, baseClassName);
                 File.WriteAllText(concreteFilePath, concreteCode, Encoding.UTF8);
                 AssetDatabase.ImportAsset(concreteFilePath);
+                concreteCreated = true;
             }
 
-            // 5. 自动绑定引用到 Prefab（支持刷新）
-            bool bindSuccess = AutoBindComponents(prefabPath, baseClassName, controls);
-
+            // 5. 触发编译；待编译完成后由 OnEditorUpdate 自动绑定引用到 Prefab
             AssetDatabase.Refresh();
+            SchedulePendingBind(prefabPath);
 
-            string message = bindSuccess
-                ? $"生成完成！\n- {baseClassName}.cs 已更新\n- {concreteClassName}.cs {(File.Exists(concreteFilePath) ? "已存在（未覆盖）" : "已创建")}\n- 控件引用已自动绑定到预制体"
-                : $"代码已生成，但自动绑定失败。\n请手动将 {baseClassName} 挂到预制体根节点并拖拽引用。";
+            string message = $"生成完成！\n- {baseClassName}.cs 已更新\n- {concreteClassName}.cs {(concreteCreated ? "已创建" : "已存在（未覆盖）")}\n- 编译完成后将自动把 {concreteClassName} 挂到预制体并绑定控件引用。";
 
             EditorUtility.DisplayDialog("UI 面板代码生成器", message, "确定");
         }
@@ -306,26 +316,97 @@ namespace Hotel.Editor.UI
             return sb.ToString();
         }
 
-        private static bool AutoBindComponents(string prefabAssetPath, string baseClassName, List<CollectedControl> controls)
+        /// <summary>
+        /// 记录待绑定任务。生成代码会触发编译与域重载，
+        /// 绑定需在编译完成后由 OnEditorUpdate 异步执行。
+        /// </summary>
+        private static void SchedulePendingBind(string prefabPath)
         {
-            // 重新加载 prefab 进行修改
+            SessionState.SetString(PendingBindKey, prefabPath);
+            SessionState.SetString(PendingBindTimeKey, EditorApplication.timeSinceStartup.ToString("F1"));
+        }
+
+        /// <summary>
+        /// 编辑器每帧回调：检测待绑定任务，待类型就绪后执行绑定。
+        /// SessionState 跨域重载保留，[InitializeOnLoad] 会在域重载后重新订阅本回调。
+        /// </summary>
+        private static void OnEditorUpdate()
+        {
+            string pendingPath = SessionState.GetString(PendingBindKey, null);
+            if (string.IsNullOrEmpty(pendingPath))
+            {
+                return;
+            }
+
+            // 编译进行中则等待
+            if (EditorApplication.isCompiling)
+            {
+                return;
+            }
+
+            string prefabName = Path.GetFileNameWithoutExtension(pendingPath);
+
+            // 类型尚未编译就绪
+            if (FindTypeInCurrentAssembly(prefabName) == null)
+            {
+                float startTime = 0f;
+                float.TryParse(SessionState.GetString(PendingBindTimeKey, "0"), out startTime);
+                if (EditorApplication.timeSinceStartup - startTime > PendingBindTimeoutSeconds)
+                {
+                    SessionState.EraseString(PendingBindKey);
+                    SessionState.EraseString(PendingBindTimeKey);
+                    Debug.LogError($"[UIPanelCodeGenerator] 自动绑定超时：类型 {prefabName} 在 {PendingBindTimeoutSeconds} 秒内未就绪，可能存在编译错误。请检查代码后重新执行生成。");
+                }
+
+                return;
+            }
+
+            // 类型就绪，执行绑定
+            SessionState.EraseString(PendingBindKey);
+            SessionState.EraseString(PendingBindTimeKey);
+
+            bool bindSuccess = BindPanelToPrefab(pendingPath, prefabName);
+            Debug.Log(bindSuccess
+                ? $"[UIPanelCodeGenerator] 已将 {prefabName} 挂载到预制体并绑定控件引用。"
+                : $"[UIPanelCodeGenerator] {prefabName} 自动绑定失败，请手动挂载并拖拽引用。");
+        }
+
+        /// <summary>
+        /// 加载预制体，挂载 Concrete 面板类（Base 为 abstract，无法 AddComponent）并绑定控件引用。
+        /// 控件在绑定阶段重新收集，避免域重载后引用失效。
+        /// </summary>
+        private static bool BindPanelToPrefab(string prefabAssetPath, string panelClassName)
+        {
             GameObject prefabRoot = PrefabUtility.LoadPrefabContents(prefabAssetPath);
             if (prefabRoot == null) return false;
 
             try
             {
-                // 查找 Base 类类型
-                Type baseType = FindTypeInCurrentAssembly(baseClassName);
-                if (baseType == null)
+                List<CollectedControl> controls = CollectControls(prefabRoot);
+
+                Type panelType = FindTypeInCurrentAssembly(panelClassName);
+                if (panelType == null)
                 {
-                    Debug.LogWarning($"[UIPanelCodeGenerator] 无法找到类型 {baseClassName}，跳过自动绑定。请手动挂载。");
+                    Debug.LogWarning($"[UIPanelCodeGenerator] 无法找到类型 {panelClassName}，跳过自动绑定。请手动挂载。");
                     return false;
                 }
 
-                Component existing = prefabRoot.GetComponent(baseType);
+                if (panelType.IsAbstract)
+                {
+                    Debug.LogWarning($"[UIPanelCodeGenerator] 类型 {panelClassName} 为抽象类，无法挂载到预制体。请改用具体面板类。");
+                    return false;
+                }
+
+                Component existing = prefabRoot.GetComponent(panelType);
                 if (existing == null)
                 {
-                    existing = prefabRoot.AddComponent(baseType);
+                    existing = prefabRoot.AddComponent(panelType);
+                }
+
+                if (existing == null)
+                {
+                    Debug.LogWarning($"[UIPanelCodeGenerator] 无法将 {panelClassName} 挂载到预制体。请手动挂载。");
+                    return false;
                 }
 
                 SerializedObject so = new SerializedObject(existing);
@@ -337,8 +418,6 @@ namespace Hotel.Editor.UI
                     SerializedProperty prop = so.FindProperty(ctrl.FieldName);
                     if (prop == null) continue;
 
-                    // ctrl.Component 是从临时加载的 prefabRoot 里拿到的，需要找到对应路径上的组件
-                    // 这里直接用 GameObject 名字 + 类型重新查找更可靠
                     Component targetComp = FindComponentByNameAndType(prefabRoot, ctrl.GameObjectName, ctrl.FieldType);
                     if (targetComp != null)
                     {

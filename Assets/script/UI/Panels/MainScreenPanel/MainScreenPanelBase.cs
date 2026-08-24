@@ -9,5 +9,9 @@ using TMPro;
 /// </summary>
 public abstract class MainScreenPanelBase : UIPanelBase
 {
+    [SerializeField] protected RectTransform bottomRectTransform;
     [SerializeField] protected Button button;
+    [SerializeField] protected RectTransform leftRectTransform;
+    [SerializeField] protected RectTransform rightRectTransform;
+    [SerializeField] protected RectTransform topRectTransform;
 }

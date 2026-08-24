@@ -22,19 +22,17 @@ public class UIDemoController : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.F1))
         {
-            UIManager.Instance.Refresh(UIManager.PanelHUD, new HUDData(demoSilver, demoSatisfaction));
+            UIManager.Instance.Refresh<HUDPanel>(demoSilver, demoSatisfaction);
         }
 
         if (Input.GetKeyDown(KeyCode.F2))
         {
-            UIManager.ShowPanel(
-                UIManager.PanelDailyReport,
-                new DailyReportData(demoDay, demoIncome, demoExpense, demoSatisfaction));
+            UIManager.ShowPanel<DailyReportPanel>(demoDay, demoIncome, demoExpense, demoSatisfaction);
         }
 
         if (Input.GetKeyDown(KeyCode.B))
         {
-            UIManager.ShowPanel(UIManager.PanelShop);
+            UIManager.ShowPanel<ShopPanel>();
         }
     }
 }

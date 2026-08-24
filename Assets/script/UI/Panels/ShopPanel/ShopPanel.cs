@@ -1,22 +1,17 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
 /// 商店面板：列出家具商品，点击购买扣银两后进入放置预览。
 /// 依赖 PlayerWallet 扣款、PlacementPreview 进入放置。
-/// 由 ShopPanel.prefab 实例化，脚本在 Awake 自动绑定 UI 引用。
+/// 由 ShopPanel.prefab 实例化，字段由 ShopPanelBase 绑定，Awake 自动回退查找 UI 引用。
 /// </summary>
-public class ShopPanel : UIPanelBase
+public class ShopPanel : ShopPanelBase
 {
     [Header("数据（可留空，运行时回退查找）")]
     [SerializeField] private FurnitureDatabase database;
     [SerializeField] private PlacementPreview placementPreview;
-
-    private Text silverText;
-    private Text messageText;
-    private Button closeButton;
-    private RectTransform content;
 
     private PlayerWallet wallet;
     private readonly List<GameObject> itemInstances = new List<GameObject>();
@@ -24,19 +19,31 @@ public class ShopPanel : UIPanelBase
     private void Awake()
     {
         // Prefab 模式下自动从子对象（含深层）查找绑定
-        if (silverText == null)
-            silverText = FindRecursive(transform, "SilverText")?.GetComponent<Text>();
-        if (messageText == null)
-            messageText = FindRecursive(transform, "MessageText")?.GetComponent<Text>();
-        if (closeButton == null)
-            closeButton = FindRecursive(transform, "CloseButton")?.GetComponent<Button>();
-        if (content == null)
-            content = FindRecursive(transform, "Content")?.GetComponent<RectTransform>();
+        // if (closeButton == null)
+        //     closeButton = FindRecursive(transform, "CloseButton")?.GetComponent<Button>();
+        // if (messageText == null)
+        //     messageText = FindRecursive(transform, "MessageText")?.GetComponent<Text>();
+        // if (moneyText == null)
+        // {
+        //     moneyText = FindRecursive(transform, "MoneyText")?.GetComponent<Text>();
+        //     if (moneyText == null)
+        //         moneyText = FindRecursive(transform, "SilverText")?.GetComponent<Text>();
+        // }
+        // if (viewScrollRect == null)
+        //     viewScrollRect = FindRecursive(transform, "Content")?.GetComponentInParent<ScrollRect>();
 
         BindCloseButton();
     }
 
     public override void OnShow(object param)
+    {
+        BindCloseButton();
+        ResolveDependencies();
+        RefreshWalletDisplay();
+        RebuildItems();
+    }
+
+    public override void OnRefresh(object param)
     {
         ResolveDependencies();
         RefreshWalletDisplay();
@@ -45,18 +52,19 @@ public class ShopPanel : UIPanelBase
 
     public override void OnClose()
     {
+        UnbindCloseButton();
         ClearItems();
     }
 
     private void BindCloseButton()
     {
-        if (closeButton == null)
-        {
-            return;
-        }
 
-        closeButton.onClick.RemoveAllListeners();
         closeButton.onClick.AddListener(OnCloseClicked);
+    }
+
+    private void UnbindCloseButton()
+    {
+        closeButton.onClick.RemoveAllListeners();
     }
 
     private void ResolveDependencies()
@@ -73,8 +81,16 @@ public class ShopPanel : UIPanelBase
 
     private void RefreshWalletDisplay()
     {
-        if (silverText != null)
-            silverText.text = $"银两：{(wallet != null ? wallet.Silver : 0)}";
+        if (moneyText != null)
+            moneyText.text = $"银两：{(wallet != null ? wallet.Silver : 0)}";
+    }
+
+    private RectTransform ResolveContent()
+    {
+        if (viewScrollRect != null && viewScrollRect.content != null)
+            return viewScrollRect.content;
+
+        return (RectTransform)transform;
     }
 
     private void RebuildItems()
@@ -104,6 +120,8 @@ public class ShopPanel : UIPanelBase
 
     private void CreateItem(FurnitureData furniture)
     {
+        RectTransform content = ResolveContent();
+
         // 条目根：Image 背景 + Button
         GameObject item = new GameObject("Item_" + furniture.furnitureId,
             typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));

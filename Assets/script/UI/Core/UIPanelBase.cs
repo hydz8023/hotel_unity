@@ -18,6 +18,14 @@ public abstract class UIPanelBase : MonoBehaviour
 
     public virtual void OnRefresh(object param) { }
 
+    /// <summary>
+    /// 从 object[] 参数中按索引安全取值（越界或类型不符时返回 fallback）。
+    /// </summary>
+    protected static T Arg<T>(object[] args, int index, T fallback = default)
+    {
+        return index < args.Length && args[index] is T value ? value : fallback;
+    }
+
     protected void RequestClose()
     {
         if (UIManager.Instance != null)

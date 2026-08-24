@@ -1,22 +1,13 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-
-interface IUIPanelBase
-{
-    UIPanelBase New(string panelId);
-    string TargetPanelName();
-}
 
 /// <summary>
 /// UI 加载/关闭/缓存管理器（第一阶段：HUD + Popup 两层）。
 /// </summary>
 public class UIManager : MonoBehaviour
 {
-    public const string PanelHUD = "HUD";
-    public const string PanelDailyReport = "DailyReport";
-    public const string PanelShop = "Shop";
-
     public static UIManager Instance { get; private set; }
 
     [Header("配置")]
@@ -86,7 +77,7 @@ public class UIManager : MonoBehaviour
         if (openHudOnStart)
         {
             int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
-            Show(PanelHUD, new HUDData(silver, 0f));
+            ShowPanel<HUDPanel>(silver, 0f);
         }
     }
 
@@ -111,9 +102,53 @@ public class UIManager : MonoBehaviour
         return activePanels.TryGetValue(panelId, out UIPanelHandle handle) && handle.IsVisible;
     }
 
-    public static void ShowPanel(string panelId, object param = null)
+    public static void ShowPanel(string panelId, params object[] args)
     {
-        Instance?.Show(panelId, param);
+        Instance?.Show(panelId, args);
+    }
+
+    /// <summary>
+    /// 通过面板类型打开面板（panelId 由类名推导：去掉尾部 "Panel"）。
+    /// 例如 ShowPanel&lt;ShopPanel&gt;() 等价于 ShowPanel("Shop")。
+    /// 参数按位置传入，面板内用 Arg&lt;T&gt;(args, index) 解包。
+    /// </summary>
+    public static T ShowPanel<T>(params object[] args) where T : UIPanelBase
+    {
+        if (Instance == null)
+        {
+            return null;
+        }
+
+        return Instance.Show(ResolvePanelId(typeof(T)), args) as T;
+    }
+
+    /// <summary>
+    /// 通过 Type 打开面板（ShowPanel&lt;T&gt; 的非泛型形式）。
+    /// </summary>
+    public static UIPanelBase ShowPanel(Type panelType, params object[] args)
+    {
+        if (panelType == null)
+        {
+            Debug.LogError("ShowPanel: panelType 不能为 null。");
+            return null;
+        }
+
+        if (!typeof(UIPanelBase).IsAssignableFrom(panelType))
+        {
+            Debug.LogError($"ShowPanel: {panelType.Name} 不是 UIPanelBase 的子类。");
+            return null;
+        }
+
+        return Instance?.Show(ResolvePanelId(panelType), args);
+    }
+
+    private static string ResolvePanelId(Type panelType)
+    {
+        const string suffix = "Panel";
+        string name = panelType.Name;
+        return name.EndsWith(suffix, StringComparison.Ordinal)
+            ? name.Substring(0, name.Length - suffix.Length)
+            : name;
     }
 
     public bool HasOpenPopup()
@@ -159,14 +194,22 @@ public class UIManager : MonoBehaviour
         return handle.View;
     }
 
-    public void Refresh(string panelId, object param = null)
+    public void Refresh(string panelId, params object[] args)
     {
         if (!activePanels.TryGetValue(panelId, out UIPanelHandle handle) || handle.View == null)
         {
             return;
         }
 
-        handle.View.OnRefresh(param);
+        handle.View.OnRefresh(args);
+    }
+
+    /// <summary>
+    /// 通过面板类型刷新（panelId 由类名推导）。
+    /// </summary>
+    public void Refresh<T>(params object[] args) where T : UIPanelBase
+    {
+        Refresh(ResolvePanelId(typeof(T)), args);
     }
 
     public void Close(string panelId)
@@ -289,7 +332,7 @@ public class UIManager : MonoBehaviour
         UIPanelConfig config = ScriptableObject.CreateInstance<UIPanelConfig>();
         config.panelId = panelId;
 
-        if (panelId == PanelHUD)
+        if (panelId == ResolvePanelId(typeof(HUDPanel)))
         {
             config.layer = UILayer.HUD;
             config.cacheOnClose = true;
@@ -299,7 +342,7 @@ public class UIManager : MonoBehaviour
             return config;
         }
 
-        if (panelId == PanelDailyReport)
+        if (panelId == ResolvePanelId(typeof(DailyReportPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;
@@ -309,7 +352,7 @@ public class UIManager : MonoBehaviour
             return config;
         }
 
-        if (panelId == PanelShop)
+        if (panelId == ResolvePanelId(typeof(ShopPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;
@@ -319,7 +362,7 @@ public class UIManager : MonoBehaviour
             return config;
         }
 
-        Object.Destroy(config);
+        Destroy(config);
         return null;
     }
 

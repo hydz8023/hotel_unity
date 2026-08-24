@@ -81,6 +81,11 @@
    - 若改动网格可视化，确认 Gizmos 与格子坐标显示正常。
    - 若改动相机，确认 `WASD/QE/滚轮` 均生效，且旋转枢轴符合预期。
    - 若改动 UI，确认 Popup 打开时摆放/相机暂停，Esc 可关闭 Popup。
+7. **UI 面板代码生成规范（生成器模式）**
+   - 所有 UI 面板一律采用「预制体 + 生成器模式」：`XxxPanelBase`（`[SerializeField]` 字段）+ `XxxPanel`（业务逻辑，继承 Base）。禁止再写单文件直接继承 `UIPanelBase`、在 `Awake` 里手写 `FindRecursive` 绑定字段。
+   - 新增面板固定流程：**先创建预制体** `Assets/Prefabs/UI/<Name>.prefab`，子节点按生成器前缀命名（`btn_`/`img_`/`raw_`/`txt_`/`sld_`/`tog_`/`dd_`/`input_`/`scroll_`/`tra_`）；然后在 Project 视图选中该预制体 → 右键 `Assets/生成UIPanel代码`（即 `UIPanelCodeGenerator.ValidateGenerateMenu` 校验的菜单项），生成 `Assets/script/UI/Panels/<Name>/<Name>Base.cs` + `<Name>.cs` 并自动绑定引用。
+   - 生成后在 `<Name>.cs` 中编写 `OnShow` / `OnRefresh` / `OnClose` 业务逻辑；同步在 `UIManager` 增加 `PanelXxx` 常量、`CreateBuiltinConfig` 分支与 prefab 字段。
+   - 旧单文件面板迁移到生成器模式时，保留原 `.meta`（GUID）不变，避免 prefab 脚本引用失效。
 
 ## 后续可选重构建议
 
