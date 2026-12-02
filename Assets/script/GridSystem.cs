@@ -1,7 +1,25 @@
+using System.Collections.Generic;
 using UnityEngine;
 #if UNITY_EDITOR
-using UnityEditor;
+using UnityEditor;   // OnDrawGizmos 里的 EditorStyles / Handles，仅编辑器编译
 #endif
+
+/// <summary>
+/// 一条占用登记：某件家具所在的世界坐标与占地 footprint。
+/// 占用表由调用方提供完整列表整表重建，不做增量增删，避免「忘记配对释放」导致占用残留。
+/// </summary>
+public struct GridOccupancy
+{
+    public Vector3 position;
+    public Vector2Int size;
+
+    public GridOccupancy(Vector3 position, Vector2Int size)
+    {
+        this.position = position;
+        this.size = size;
+    }
+}
+
 //网格吸附系统
 public class GridSystem : MonoBehaviour
 {
@@ -9,7 +27,9 @@ public class GridSystem : MonoBehaviour
     public float cellSize = 1f;        // 格子大小
     public Vector2 gridOrigin = Vector2.zero;  // 网格原点
     public Vector2Int gridSize = new Vector2Int(20, 20);  // 网格范围
-    
+    [Tooltip("入口所在格子（左下角为 0,0），静修需求按到该格的曼哈顿距离判定")]
+    public Vector2Int entryCell = Vector2Int.zero;
+
     private bool[,] occupiedGrid;  // 占用标记
 
     /// <summary>
@@ -30,7 +50,7 @@ public class GridSystem : MonoBehaviour
 
     /// <summary>
     /// 惰性初始化占用数组：防止在其他脚本 Awake/Start 早于本脚本时调用
-    /// IsPositionAvailable/OccupyCells 触发空引用异常（NRE）。
+    /// IsPositionAvailable/RebuildOccupancy 触发空引用异常（NRE）。
     /// </summary>
     private void EnsureGrid()
     {
@@ -77,42 +97,198 @@ public class GridSystem : MonoBehaviour
     }
     
     /// <summary>
+    /// 从家具的基础尺寸与当前朝向算出实际 footprint。
+    /// 旋转 90°/270°（奇数个 90°）时交换长宽，这是全项目唯一的朝向换算口径。
+    /// </summary>
+    public static Vector2Int GetFootprint(Vector2Int baseSize, float rotationY)
+    {
+        int quarterTurns = Mathf.RoundToInt(Mathf.Repeat(rotationY, 360f) / 90f) % 2;
+        return quarterTurns == 1 ? new Vector2Int(baseSize.y, baseSize.x) : baseSize;
+    }
+
+    /// <summary>
     /// 检查位置是否可用
     /// </summary>
-    public bool IsPositionAvailable(Vector3 position, Vector2Int size, string ignoreInstanceId = null)
+    public bool IsPositionAvailable(Vector3 position, Vector2Int size)
+    {
+        return IsPositionAvailable(position, size, false, Vector3.zero, Vector2Int.zero);
+    }
+
+    /// <summary>
+    /// 检查位置是否可用，并把 <paramref name="ignorePosition"/>/<paramref name="ignoreSize"/> 覆盖的格子视为空闲。
+    /// 拖动家具时传入它的「原位置 + 原 footprint」：占用表里仍是它抬起前的格子，
+    /// 这块本来就该算给自己，不上抬也能得到正确结果，取消拖动时无需任何回写。
+    /// </summary>
+    public bool IsPositionAvailable(Vector3 position, Vector2Int size, Vector3 ignorePosition, Vector2Int ignoreSize)
+    {
+        return IsPositionAvailable(position, size, true, ignorePosition, ignoreSize);
+    }
+
+    private bool IsPositionAvailable(Vector3 position, Vector2Int size, bool hasIgnore, Vector3 ignorePosition, Vector2Int ignoreSize)
     {
         EnsureGrid();
         Vector2Int[] cells = GetOccupiedCells(position, size);
-        
+        Vector2Int[] ignoreCells = hasIgnore ? GetOccupiedCells(ignorePosition, ignoreSize) : null;
+
         foreach (Vector2Int cell in cells)
         {
             if (cell.x < 0 || cell.x >= gridSize.x || cell.y < 0 || cell.y >= gridSize.y)
                 return false;  // 超出边界
-                
-            if (occupiedGrid[cell.x, cell.y])
+
+            if (occupiedGrid[cell.x, cell.y] && !ContainsCell(ignoreCells, cell))
                 return false;  // 被占用
         }
-        
+
         return true;
+    }
+
+    private static bool ContainsCell(Vector2Int[] cells, Vector2Int target)
+    {
+        if (cells == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < cells.Length; i++)
+        {
+            if (cells[i] == target)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 用完整家具列表整表重建占用表。这是修改占用的唯一入口（ClearOccupancy 除外）。
+    /// 调用方（FurniturePlacer）只需保证自己的已放置列表正确，占用表是派生结果。
+    /// 返回被两件家具同时占用的格子数：>0 表示传入的列表自身已经不一致（坏存档/手工改档）。
+    /// </summary>
+    public int RebuildOccupancy(IList<GridOccupancy> items)
+    {
+        EnsureGrid();
+        ClearOccupancy();
+
+        int conflicts = 0;
+
+        if (items == null)
+        {
+            return conflicts;
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            Vector2Int[] cells = GetOccupiedCells(items[i].position, items[i].size);
+
+            foreach (Vector2Int cell in cells)
+            {
+                if (cell.x < 0 || cell.x >= gridSize.x || cell.y < 0 || cell.y >= gridSize.y)
+                {
+                    continue;
+                }
+
+                if (occupiedGrid[cell.x, cell.y])
+                {
+                    conflicts++;
+                }
+
+                occupiedGrid[cell.x, cell.y] = true;
+            }
+        }
+
+        return conflicts;
     }
     
     /// <summary>
-    /// 占用格子
+    /// 清空全部占用标记。仅供 RebuildOccupancy 与会话重置使用；
+    /// 常规增删家具不要直接调用，走 RebuildOccupancy 才不会被后续家具漏填。
     /// </summary>
-    public void OccupyCells(Vector3 position, Vector2Int size, bool occupy)
+    public void ClearOccupancy()
     {
         EnsureGrid();
-        Vector2Int[] cells = GetOccupiedCells(position, size);
-        
-        foreach (Vector2Int cell in cells)
+        for (int x = 0; x < gridSize.x; x++)
         {
-            if (cell.x >= 0 && cell.x < gridSize.x && cell.y >= 0 && cell.y < gridSize.y)
+            for (int z = 0; z < gridSize.y; z++)
             {
-                occupiedGrid[cell.x, cell.y] = occupy;
+                occupiedGrid[x, z] = false;
             }
         }
     }
-    
+
+    /// <summary>
+    /// 世界坐标 → 所在格子坐标（左下角为原点）
+    /// </summary>
+    public Vector2Int WorldToCell(Vector3 worldPos)
+    {
+        Vector2 cornerOrigin = GetGridCornerOrigin();
+        return new Vector2Int(
+            Mathf.FloorToInt((worldPos.x - cornerOrigin.x) / cellSize),
+            Mathf.FloorToInt((worldPos.z - cornerOrigin.y) / cellSize));
+    }
+
+    /// <summary>
+    /// 格子中心的世界坐标（网格数学按世界 XZ 计算，y 恒为 0）。
+    /// </summary>
+    public Vector3 CellToWorld(Vector2Int cell)
+    {
+        Vector2 cornerOrigin = GetGridCornerOrigin();
+        return new Vector3(
+            cornerOrigin.x + (cell.x + 0.5f) * cellSize,
+            0f,
+            cornerOrigin.y + (cell.y + 0.5f) * cellSize);
+    }
+
+    /// <summary>入口格中心的世界坐标（客人从这里进场）。</summary>
+    public Vector3 EntryWorldPosition => CellToWorld(entryCell);
+
+    /// <summary>
+    /// 格子到入口的曼哈顿距离（格）
+    /// </summary>
+    public int GetCellDistanceToEntry(Vector2Int cell)
+    {
+        return Mathf.Abs(cell.x - entryCell.x) + Mathf.Abs(cell.y - entryCell.y);
+    }
+
+    /// <summary>
+    /// 世界坐标到入口的曼哈顿距离（格）
+    /// </summary>
+    public int GetDistanceToEntry(Vector3 worldPos)
+    {
+        return GetCellDistanceToEntry(WorldToCell(worldPos));
+    }
+
+    /// <summary>
+    /// 扩建网格并保留已有占用。
+    /// 同时调整 gridOrigin 使左下角世界位置不变，已放置家具无需移动、格索引也不变。
+    /// </summary>
+    public void Expand(int deltaX, int deltaZ)
+    {
+        int newX = Mathf.Max(1, gridSize.x + deltaX);
+        int newZ = Mathf.Max(1, gridSize.y + deltaZ);
+        if (newX == gridSize.x && newZ == gridSize.y)
+        {
+            return;
+        }
+
+        EnsureGrid();
+
+        bool[,] newGrid = new bool[newX, newZ];
+        for (int x = 0; x < gridSize.x && x < newX; x++)
+        {
+            for (int z = 0; z < gridSize.y && z < newZ; z++)
+            {
+                newGrid[x, z] = occupiedGrid[x, z];
+            }
+        }
+
+        gridOrigin.x += (newX - gridSize.x) * cellSize * 0.5f;
+        gridOrigin.y += (newZ - gridSize.y) * cellSize * 0.5f;
+
+        occupiedGrid = newGrid;
+        gridSize = new Vector2Int(newX, newZ);
+    }
+
     /// <summary>
     /// 绘制网格（用于调试）
     /// </summary>
@@ -133,6 +309,15 @@ public class GridSystem : MonoBehaviour
             Vector3 end = new Vector3(cornerOrigin.x + gridSize.x * cellSize, 0, cornerOrigin.y + z * cellSize);
             Gizmos.DrawLine(start, end);
         }
+
+        // 标出入口格，便于对齐静修距离
+        Gizmos.color = Color.yellow;
+        Vector2 entryOrigin = GetGridCornerOrigin();
+        Vector3 entryCenter = new Vector3(
+            entryOrigin.x + (entryCell.x + 0.5f) * cellSize,
+            0.05f,
+            entryOrigin.y + (entryCell.y + 0.5f) * cellSize);
+        Gizmos.DrawWireCube(entryCenter, new Vector3(cellSize, 0.02f, cellSize));
 
 #if UNITY_EDITOR
         // 在每个格子中心显示坐标，左下角为(0,0)

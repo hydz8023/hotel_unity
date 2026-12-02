@@ -2,11 +2,35 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// HUD 面板 —— 显示银两和满意度。
+/// HUD 面板 —— 银两、满意度、当前客人需求与耐心、客栈尺寸与扩建入口、事件提示。
 /// 生成器模式：字段绑定位于 HUDPanelBase，此处仅承载业务逻辑。
+/// 常规数据来自 InnDirector.GetHudState()（限频拉取）；无 InnDirector 时回退到参数刷新。
+/// 外部提示走 UIToast（优先于导演提示）；扩建只调 InnExpansion，不直接改网格。
 /// </summary>
 public class HUDPanel : HUDPanelBase
 {
+    private const float PollInterval = 0.05f;
+
+    /// <summary>外部（UIToast）提示的默认配色与警告配色。</summary>
+    private static readonly Color ToastNormalColor = new Color(0.85f, 0.9f, 1f);
+    private static readonly Color ToastWarnColor = new Color(1f, 0.62f, 0.45f);
+
+    private Text dayText;
+    private Text guestText;
+    private Text toastText;
+    private Text gridText;
+    private Text expandLabel;
+    private RectTransform patienceFill;
+    private Image patienceFillImage;
+    private float patienceBarWidth = 440f;
+    private float nextPollTime;
+
+    private string externalToast;
+    private float externalToastUntil;
+    private bool externalToastWarning;
+    private bool subscribedToast;
+    private string directorToast;
+
     private void Awake()
     {
         // Prefab 模式下自动从子对象查找绑定
@@ -18,22 +42,257 @@ public class HUDPanel : HUDPanelBase
             saveButton = FindRecursive(transform, "SaveButton")?.GetComponent<Button>();
         if (loadButton == null)
             loadButton = FindRecursive(transform, "LoadButton")?.GetComponent<Button>();
+        if (expandButton == null)
+            expandButton = FindRecursive(transform, "ExpandButton")?.GetComponent<Button>();
+
+        dayText = FindRecursive(transform, "DayText")?.GetComponent<Text>();
+        guestText = FindRecursive(transform, "GuestText")?.GetComponent<Text>();
+        toastText = FindRecursive(transform, "ToastText")?.GetComponent<Text>();
+        gridText = FindRecursive(transform, "GridText")?.GetComponent<Text>();
+        if (expandButton != null)
+            expandLabel = expandButton.GetComponentInChildren<Text>();
+
+        Transform fill = FindRecursive(transform, "PatienceFill");
+        if (fill != null)
+        {
+            patienceFill = fill as RectTransform;
+            patienceFillImage = fill.GetComponent<Image>();
+            RectTransform bar = fill.parent as RectTransform;
+            if (patienceFill != null && bar != null)
+            {
+                patienceBarWidth = patienceFill.sizeDelta.x > 0f ? patienceFill.sizeDelta.x : bar.rect.width;
+            }
+        }
 
         if (saveButton != null)
             saveButton.onClick.AddListener(OnSaveClicked);
         if (loadButton != null)
             loadButton.onClick.AddListener(OnLoadClicked);
+        if (expandButton != null)
+            expandButton.onClick.AddListener(OnExpandClicked);
+    }
+
+    private void OnEnable()
+    {
+        // 先减后加，避免面板反复显示时重复挂载
+        UIToast.Requested -= OnToastRequested;
+        UIToast.Requested += OnToastRequested;
+        subscribedToast = true;
+    }
+
+    private void OnDisable()
+    {
+        if (subscribedToast)
+        {
+            UIToast.Requested -= OnToastRequested;
+            subscribedToast = false;
+        }
+    }
+
+    public override void OnShow(object param)
+    {
+        OnRefresh(param);
+    }
+
+    public override void OnClose()
+    {
+        UnsubscribeWallet();
     }
 
     public override void OnRefresh(object param)
     {
-        if (param is object[] args)
+        SubscribeWallet();
+
+        if (param is InnHudState state)
+        {
+            Apply(state);
+            return;
+        }
+
+        // 兼容旧调用：ShowPanel<HUDPanel>(silver, satisfaction)
+        if (param is object[] args && args.Length > 0)
         {
             if (silverText != null)
                 silverText.text = $"银两：{Arg<int>(args, 0)}";
-            if (satisfactionText != null)
+            if (args.Length > 1 && satisfactionText != null)
                 satisfactionText.text = $"满意度：{Arg<float>(args, 1):F1}";
+            return;
         }
+
+        RefreshSilver();
+    }
+
+    private void Update()
+    {
+        if (Time.time >= nextPollTime)
+        {
+            nextPollTime = Time.time + PollInterval;
+            RefreshGridText();
+
+            InnDirector director = InnDirector.Instance;
+            if (director != null)
+            {
+                Apply(director.GetHudState());
+            }
+        }
+
+        // 外部提示可能在没有 InnDirector 时也要能淡出
+        UpdateToastVisual();
+    }
+
+    /// <summary>把当日状态铺到各文本/进度条上（每 0.05s 一次，字符串开销可忽略）。</summary>
+    private void Apply(InnHudState state)
+    {
+        if (silverText != null)
+            silverText.text = $"银两：{state.silver}";
+        if (satisfactionText != null)
+            satisfactionText.text = $"满意度：{state.satisfaction:F0}";
+        if (dayText != null)
+            dayText.text = $"第 {state.day} 日";
+
+        if (guestText != null)
+        {
+            guestText.text = state.hasGuest
+                ? $"{state.guestName}｜{state.guestNeed}｜耐心 {Mathf.CeilToInt(state.patienceSeconds)}s"
+                : state.guestNeed;
+            guestText.color = state.hasGuest
+                ? new Color(1f, 0.93f, 0.75f)
+                : new Color(0.72f, 0.76f, 0.8f);
+        }
+
+        if (patienceFill != null)
+        {
+            float ratio = Mathf.Clamp01(state.patience01);
+            patienceFill.sizeDelta = new Vector2(patienceBarWidth * ratio, patienceFill.sizeDelta.y);
+        }
+
+        if (patienceFillImage != null)
+        {
+            patienceFillImage.color = Color.Lerp(
+                new Color(0.85f, 0.3f, 0.25f),
+                new Color(0.35f, 0.8f, 0.4f),
+                Mathf.Clamp01(state.patience01));
+        }
+
+        if (toastText != null)
+        {
+            // 只记录导演的提示，实际显示交给 UpdateToastVisual（外部提示优先）
+            directorToast = state.toast;
+        }
+    }
+
+    /// <summary>网格尺寸与扩建按钮可用性（每 0.05s 一次，不依赖 InnDirector）。</summary>
+    private void RefreshGridText()
+    {
+        InnExpansion expansion = InnExpansion.Instance;
+        if (expansion == null)
+        {
+            if (gridText != null)
+            {
+                gridText.text = string.Empty;
+            }
+
+            if (expandButton != null)
+            {
+                expandButton.interactable = false;
+            }
+
+            if (expandLabel != null)
+            {
+                expandLabel.text = "扩建";
+            }
+
+            return;
+        }
+
+        Vector2Int size = expansion.CurrentSize;
+        if (gridText != null)
+        {
+            gridText.text = expansion.IsMaxed
+                ? $"客栈 {size.x}×{size.y}｜已满级"
+                : $"客栈 {size.x}×{size.y}";
+        }
+
+        if (expandButton != null)
+        {
+            expandButton.interactable = expansion.CanExpand;
+        }
+
+        if (expandLabel != null)
+        {
+            expandLabel.text = expansion.IsMaxed ? "已满级" : $"扩建 {expansion.NextCost} 两";
+        }
+    }
+
+    /// <summary>外部提示（UIToast）优先于导演提示，互不覆盖。</summary>
+    private void UpdateToastVisual()
+    {
+        if (toastText == null)
+        {
+            return;
+        }
+
+        bool hasExternal = Time.time < externalToastUntil && !string.IsNullOrEmpty(externalToast);
+        string shown = hasExternal ? externalToast : directorToast;
+
+        if (!string.IsNullOrEmpty(shown))
+        {
+            if (toastText.text != shown)
+            {
+                toastText.text = shown;
+            }
+
+            Color baseColor = hasExternal && externalToastWarning ? ToastWarnColor : ToastNormalColor;
+            toastText.color = new Color(baseColor.r, baseColor.g, baseColor.b, 1f);
+            return;
+        }
+
+        Color color = toastText.color;
+        color.a = Mathf.MoveTowards(color.a, 0f, Time.deltaTime * 4f);
+        toastText.color = color;
+    }
+
+    private void OnToastRequested(string message, float seconds, bool isWarning)
+    {
+        externalToast = message;
+        externalToastUntil = Time.time + seconds;
+        externalToastWarning = isWarning;
+        UpdateToastVisual();
+    }
+
+    /// <summary>订阅钱包变化；先减后加，避免面板反复显示时重复挂载。</summary>
+    private void SubscribeWallet()
+    {
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null)
+        {
+            return;
+        }
+
+        wallet.OnSilverChanged -= RefreshSilver;
+        wallet.OnSilverChanged += RefreshSilver;
+    }
+
+    private void UnsubscribeWallet()
+    {
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet != null)
+        {
+            wallet.OnSilverChanged -= RefreshSilver;
+        }
+    }
+
+    private void RefreshSilver(int value = -1)
+    {
+        if (silverText == null)
+        {
+            return;
+        }
+
+        int shown = value >= 0
+            ? value
+            : (PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0);
+        silverText.text = $"银两：{shown}";
     }
 
     private void OnSaveClicked()
@@ -54,10 +313,31 @@ public class HUDPanel : HUDPanelBase
         if (manager == null || manager.furniturePlacer == null || manager.furnitureDatabase == null)
         {
             Debug.LogWarning("无法读取布局：UIManager 未配置 furniturePlacer/furnitureDatabase 引用。");
+            UIToast.ShowWarning("读档失败：缺少布局依赖");
             return;
         }
 
         manager.furniturePlacer.LoadAllFurniture(manager.furnitureDatabase);
+        UIToast.Show("已读取上次布局");
+    }
+
+    private void OnExpandClicked()
+    {
+        InnExpansion expansion = InnExpansion.Instance;
+        if (expansion == null)
+        {
+            UIToast.ShowWarning("未找到扩建系统（场景缺少 InnExpansion）");
+            return;
+        }
+
+        if (expansion.TryExpand(out string message))
+        {
+            UIToast.Show(message, 3.5f);
+        }
+        else
+        {
+            UIToast.ShowWarning(message);
+        }
     }
 
     private static Transform FindRecursive(Transform root, string name)

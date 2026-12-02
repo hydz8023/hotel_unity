@@ -1,7 +1,24 @@
 # hotel_unity 游戏架构分析（程序视角）
 
-> 分析基于 `Assets/Script/` 下实际源码 + `AGENTS.md` / `doc/ui-system.md` 设计约定。
-> 结论：**分层清晰、SO 数据驱动、输入互斥设计不错**；主要风险集中在**隐藏运行时依赖（FindObjectOfType）、单例紧耦合、占用态未持久化、旋转不更新占用 footprint**。
+> 分析基于 `Assets/script/` 下实际源码 + `AGENTS.md` / `doc/ui-system.md` 设计约定。
+> 原结论：**分层清晰、SO 数据驱动、输入互斥设计不错**；主要风险集中在**隐藏运行时依赖（FindObjectOfType）、单例紧耦合、占用态未持久化、旋转不更新占用 footprint**。
+
+> **状态更新（2026-12-02，对照源码实测）**：本文是早期审计快照，问题状态已变化。**当前权威状态以 [AGENTS.md](../AGENTS.md)「当前实现状态」为准**，不要据此判断待办。
+>
+> | 编号 | 原结论 | 当前状态 |
+> | :--- | :--- | :--- |
+> | ① 旋转 footprint | P0 未修 | **已修并收敛**：朝向换算统一到 `GridSystem.GetFootprint(baseSize, rotationY)`，`FurniturePlacer` / `PlacementPreview` 共用，不再各写一份 |
+> | ② `occupiedGrid` NRE | P0 未修 | **已修**：`GridSystem.EnsureGrid()` 惰性初始化 |
+> | ③ `FindObjectOfType` | P1 未修 | **基本已修**：`PlacementPreview` 改 `[SerializeField]` 注入，仅保留旧场景兼容回退 |
+> | ④ `UIManager.Instance` 单例 | P1 未修 | **已解耦**：`InputModeVariable`(SO) + `GameInputGate.Bind`；单例仅 UI 内部使用 |
+> | ⑤ 全量重存档 | P2 | 未处理 |
+> | ⑥ 三份冗余表示 | P2 | **已收敛**：`placedFurnitures` 为唯一真源，`occupiedGrid` 改派生（`GridSystem.RebuildOccupancy` 整表重建），`InnLayoutData` 仅作磁盘 DTO；见 AGENTS.md「占用表口径」 |
+> | ⑦ `instanceId` 死字段 | P2 | **已删除**：`PlacedFurniture.instanceId` 与构造中的 `Guid` 一并移除，旧存档多余字段由 `JsonUtility` 忽略 |
+> | ⑧ 目录大小写 | P3 | **已消除**：全仓库统一 `Assets/script/` |
+> | ⑨ 中文枚举 | P3 | **已改英文**：`TableAndChair`/`Counter`/`Screen`/`Decoration`/`Lighting`，索引顺序不变（序列化值仍是 0–4），只可追加 |
+> | ⑩ `version` 未消费 | P3 | **已消费**：`InnLayoutData.CurrentVersion` 常量 + `LayoutSaver.LoadLayout` 高于当前版本时告警；未做迁移框架（仅 v1，不预设） |
+>
+> 正文保留原始分析，供追溯设计判断；第 5 节「优先级改进建议」同样只作历史参考。
 
 ---
 
@@ -76,7 +93,7 @@
 ### 🟡 P3 — 规范 / 可维护性
 
 **⑧ 目录大小写不一致 `Assets/Script/` vs `Assets/script/`**
-- `AGENTS.md` 同时写了两种路径；实际文件在 `Assets/Script/`（大写 S）。`doc/ui-system.md` 也自述存在重复。在大小写不敏感文件系统上易踩坑，建议统一并修正文档。
+- `AGENTS.md` 同时写了两种路径；当时记录为「实际文件在 `Assets/Script/`（大写 S）」。`doc/ui-system.md` 也自述存在重复。在大小写不敏感文件系统上易踩坑，建议统一并修正文档。（**历史描述，现已统一为 `Assets/script/`，见文首状态表 ⑧**）
 
 **⑨ 中文枚举 `FurnitureCategory`**
 - `FurnitureData.cs:16-23` 用 `桌椅 / 柜台 / 屏风 ...` 作枚举成员名。C# 允许 Unicode 标识符，但序列化、代码生成、跨工具链都不友好。建议改英文枚举 + `InspectorName`/显示名映射。
@@ -96,6 +113,8 @@
 6. 重载：`LoadAllFurniture` 读 JSON → 重建实例 + 重占网格
 
 链路本身闭合且正确（除 P0-① 旋转 footprint 问题）。
+
+> **现状补充（2026-12-02）**：上面第 1/3/6 步已改口径 —— 拖动期间**不再解除占用**，占用表全程保持「抬起前」状态，校验时把家具自己原来那块当作空闲（`IsPositionAvailable(pos, size, ignorePos, ignoreSize)`）；取消或落位失败无需回写。占用表的写入只剩一个入口：`FurniturePlacer.RebuildGridOccupancy()` 用已放置列表整表重建（`GridSystem.RebuildOccupancy`），不再有 `OccupyCells` 的增量配对。细节以源码为准。
 
 ---
 

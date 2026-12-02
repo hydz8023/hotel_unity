@@ -8,7 +8,7 @@ public class PlayerWallet : MonoBehaviour
 {
     public static PlayerWallet Instance { get; private set; }
 
-    [SerializeField] private int initialSilver = 100;
+    [SerializeField] private int initialSilver = 150;
     [SerializeField] private int silver;
 
     public int Silver => silver;
@@ -63,6 +63,13 @@ public class PlayerWallet : MonoBehaviour
         }
 
         silver += amount;
+        OnSilverChanged?.Invoke(silver);
+    }
+
+    /// <summary>重置到起始银两（playtest 重开一局用）。</summary>
+    public void ResetToInitial()
+    {
+        silver = initialSilver;
         OnSilverChanged?.Invoke(silver);
     }
 }

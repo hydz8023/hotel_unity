@@ -15,4 +15,5 @@ public abstract class DailyReportPanelBase : UIPanelBase
     [SerializeField] protected Text expenseText;
     [SerializeField] protected Text profitText;
     [SerializeField] protected Text satisfactionText;
+    [SerializeField] protected Text lossText;
 }

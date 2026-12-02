@@ -7,6 +7,7 @@ using UnityEngine;
 public class UIDemoController : MonoBehaviour
 {
     [Header("演示数据")]
+    [Tooltip("仅在场景没有 PlayerWallet 时作为兜底显示值")]
     public int demoSilver = 120;
     public float demoSatisfaction = 75f;
     public int demoDay = 1;
@@ -22,7 +23,9 @@ public class UIDemoController : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.F1))
         {
-            UIManager.Instance.Refresh<HUDPanel>(demoSilver, demoSatisfaction);
+            // 有真实钱包时以钱包为准，避免演示值覆盖 HUD 显示
+            int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : demoSilver;
+            UIManager.Instance.Refresh<HUDPanel>(silver, demoSatisfaction);
         }
 
         if (Input.GetKeyDown(KeyCode.F2))
@@ -32,7 +35,64 @@ public class UIDemoController : MonoBehaviour
 
         if (Input.GetKeyDown(KeyCode.B))
         {
+            // 主界面/商店已打开时不再响应，避免叠层
+            if (UIManager.Instance.IsOpen<MainScreenPanel>() || UIManager.Instance.IsOpen<ShopPanel>())
+            {
+                return;
+            }
+
             UIManager.ShowPanel<ShopPanel>();
+        }
+
+        // F3：立刻打烊出日结（调试）
+        if (Input.GetKeyDown(KeyCode.F3) && InnDirector.Instance != null)
+        {
+            InnDirector.Instance.EndDayNow();
+        }
+
+        // F4：立刻来一位客人（调试）
+        if (Input.GetKeyDown(KeyCode.F4) && InnDirector.Instance != null)
+        {
+            InnDirector.Instance.SpawnGuestNow();
+        }
+
+        // F5：扩建一次（调试，等价于点 HUD 的扩建按钮）
+        if (Input.GetKeyDown(KeyCode.F5) && InnExpansion.Instance != null)
+        {
+            if (InnExpansion.Instance.TryExpand(out string message))
+            {
+                UIToast.Show(message);
+            }
+            else
+            {
+                UIToast.ShowWarning(message);
+            }
+        }
+
+        // F6：切换时间倍速（playtest 不用等满 5–8 分钟一天）
+        if (Input.GetKeyDown(KeyCode.F6) && InnDirector.Instance != null)
+        {
+            float next = InnDirector.Instance.TimeScale < 1.5f ? 2f
+                       : InnDirector.Instance.TimeScale < 3f ? 4f
+                       : 1f;
+
+            InnDirector.Instance.TimeScale = next;
+            UIToast.Show(next <= 1f ? "时间倍速 ×1（正常）" : $"时间倍速 ×{next:0}");
+        }
+
+        // F7：打开 playtest 日志目录
+        if (Input.GetKeyDown(KeyCode.F7))
+        {
+            InnPlaytestLog.OpenFolder();
+            UIToast.Show(InnPlaytestLog.HasLog
+                ? $"日志已就绪：{InnPlaytestLog.FilePath}"
+                : "日志目录已打开；跑完一天才会产生记录");
+        }
+
+        // F8：重开一局（清家具、银两归位、回到第 1 天）
+        if (Input.GetKeyDown(KeyCode.F8) && InnDirector.Instance != null)
+        {
+            InnDirector.Instance.RestartSession();
         }
     }
 }

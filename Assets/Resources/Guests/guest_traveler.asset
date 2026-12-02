@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4835b0ad28e146768023a1df11ec3186, type: 3}
+  m_Name: guest_traveler
+  m_EditorClassIdentifier: 
+  guestTypeId: traveler
+  displayName: "\u666E\u901A\u65C5\u4EBA"
+  roomFeeMultiplier: 1
+  wantsMeal: 1
+  requiredTag: 0
+  minDistanceToEntry: 0
+  requirementHint: "\u901A\u8862\uFF1A\u4EFB\u610F\u6709\u5E8A\u7684\u623F\u95F4"
+  patienceSeconds: 30
+  failBehavior: 0
+  failSilverPenalty: 0
+  failSatisfactionPenalty: 8

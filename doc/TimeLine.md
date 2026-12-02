@@ -2,7 +2,7 @@
 
 > 依据 [idear.md](idear.md) 策划案制定。采用**多版本、小步交付**：每个版本结束都有可运行、可演示的 build，避免 16 周内铺全所有系统。
 >
-> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段）**：`UIManager` / `HUDPanel` / `DailyReportPanel`（见 [ui-system.md](ui-system.md)）。
+> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -48,7 +48,7 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 
 ### 交付清单
 
-- [x] Unity 项目与目录结构（`Assets/script/`、`Assets/Script/`）
+- [x] Unity 项目与目录结构（运行时 C# 统一在 `Assets/script/`）
 - [x] **摄像机控制**：`WASD` 平移、`Q/E` 旋转、滚轮缩放
 - [x] **网格系统**：`GridSystem` 吸附、占用检测、Gizmos 坐标
 - [x] **摆放流程**：`FurniturePlacer` 拖拽/移动/旋转/删除
@@ -63,13 +63,9 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 
 ## UI 管理系统（跨版本）
 
-> 详细设计见 [ui-system.md](ui-system.md)。
-
-| 阶段 | 版本范围 | 状态 | 核心交付 |
-| :--- | :--- | :--- | :--- |
-| **第一阶段** | v0.2 前 | **已完成** | `UIManager`、HUD/Popup 两层、日结+HUD 面板、输入互斥、Esc 关 Popup |
-| **第二阶段** | v0.3–v0.4 | 预估 | 全 Layer、家具商店 UI、手动服务面板、Popup 栈完善 |
-| **第三阶段** | v0.5–v1.0 | 预估 | Addressables、Toast/Loading、对象池、设置/夜间大面板 |
+> 阶段表、层级、面板清单与 panelId 规划以 [ui-system.md](ui-system.md) 为唯一出处，此处不重复维护。
+>
+> 排期侧只需记住：第一阶段骨架（v0.2 前）**已完成**；第二阶段（v0.3–v0.4）提供家具商店、手动服务、风闻簿；第三阶段（v0.5–v1.0）提供夜间/势力/对手大面板与性能项。当前代码已按生成器模式落地 HUD / 日结 / 商店 / 主界面四个预制体面板，新增面板一律走生成器流程（见 [AGENTS.md](../AGENTS.md)）。
 
 ---
 
@@ -353,7 +349,7 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 | 若延期，优先砍 | 不可砍 |
 | :--- | :--- |
 | 音效/额外客人/成就 | 本版本里程碑闭环 |
-|  segundo 对手、部分事件 | 当前版本核心系统 |
+| 第二家对手、部分事件 | 当前版本核心系统 |
 | 铁人模式、第三结局 | 日结、存档、引导 |
 
 ---
@@ -399,5 +395,5 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 ## 参考文档
 
 - 策划案：[idear.md](idear.md)
-- 技术约定：[AGENTS.md](AGENTS.md)
+- 技术约定与实现状态：[AGENTS.md](../AGENTS.md)
 - UI 系统：[ui-system.md](ui-system.md)

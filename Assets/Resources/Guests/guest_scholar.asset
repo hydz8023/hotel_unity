@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4835b0ad28e146768023a1df11ec3186, type: 3}
+  m_Name: guest_scholar
+  m_EditorClassIdentifier: 
+  guestTypeId: scholar
+  displayName: "\u6587\u4EBA"
+  roomFeeMultiplier: 1.3
+  wantsMeal: 1
+  requiredTag: 1
+  minDistanceToEntry: 4
+  requirementHint: "\u9759\u4FEE\uFF1A\u5C4F\u98CE + \u8FDC\u79BB\u5165\u53E3"
+  patienceSeconds: 20
+  failBehavior: 1
+  failSilverPenalty: 10
+  failSatisfactionPenalty: 10

@@ -1,23 +1,71 @@
 ﻿using UnityEngine;
+using UnityEngine.UI;
 
 /// <summary>
-/// MainScreenPanel 面板逻辑类。
-/// 在此类中编写面板业务逻辑。
+/// 主界面：启动时展示，点击「开始经营」关闭自身并打开 HUD 进入游戏。
+/// 生成器模式：字段绑定位于 MainScreenPanelBase，此处仅承载业务逻辑。
 /// </summary>
 public class MainScreenPanel : MainScreenPanelBase
 {
-    public override void OnShow(object param)
+    private bool enteringGame;
+
+    private void Awake()
     {
-        // TODO: 初始化逻辑
+        // 兜底：prefab 字段未绑定时按节点名查找，避免重新生成 prefab 后丢引用
+        if (button == null)
+            button = FindRecursive(transform, "btn_Button")?.GetComponent<Button>();
     }
 
-    public override void OnRefresh(object param)
+    public override void OnShow(object param)
     {
-        // TODO: 刷新逻辑
+        enteringGame = false;
+
+        if (button != null)
+        {
+            button.onClick.RemoveListener(OnStartClicked);
+            button.onClick.AddListener(OnStartClicked);
+        }
     }
 
     public override void OnClose()
     {
-        // TODO: 清理逻辑
+        if (button != null)
+            button.onClick.RemoveListener(OnStartClicked);
+
+        enteringGame = false;
+    }
+
+    private void OnStartClicked()
+    {
+        if (enteringGame)
+        {
+            return;
+        }
+
+        enteringGame = true;
+
+        if (UIManager.Instance != null)
+        {
+            UIManager.Instance.EnterGame();
+        }
+        else
+        {
+            RequestClose();
+        }
+    }
+
+    private static Transform FindRecursive(Transform root, string name)
+    {
+        if (root.name == name)
+            return root;
+
+        foreach (Transform child in root)
+        {
+            Transform found = FindRecursive(child, name);
+            if (found != null)
+                return found;
+        }
+
+        return null;
     }
 }

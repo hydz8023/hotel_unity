@@ -38,7 +38,7 @@ public class PlacementPreview : MonoBehaviour
             previewObject.transform.position = snappedPos;
             
             // 获取家具占用的网格尺寸（考虑旋转后交换长宽，与落位 footprint 一致）
-            Vector2Int gridSize = GetEffectiveGridSize(pendingFurniture, previewObject.transform.eulerAngles.y);
+            Vector2Int gridSize = GridSystem.GetFootprint(pendingFurniture.GridSizeInt, previewObject.transform.eulerAngles.y);
             
             // 检查是否可放置
             bool isValid = gridSystem.IsPositionAvailable(snappedPos, gridSize);
@@ -84,20 +84,43 @@ public class PlacementPreview : MonoBehaviour
     
     void PlaceFurniture()
     {
+        if (pendingFurniture == null)
+        {
+            CancelPlacement();
+            return;
+        }
+
         if (furniturePlacer == null)
         {
             furniturePlacer = FindObjectOfType<FurniturePlacer>();
         }
-        if (furniturePlacer != null)
-        {
-            // 传入预览当前旋转，确保落位 footprint 与预览校验一致
-            furniturePlacer.AddFurniture(pendingFurniture, previewObject.transform.position, previewObject.transform.eulerAngles.y);
-        }
-        else
+        if (furniturePlacer == null)
         {
             Debug.LogError("找不到 FurniturePlacer 组件！");
+            return;
         }
-        
+
+        int price = pendingFurniture.price;
+        PlayerWallet wallet = PlayerWallet.Instance;
+
+        // 银两只在落位成功后扣：Esc 取消或落位失败都不产生支出。
+        if (price > 0 && (wallet == null || wallet.Silver < price))
+        {
+            Debug.Log("银两不足，无法放置");
+            return;
+        }
+
+        // 传入预览当前旋转，确保落位 footprint 与预览校验一致
+        if (!furniturePlacer.AddFurniture(pendingFurniture, previewObject.transform.position, previewObject.transform.eulerAngles.y))
+        {
+            return; // 位置被占用：保留预览，不扣款
+        }
+
+        if (price > 0)
+        {
+            wallet.TrySpend(price);
+        }
+
         Destroy(previewObject);
         isPlacing = false;
         pendingFurniture = null;
@@ -121,15 +144,5 @@ public class PlacementPreview : MonoBehaviour
         {
             renderer.material = targetMat;
         }
-    }
-
-    /// <summary>
-    /// 计算考虑旋转后的占用尺寸：旋转 90°/270° 时交换长宽，与 FurniturePlacer 保持一致。
-    /// </summary>
-    private Vector2Int GetEffectiveGridSize(FurnitureData data, float rotationY)
-    {
-        Vector2Int size = new Vector2Int((int)data.gridSize.x, (int)data.gridSize.y);
-        int quarterTurns = Mathf.RoundToInt(Mathf.Repeat(rotationY, 360f) / 90f) % 2;
-        return quarterTurns == 1 ? new Vector2Int(size.y, size.x) : size;
     }
 }

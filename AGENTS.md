@@ -1,26 +1,48 @@
 # AGENTS 指南（hotel_unity）
 
+> 本文件是**唯一权威**的工程约定与实现状态说明。`AGENTS.slim.md` 已合并进本文件，`CLAUDE.md` 仅为 Claude Code 的工具入口镜像。
+> `doc/` 内为参考文件（策划、排期、审计、UI 设计），与代码不一致时以源码为准并同步修正文档。
+
 ## 项目概览
 
-该仓库是一个 Unity 项目，核心目标是实现客栈场景中的网格化家具摆放系统。
+该仓库是一个 Unity 项目，核心目标是实现客栈场景中的网格化家具摆放系统，并在此基础上验证「布置即决策」的经营玩法（策划见 [doc/idear.md](doc/idear.md)）。
 
 当前顶层结构：
 
-- `Assets/`：游戏资源与玩法脚本。
+- `Assets/`：游戏资源与玩法脚本。运行时 C# **统一在 `Assets/script/`**（含相机控制），目录大小写已统一，不存在 `Assets/Script/`。
+- `Assets/Editor/`：编辑器工具（家具生成器、UI 面板代码生成器）。
+- `Assets/Prefabs/UI/`：UI 面板预制体。
 - `ProjectSettings/`：Unity 工程级配置资源。
 - `.vscode/`：本地编辑器与调试配置。
+- `doc/`：参考文档，职责见「文档索引」。
 - `hotel_unity.slnx`：C# 工具链使用的解决方案文件（自动生成）。
+
+## 速查
+
+**核心链路**：拖拽/商店购买 → `GridSystem.SnapToGrid` 吸附（左下角为逻辑原点 `(0,0)`）→ `IsPositionAvailable` 校验 → 材质反馈 → `FurniturePlacer` 改已放置列表（唯一真源）→ `RebuildGridOccupancy()` 整表重建占用 → `LayoutSaver` 持久化。调试时 `OnDrawGizmos` 绘制网格并标注每格 `(x,z)`。
+
+**UI 链路**：场景挂 `UIManager` → 启动先打开主界面（`MainScreenPanel`）→ 点「开始经营」经 `UIManager.EnterGame()` 关闭主界面并打开 HUD → `Refresh<HUDPanel>` / `ShowPanel<DailyReportPanel>` 注入数据 → Popup（`pauseGameplay=true`）打开时 `InputMode=UIOnly`，摆放/预览/相机经 `GameInputGate` 暂停 → Esc 先关栈顶 Popup（`closeOnEscape=false` 的面板除外），再处理拖拽/预览取消。
+
+**经营链路**：`InnDirector`（场景 `InnDirector` 对象）等 HUD 打开后开局 → 按 `InnConfig` 错峰生成 `Guest`（胶囊小人走到门口）→ 每 0.4s 用 `NeedMatcher` 判一次当前布置是否满足 → 满足则 `PlayerWallet.Add(收入)` + 满意度上涨；耐心耗尽按 `GuestData.failBehavior` 扣钱/差评/闹事 → 当日客人跑完自动弹 `DailyReportPanel`，关掉报表进次日。HUD 每 0.05s 从 `InnDirector.GetHudState()` 拉状态（日/银两/满意度/客人需求/耐心条/事件提示）。
+
+**扩建链路**：HUD 左上「扩建 N 两」按钮 → `InnExpansion.TryExpand()` → 次数上限（`InnConfig.expandMaxTimes`，4 次）→ 余额校验 → `PlayerWallet.TrySpend` 成功后 `GridSystem.Expand(+expandStep,+expandStep)`（默认每次 +1，下限 5×5、上限 9×9；左下角世界坐标不变，已放家具/入口格不迁移）→ 立即 `SaveAllFurniture` 落盘（`InnLayoutData.gridWidth/gridHeight`）。**扩建同时给产出**：`InnDirector.StartDay` 按 `ExpandCount × expandGuestBonus`（默认 +2）抬高当日客流上下限，否则扩建只给格子、实测是纯负收益。失败/满级走 `UIToast.ShowWarning` 弹到 HUD 提示条；`UIToast` 是静态事件通道，HUD 订阅显示，外部提示优先于导演提示。
+
+**playtest 链路**：`InnDirector.EndDay` 先组 `InnDayReport` → 触发 `OnDaySettled` → `InnPlaytestLog`（`RuntimeInitializeOnLoadMethod` 自建，`DontDestroyOnLoad`，惰性重订阅 `InnDirector.Instance`）追加一行到 `Application.persistentDataPath/playtest_log.csv` → 再弹 `DailyReportPanel`。`F8` → `InnDirector.RestartSession()`：`sessionId++` 让旧协程在各检查点 `yield break`、销毁客人、`FurniturePlacer.ClearAll()`、网格缩回 `config.gridSize`、`PlayerWallet.ResetToInitial()`、天数回 1，然后重启 `DayLoop`。`F6` 只改 `Time.timeScale`，不动数值。
+
+**必须遵守**：不改已序列化 public 字段名；占用表是派生数据（只经 `FurniturePlacer.RebuildGridOccupancy()` 整表重建，禁止增量增删格子）；拖动期占用表不动，取消/回退不得回写占用；改家具 Transform 后必须重建占用并标脏存档；复用既有摆放链路；UI 面板不直接改网格占用或 `LayoutSaver`；网格显示与判定用同一坐标基准；日结数据一律经 `InnDayReport` 出口，埋点不得反向写玩法状态。
+
+**最小验证**：脚本可编译；菜单 **Tools/客栈/自检 占用表** 全绿；家具可移动/旋转/取消（含「拖到非法位置松手」后原地不动、不报重复占用）；保存后重载布局一致；Gizmos 坐标正常；相机 `WASD/QE/滚轮` 与枢轴正确；F1 刷新 HUD、F2 日结、B 商店、F3 立刻打烊、F4 立刻来客、F5 扩建、F6 倍速、F7 日志目录、F8 重开一局，日结打开时无法拖拽、Esc 可关闭；点 HUD 按钮不会误选中/拖动背后的家具。
 
 ## 代码组织方式
 
-当前玩法代码主要在 `Assets/script/`，相机控制在 `Assets/Script/`，并且已经形成较清晰的职责分层：
+玩法代码统一在 `Assets/script/`，已形成较清晰的职责分层：
 
 - **摆放与交互逻辑**
-  - `GridSystem.cs`：网格吸附、占用检测、占用写入。
-  - `FurniturePlacer.cs`：拖拽/移动/落位/删除流程，状态切换与存档触发。
-  - `PlacementPreview.cs`：购买时预览流程（预览物跟随/校验/放置/取消）。
+  - `GridSystem.cs`：网格吸附、占用检测、`RebuildOccupancy`（整表重建占用表，返回重叠冲突数）、`GetFootprint`（唯一朝向换算口径）；`EnsureGrid()` 惰性初始化避免 NRE。
+  - `FurniturePlacer.cs`：拖拽/移动/旋转/落位/删除；`placedFurnitures` 是唯一真源，占用表由 `RebuildGridOccupancy()` 派生重建，触发 `LayoutSaver` 存档。
+  - `PlacementPreview.cs`：购买预览（跟随/校验/放置/取消），依赖 Inspector 注入。
 - **相机控制**
-  - `CameraController.cs`（`Assets/Script/`）：`WASD` 平移、`Q/E` 水平旋转、滚轮缩放；旋转时绕当前视角中心点公转。
+  - `CameraController.cs`：`WASD` 平移、`Q/E` 水平旋转、滚轮缩放；旋转时绕当前视角中心点公转。
 - **数据模型**
   - `FurnitureData.cs`：家具定义（`ScriptableObject`）。
   - `FurnitureDatabase.cs`：家具库索引与按分类查询。
@@ -28,27 +50,45 @@
   - `InnLayoutData.cs`：可序列化布局模型（`InnLayoutData` + `PlacedFurniture`）。
 - **持久化**
   - `LayoutSaver.cs`：基于 JSON 的保存/读取/删除入口，路径在 `Application.persistentDataPath` 下。
-- **UI 管理（第一阶段）**
-  - `UIManager.cs`：面板 Open/Close/Refresh、Popup 栈、输入模式切换。
+- **经济（demo 起步）**
+  - `PlayerWallet.cs`：银两单例，`TrySpend` / `Add` + `OnSilverChanged`；`ShopPanel` 购买时校验余额，`PlacementPreview` 落位成功后扣款。
+  - **当前数值口径（2026-12-02 按仿真定）**：起始银两 150；玩法家具合计 **395 两**（床 45 / 桌 35 / 椅 35 / 灶台 80 / 屏风 100 / 兵器架 100）；装饰 柜台 260 / 灯笼 70 / 花瓶 55；满配日收入实测 ≈178 两 → 约 **2.2 天回本**；网格基准 **5×5**，扩建 80 起、每次 +40、最多 4 次、每次 +1 格且**当日客流 +2**。改任一处都要同步 `Assets/Data/*.asset`、`Assets/Editor/FurnitureGenerator.cs` 的 `GetSpec`、`Assets/Resources/InnConfig.asset`、`doc/demo_tuning.csv`，并用 `python Tools/playtest_sim.py` 复核。
+- **经营玩法（demo Phase 1–3）**
+  - `FurnitureTag.cs`：玩法标签枚举（`Lodging` / `Quiet` / `Weapon` / `Kitchen` / `Dining`），与分类枚举 `FurnitureCategory` 语义独立。
+  - `GuestData.cs`：客人类型（SO，纯数据）+ `GuestFailBehavior`（差评/扣钱/闹事）。
+  - `NeedMatcher.cs`：纯静态判定，「布置算不算数」的唯一真源；入参 `PlacedFurnitureInfo`（标签 + 到入口曼哈顿距离），不依赖场景。
+  - `Data/InnConfig.cs`：经营数值集中配置（SO），数值源 `doc/demo_tuning.csv`。
+  - `InnPlaytestLog.cs`：playtest 埋点。`RuntimeInitializeOnLoadMethod` 自建、随场景常驻，把每天数据追加到 `persistentDataPath/playtest_log.csv`。
+  - `Guest.cs`：单个客人状态机（走近 → 等待并轮询判定 → 入住收钱/超时离场），不直接读写钱包。
+  - `InnDirector.cs`：日循环导演（错峰放客 → 判定 → 结算 → 日结 → 次日）+ 布置快照组装 + HUD 状态出口 `InnHudState`。
+  - `InnExpansion.cs`：扩建单例，`TryExpand` = 次数上限 → 余额 → `TrySpend` → `GridSystem.Expand` → 存档；`CurrentSize` / `NextCost` / `ExpandCount`（由尺寸反推，读档后价格自然接上）供 HUD 读。
+  - `UI/Core/UIToast.cs`：静态提示通道（`Show` / `ShowWarning`），HUD 订阅后统一显示，外部提示优先于导演提示。
+  - `Assets/Editor/GuestGenerator.cs`：菜单 **客栈/生成客人数据**，产出 `Assets/Resources/InnConfig.asset` + `Resources/Guests/guest_*.asset`（运行时 `Resources.Load` 自动接管，无需拖引用）。
+- **UI 管理（第一阶段 + 生成器模式）**
+  - `UIManager.cs`：面板 Show/Close/Refresh、Popup 栈、输入模式切换；`ShowPanel<T>` / `Refresh<T>` 按类名推导 panelId。
   - `UIPanelRegistry` / `UIPanelConfig`：面板 id 与 Prefab/层级配置（ScriptableObject）。
-  - `HUDPanel` / `DailyReportPanel`：v0.2 HUD 与日结 Popup。
-  - `GameInputGate`：与 `FurniturePlacer` / `PlacementPreview` / `CameraController` 互斥。
+  - `UIPanelBase` / `UIPanelHandle`：面板基类与运行时句柄，生命周期 `OnShow` / `OnRefresh` / `OnClose`，参数用 `Arg<T>(object[], index)` 解包。
+  - 已生成面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`（`UI/Panels/<Name>/` 下 Base + 业务类，Prefab 在 `Assets/Prefabs/UI/`）。
+  - `InputModeVariable`（SO）+ `GameInputGate`：输入模式由 SO 承载，玩法层不反向依赖 `UIManager.Instance`。
+  - `UIDemoController`：开发期 F1 刷新 HUD、F2 打开日结、B 打开商店、F3 打烊、F4 来客、F5 扩建、F6 倍速、F7 日志目录、F8 重开一局。
   - 详见 [doc/ui-system.md](doc/ui-system.md)。
 
 ## 当前运行链路
 
-1. 玩家进入新建摆放或拖拽已有家具流程。
+1. 玩家拖拽已有家具，或从商店购买（`ShopPanel` 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement` → 落位成功后 `PlayerWallet.TrySpend` 扣款）。
 2. 位置通过 `GridSystem.SnapToGrid` 吸附到网格点（基于左下角原点换算）。
-3. 通过 `GridSystem.IsPositionAvailable` 校验可用性。
+3. 通过 `GridSystem.IsPositionAvailable` 校验可用性；尺寸由 `GridSystem.GetFootprint` 按当前旋转交换长宽。拖动已有家具时额外传入「原位置 + 原 footprint」作为忽略区（`IsPositionAvailable(pos, size, ignorePos, ignoreSize)`），占用表全程不动。
 4. 依据校验结果切换材质，提供可视化反馈。
-5. 确认放置后，由 `FurniturePlacer` 更新占用格并调用 `LayoutSaver` 持久化。
-6. 调试时 `GridSystem.OnDrawGizmos` 会绘制网格线，并在每个格子中心显示 `(x,z)` 坐标（左下角为 `(0,0)`）。
+5. 确认放置后，`FurniturePlacer` 先更新家具 Transform，再 `RebuildGridOccupancy()` 整表重建占用，最后标脏存档；落位失败/取消只回退 Transform，不碰占用表。
+6. 客人侧：`InnDirector` 按 `InnConfig` 生成 `Guest` → `NeedMatcher.Matches(guest, 当前布置快照)` 判定 → 命中收钱、超时按失败策略惩罚 → 日终 `DailyReportPanel`。
+7. 调试时 `GridSystem.OnDrawGizmos` 会绘制网格线、标出 `entryCell`（黄框），并在每个格子中心显示 `(x,z)` 坐标（左下角为 `(0,0)`）。
 
 ## 需要保持的约定
 
 - `ScriptableObject` 类保持为纯数据容器，避免引入场景态行为。
 - `MonoBehaviour` 类聚焦单一运行时职责（网格、放置、预览等）。
-- 任何会改变家具 Transform 的功能，都必须同步维护网格占用与存档数据。
+- 任何会改变家具 Transform 的功能，都必须重建占用表并标脏存档数据。
+- 占用表只能由 `FurniturePlacer` 从已放置列表派生重建，不要在别处直接写格子。
 - 优先复用既有摆放链路，不重复实现射线检测与可放置校验逻辑。
 - 公共 Inspector 字段默认保持稳定，如需改名要附带迁移方案。
 - 网格坐标约定统一以左下角为逻辑原点；显示与判定必须使用同一坐标基准。
@@ -61,42 +101,99 @@
    - 不要随意重命名已序列化的公共字段。
    - 优先采用增量式改动；若必须重命名，需提供兼容/迁移说明。
 2. **保持摆放不变式**
-   - 任何放置动作必须同时更新占用状态与持久化数据。
-   - 取消/回退路径必须正确恢复占用状态。
+   - `placedFurnitures` 是唯一真源；占用表是派生物，只能整表重建。
+   - 拖动期不得改占用表；取消/回退路径不得回写占用。
+   - 任何改变家具 Transform 的动作都必须重建占用并落盘。
 3. **复用现有数据契约**
    - `furnitureId` 是主要检索键。
    - `PlacedFurniture` 是运行时实例的持久化单元。
 4. **保持文件归类一致**
-   - 运行时摆放逻辑统一放在 `Assets/script/`。
+   - 运行时玩法逻辑统一放在 `Assets/script/`（含相机，目录大小写已统一）。
    - UI 管理逻辑统一放在 `Assets/script/UI/`。
-   - 相机控制逻辑统一放在 `Assets/Script/`（注意目录大小写）。
+   - 编辑器工具统一放在 `Assets/Editor/`。
    - 新增数据类按用途选择可序列化类或 `ScriptableObject`。
 5. **UI 与摆放互斥**
-   - `pauseGameplay=true` 的面板打开时，`GameInputMode` 为 `UIOnly`，摆放/预览/相机停止响应。
+   - `pauseGameplay=true` 的面板打开时，`UIManager` 把 `InputMode=UIOnly` 写入 `InputModeVariable`，`GameInputGate.AllowsWorldInput=false`，摆放/预览/相机停止响应。
    - Esc 优先关闭顶层 Popup，再处理拖拽/预览取消。
    - UI 面板不直接修改网格占用或 `LayoutSaver` 数据。
 6. **改动后验证**
    - 检查修改脚本的编译错误。
-   - 若改动摆放流程，至少验证：移动、旋转、取消、保存、重载。
+   - 若改动摆放流程，至少验证：移动、旋转（非正方形家具 footprint 正确）、取消、保存、重载。
    - 若改动网格可视化，确认 Gizmos 与格子坐标显示正常。
    - 若改动相机，确认 `WASD/QE/滚轮` 均生效，且旋转枢轴符合预期。
-   - 若改动 UI，确认 Popup 打开时摆放/相机暂停，Esc 可关闭 Popup。
+   - 若改动 UI，确认 Popup 打开时摆放/相机暂停，Esc 可关闭 Popup；开发期用 F1 / F2 / B 快速验证。
 7. **UI 面板代码生成规范（生成器模式）**
    - 所有 UI 面板一律采用「预制体 + 生成器模式」：`XxxPanelBase`（`[SerializeField]` 字段）+ `XxxPanel`（业务逻辑，继承 Base）。禁止再写单文件直接继承 `UIPanelBase`、在 `Awake` 里手写 `FindRecursive` 绑定字段。
    - 新增面板固定流程：**先创建预制体** `Assets/Prefabs/UI/<Name>.prefab`，子节点按生成器前缀命名（`btn_`/`img_`/`raw_`/`txt_`/`sld_`/`tog_`/`dd_`/`input_`/`scroll_`/`tra_`）；然后在 Project 视图选中该预制体 → 右键 `Assets/生成UIPanel代码`（即 `UIPanelCodeGenerator.ValidateGenerateMenu` 校验的菜单项），生成 `Assets/script/UI/Panels/<Name>/<Name>Base.cs` + `<Name>.cs` 并自动绑定引用。
-   - 生成后在 `<Name>.cs` 中编写 `OnShow` / `OnRefresh` / `OnClose` 业务逻辑；同步在 `UIManager` 增加 `PanelXxx` 常量、`CreateBuiltinConfig` 分支与 prefab 字段。
+   - 生成后在 `<Name>.cs` 中编写 `OnShow` / `OnRefresh` / `OnClose` 业务逻辑；同步在 `UIManager` 增加 `CreateBuiltinConfig` 分支与 prefab 字段。
    - 旧单文件面板迁移到生成器模式时，保留原 `.meta`（GUID）不变，避免 prefab 脚本引用失效。
+   - 已按此规范落地：`HUDPanel` / `DailyReportPanel` / `ShopPanel` / `MainScreenPanel`；生成器产出的 Base 与 `UIPanelBase` 生命周期命名一致，不存在 `OnOpen` 分歧。`MainScreenPanel` 已接入 `CreateBuiltinConfig`（Popup 分支、`cacheOnClose=false`、不可 Esc 关闭），业务类实现「开始经营」→ `UIManager.EnterGame()`。
+
+## 当前实现状态（截至 2026-12-02）
+
+> 对照源码实测；[doc/architecture-analysis.md](doc/architecture-analysis.md) 是更早时点的审计快照，问题状态以本节为准。
+
+| 项 | 状态 |
+| :--- | :--- |
+| 目录大小写 `Assets/Script/` vs `Assets/script/` | **已统一**为 `Assets/script/`（相机也在内），旧描述作废 |
+| 旋转后占用 footprint 不更新（原 P0-①） | **已修并收敛**：朝向换算统一到 `GridSystem.GetFootprint(baseSize, rotationY)`（90°/270° 交换长宽），`FurniturePlacer` / `PlacementPreview` 都调它，不再各写一份 |
+| `occupiedGrid` 在 `Start` 前为 null（原 P0-②） | **已修**：`GridSystem.EnsureGrid()` 惰性初始化 |
+| 玩法层反向依赖 `UIManager.Instance`（原 P1-④） | **已解耦**：`InputModeVariable`(SO) + `GameInputGate.Bind`；单例仅 UI 内部使用 |
+| `PlacementPreview` 用 `FindObjectOfType`（原 P1-③） | **基本已修**：改 `[SerializeField]` 注入，仅保留旧场景兼容回退 |
+| UI 生成器模式 | **已落地**：4 个面板均为 Base + 业务类，Prefab 齐全 |
+| `UIPanelRuntimeFactory` / `HUDData` / `DailyReportData` | **已移除**：改为 Prefab 实例化 + `object[]` 参数 |
+| 新增模块（旧文档未记录） | `PlayerWallet`、`InputModeVariable`、`ShopPanel`、`MainScreenPanel`、`Assets/Editor/FurnitureGenerator.cs`、`Assets/Editor/UI/UIPanelCodeGenerator.cs` |
+| 银两扣款时机 | **已定案并落地**：`ShopPanel` 只校验余额；`PlacementPreview` 在 `AddFurniture` 返回 true 后 `TrySpend`；取消/落位失败不扣款 |
+| 起始银两 | **已对齐**：`PlayerWallet.initialSilver = 150`，与 `demo_tuning.csv` 一致 |
+| `MainScreenPanel` | **已接入**：启动先显示；Popup 分支（`pauseGameplay`、`closeOnEscape=false`、`cacheOnClose=false`）；点「开始经营」→ `UIManager.EnterGame()` → 关闭并打开 HUD |
+| 序列化清理 | **已完成**：`FurnitureCategory` 改英文并锁定索引顺序（`TableAndChair`/`Counter`/`Screen`/`Decoration`/`Lighting`，只可追加）；删除 `PlacedFurniture.instanceId` 死字段；`InnLayoutData.CurrentVersion` + `LayoutSaver.LoadLayout` 版本校验 |
+| HUD 银两刷新 | **已接通**：`HUDPanel` 订阅 `PlayerWallet.OnSilverChanged`（`OnShow` 订阅、`OnClose` 退订），落位扣款后数字实时变化 |
+| HUD 经营信息 | **已接通**：`HUDPanel` 每 0.05s 从 `InnDirector.GetHudState()` 拉「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」，无 `InnDirector` 时回退旧参数刷新（F1 仍可用）；HUD 预制体由 240×110 白底改为 480×200 深色面板（原白字压白底不可见的问题一并修掉） |
+| demo Phase 2 | **已完成**：`Guest`（走近→等待轮询→入住/离场）+ `InnDirector`（日循环、错峰放客、收入/支出/满意度、日结转次日、HUD 状态、F3/F4 调试口）；场景新增 `InnDirector` 对象；`GridSystem` 加 `CellToWorld` / `EntryWorldPosition`；`InnDirector` 开局改为等 HUD 打开后才营业 |
+| demo Phase 3 | **已完成**：`InnExpansion`（单例）+ HUD「扩建」按钮 + `UIToast` 提示通道；价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格）；**每次扩建当日客流 +2**（`InnConfig.expandGuestBonus`），让扩建有正回报；网格尺寸随布局存档（`InnLayoutData` v2）；读档前 `GridSystem.ClearOccupancy` 修掉旧占用残留；`FurniturePlacer` 点 UI 不再穿透；读档时校验存档尺寸是否落在「基准 + n×步长」，拦住改过基准尺寸的旧档 |
+| demo Phase 4 | **工具已就绪**：`InnPlaytestLog` 每日自动落 `playtest_log.csv`（到店/入住/流失、收支、`layoutSignature`、丢客归因、当日耗时）；`InnDirector.RestartSession()` + `F8` 不退出运行换摆法；`F6` 时间倍速 1×/2×/4×；菜单 **Tools/客栈/经济速率体检** 预判「日收入 vs 家具总价」量级。操作与判定见 [doc/playtest.md](doc/playtest.md) |
+| demo Phase 1 | **已完成**：`FurnitureTag` / `GuestData` / `InnConfig` / `NeedMatcher`（纯逻辑，入参 `PlacedFurnitureInfo`）；`FurnitureData` 加 `providesTags`；家具库补齐 `bed_01` / `weapon_rack_01` / `stove_01` 并打标签；`GridSystem` 加 `entryCell` / `GetDistanceToEntry` / `Expand`；`FurniturePlacer` 加 `PlacedObjects` |
+| 需求自检 | 项目**未引入** `com.unity.test-framework`，改用 Editor 菜单 **Tools/客栈/自检 NeedMatcher**（17 条断言），不以新增包换取测试 |
+| 中文字体 | **已内置**：`Assets/Resources/Fonts/NotoSansCJKsc-Regular.otf`（Noto Sans CJK SC，SIL OFL 1.1，可随包分发，见 `THIRD_PARTY_NOTICES.md`）。`UIFontFallback` 由 `UIManager.CreateHandle` 对所有面板调用：缺字形时先加载内置字体（真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。替换字体保持文件名与路径不变即可（真机若 OTF 渲染异常，换同族 TTF 同名替换，无需改代码） |
+| 存档加固 | **已完成**：`LayoutSaver` 原子写（写 `.tmp` → `File.Replace`）、读档异常兜底（坏档/版本过高按无存档处理，不把异常抛给玩法）、`FurniturePlacer` 变更防抖（`saveDebounceSeconds` 默认 0.5s 合并写盘，`OnDisable`/退出强制 flush）。扩建与手动存档仍走 `SaveAllFurniture()` 立即落盘 |
+| 日结归因 | **已接通**：`DailyReportPanel` 除收支/盈亏/满意度，还显示「到店 / 入住 / 流失」与逐条流失原因（`InnDayReport.lostBreakdown`），玩家当场看到「文人：缺少屏风×2」而不用等 CSV |
+| 占用表口径（原 P2） | **已收敛**：`FurniturePlacer.placedFurnitures` 是唯一真源，`GridSystem.occupiedGrid` 改为派生物 —— 增删改后一律 `RebuildGridOccupancy()` 整表重建（`GridSystem.RebuildOccupancy(IList<GridOccupancy>)`），`OccupyCells` 已私有化/移除，不再有「加一处必须配一处释放」的成对维护；`InnLayoutData` 只在磁盘边界出现（写入来自列表、读入先灌列表再重建）。拖动改为「占用表全程不动 + 校验时把自己原格子视作空闲」（`IsPositionAvailable(pos, size, ignorePos, ignoreSize)`），取消/落位失败不再回写占用；顺带修掉「落位失败回退时按新朝向占用原格子」的错配 |
+| 占用表自检 | 菜单 **Tools/客栈/自检 占用表**（`Assets/Editor/GridOccupancySelfTest.cs`，35 条断言）：几何往返、footprint 旋转、单件占用/越界、拖动忽略自己、重建幂等与释放、重叠冲突计数、扩建/缩回后左下角不变且旧占用保留 |
+| 家具标签资产格式 | **已修正（第二遍）**：`Assets/Data/*.asset` 的 `providesTags` 之前又变回 `01000000` 这种 hex 形态，Unity 读不成 `List<FurnitureTag>` 会**静默丢空**，表现为「所有客人永远没有床」。现已全部改为标准序列化（`providesTags:` + `  - 0`，空列表写 `[]`），并用带 Unity tag 的 pyyaml loader 做过**语义**校验（不只是能解析）。根治手段：跑 **客栈/生成基础家具**，让 Unity 自己写 YAML，不要手改 |
+| 三轮数值仿真 | **已跑两版（模型，非引擎）**：`Tools/playtest_sim.py` 读真实资产数值复刻日循环与 `NeedMatcher`，500 次采样。**调整前**：A 过、B/C/D 全不过（180 两 vs 日收入 204，0.88 天回本；9/64 格；扩建纯负收益）。**按「②涨价 + ⑤挤空间 + ④扩地产出」调整后**：A 过、B 过（395 两 vs 178 两，2.2 天回本，第 4 天才买齐）、D 过（+2 客流 ≈ 35 两/日，首扩 2.3 天回本）；**C 仍不过**（9/25 格 = 36%，空间仍不构成取舍）—— 解法是「一张床每天只服务一位客人」或加需求件数，属下一轮。详见 [doc/playtest_sim.md](doc/playtest_sim.md) |
+
+**demo 进度**：[doc/demo_scope.md](doc/demo_scope.md) 第 8 节的 Phase 0（前置修复）、Phase 1（数据 + 标签匹配）、Phase 2（客人 + 日循环）、Phase 3（经济闭合：扩建 + 余额不足反馈）已完成。Phase 4（playtest）的观测工具已就绪，**[模型仿真已出结论](doc/playtest_sim.md)**：按「涨价 + 挤空间 + 扩地产出」调完数值后，A（布置算数）、B（钱稀缺）、D（扩建有意义）通过，**C（空间代价）仍未通过** —— 卡片备注见上表。实跑主要验手感与「3 分钟内能不能 get 到取舍」。**银两真源已定案**：按代码实际采用 `PlayerWallet` 单例（`TrySpend` / `Add` / `OnSilverChanged`），详见该文 8.2。
+
+**开局一次到底**：进场景 → 主界面点「开始经营」→ HUD 出现且 `InnDirector` 开局（第 1 日）→ 3s 后第一位客人走到门口 → 按 B 买床落位即可收钱（若客人已在等，补摆后 0.4s 内自动判定）→ 客人跑完自动出日结 → Esc/关闭进次日。
+
+## 文档索引
+
+只保留一份权威，避免多处重复编辑：
+
+| 文件 | 唯一职责 |
+| :--- | :--- |
+| `AGENTS.md`（本文件） | 工程约定、代码组织、当前实现状态（**唯一权威**） |
+| `CLAUDE.md` | Claude Code 工具入口（仅 GitNexus 指令镜像，勿单独扩写） |
+| `.github/agents/unity-code-reviewer.agent.md` | 代码审查 Agent 的角色与流程（约定引用本文件） |
+| `doc/idear.md` | 策划案：玩法与系统设计 |
+| `doc/TimeLine.md` | 版本排期与周计划（**版本清单唯一出处**） |
+| `doc/ui-system.md` | UI 架构与分阶段规划（**UI 阶段表唯一出处**） |
+| `doc/architecture-analysis.md` | 架构审计历史快照（问题清单 + 状态更新） |
+| `doc/demo_scope.md` | demo 验证范围与程序实施方案 |
+| `doc/playtest.md` | Playtest 操作手册：快捷键、CSV 列含义、三轮跑法、失败信号判定表 |
+| `doc/playtest_sim.md` | 数值仿真结论（真实资产数值 + 规则复刻，500 次采样）：调整前的基线、本次改了什么、调整后 A/B/D 过、C 未过及其解法；脚本 `Tools/playtest_sim.py` |
+| `doc/demo_tuning.csv` | demo 数值表（家具价格 / 网格 / 扩建均为**已定值**，仍标注 `[PLACEHOLDER]` 的项是待实跑确认的手感项） |
+| `THIRD_PARTY_NOTICES.md` | 第三方资源与许可（当前：Noto Sans CJK SC，OFL 1.1） |
 
 ## 后续可选重构建议
 
 - 在 `Assets/script/` 下引入子目录：
   - `Placement/`（`GridSystem`、`FurniturePlacer`、`PlacementPreview`）
-  - `UI/`（`UIManager`、面板与配置，**已部分落地**）
   - `Data/`（`FurnitureData`、`FurnitureDatabase`、`InnLayoutData`）
   - `Persistence/`（`LayoutSaver`）
   - `Runtime/`（`FurnitureItem`）
 
-该重构可提升后续扩展性，同时不改变现有运行行为。
+`UI/` 子目录已落地，无需再拆。该重构可提升后续扩展性，同时不改变现有运行行为。
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

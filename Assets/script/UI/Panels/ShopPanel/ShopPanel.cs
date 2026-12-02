@@ -3,8 +3,8 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 商店面板：列出家具商品，点击购买扣银两后进入放置预览。
-/// 依赖 PlayerWallet 扣款、PlacementPreview 进入放置。
+/// 商店面板：列出家具商品，点击购买后进入放置预览。
+/// 依赖 PlayerWallet 校验余额、PlacementPreview 在落位成功后扣款。
 /// 由 ShopPanel.prefab 实例化，字段由 ShopPanelBase 绑定，Awake 自动回退查找 UI 引用。
 /// </summary>
 public class ShopPanel : ShopPanelBase
@@ -217,13 +217,14 @@ public class ShopPanel : ShopPanelBase
             return;
         }
 
-        if (!wallet.TrySpend(furniture.price))
+        // 只校验余额，不在此扣款；银两由 PlacementPreview 在落位成功后扣除
+        if (wallet.Silver < furniture.price)
         {
-            SetMessage("银两不足");
+            int shortfall = furniture.price - wallet.Silver;
+            SetMessage($"银两不足，还差 {shortfall}");
+            UIToast.ShowWarning($"银两不足：{furniture.furnitureName} 需 {furniture.price}，现有 {wallet.Silver}");
             return;
         }
-
-        RefreshWalletDisplay();
 
         // 关闭商店（恢复 World 输入）后进入放置预览
         RequestClose();

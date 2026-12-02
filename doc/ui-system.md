@@ -1,49 +1,56 @@
 # UI 管理系统设计（hotel_unity）
 
-> 与摆放系统并列的 UI 生命周期模块，涵盖**设计规划**与**加载框架实现**。第一阶段已在 v0.2 前落地骨架；后续阶段按版本迭代扩展。
+> 与摆放系统并列的 UI 生命周期模块：设计规划 + 当前实现。工程约定与实现状态以 [AGENTS.md](../AGENTS.md) 为唯一权威；本文只维护 UI 侧细节。
+> UI 阶段表 / panelId 规划以本文为唯一出处，[TimeLine.md](TimeLine.md) 只保留与排期的对应关系，不重复维护。
 
 ---
 
 ## 架构概览
 
 ```
-UIPanelRegistry (SO)     ──►  panelId → UIPanelConfig
-UIPanelConfig (SO)       ──►  prefab / layer / cache / 输入互斥
-UIManager (MonoBehaviour)──►  Open / Close / Refresh / Popup 栈
-UIPanelBase              ──►  各面板 OnOpen / OnClose / OnRefresh
-GameInputGate            ──►  摆放/相机/预览查询 AllowsWorldInput
+UIPanelRegistry (SO)      ──►  panelId → UIPanelConfig
+UIPanelConfig (SO)        ──►  prefab / layer / cache / pauseGameplay
+UIManager (MonoBehaviour) ──►  Show / Close / Refresh / Popup 栈 / 输入模式
+UIPanelBase               ──►  OnShow / OnRefresh / OnClose
+InputModeVariable (SO)    ──►  输入模式唯一载体
+GameInputGate             ──►  玩法层查询 AllowsWorldInput
 ```
 
 ### 主要类与职责
 
 | 类 | 位置 | 职责 |
 | :--- | :--- | :--- |
-| `UIManager` | `Assets/script/UI/UIManager.cs` | 单例，Open/Close/Refresh，层级自动创建，输入模式管理 |
-| `UIPanelConfig` | `Assets/script/UI/Data/UIPanelConfig.cs` | ScriptableObject，定义 panelId、prefab、layer、cache、pauseGameplay |
-| `UIPanelRegistry` | `Assets/script/UI/Data/UIPanelRegistry.cs` | SO 注册表，提供 panelId → Config 快速查找 |
-| `UIPanelBase` | `Assets/script/UI/Core/UIPanelBase.cs` | 所有面板基类，声明 OnShow/OnClose/OnRefresh |
-| `UIPanelHandle` | `Assets/script/UI/Core/UIPanelHandle.cs` | 运行时实例句柄（Instance + View + Config） |
-| `UIPanelRuntimeFactory` | `Assets/script/UI/UIPanelRuntimeFactory.cs` | 无 Prefab 时生成最小 HUD / DailyReport 结构 |
-| `GameInputGate` | `Assets/script/UI/GameInputGate.cs` | 静态查询 `AllowsWorldInput` |
-| `GameInputMode` | `Assets/script/UI/Core/GameInputMode.cs` | World / UIOnly / Blocked 枚举 |
+| `UIManager` | `Assets/script/UI/UIManager.cs` | 单例；`ShowPanel<T>` / `Refresh<T>` / `Close` / `CloseAll` / `TryCloseTopPopup`，层级自动创建，输入模式写入 SO |
+| `UIPanelConfig` | `Assets/script/UI/Data/UIPanelConfig.cs` | SO，定义 panelId、prefab、layer、cache、pauseGameplay |
+| `UIPanelRegistry` | `Assets/script/UI/Data/UIPanelRegistry.cs` | SO 注册表，panelId → Config |
+| `InputModeVariable` | `Assets/script/UI/Data/InputModeVariable.cs` | SO，`Value` + `OnValueChanged` + `AllowsWorldInput` |
+| `UIPanelBase` | `Assets/script/UI/Core/UIPanelBase.cs` | 面板基类，`OnShow` / `OnRefresh` / `OnClose`、`Arg<T>`、`RequestClose` |
+| `UIPanelHandle` | `Assets/script/UI/Core/UIPanelHandle.cs` | 运行时句柄（Instance + View + Config） |
+| `GameInputGate` | `Assets/script/UI/GameInputGate.cs` | 静态 `Bind(InputModeVariable)` + `AllowsWorldInput`；不持有 UIManager 引用 |
+| `GameInputMode` | `Assets/script/UI/Core/GameInputMode.cs` | World / UIOnly / Blocked |
 | `UILayer` | `Assets/script/UI/Core/UILayer.cs` | Background / HUD / Normal / Popup / Top |
 
-### 目录
+### 目录与预制体
 
 ```
 Assets/script/UI/
 ├── Core/          UILayer, GameInputMode, UIPanelBase, UIPanelHandle
-├── Data/          UIPanelConfig, UIPanelRegistry, HUDData, DailyReportData
-├── Panels/        HUDPanel, DailyReportPanel
+├── Data/          UIPanelConfig, UIPanelRegistry, InputModeVariable
+├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel
+│                  （每个均为 XxxPanelBase + XxxPanel）
 ├── UIManager.cs
-├── UIPanelRuntimeFactory.cs   # 无 Prefab 时生成最小 UI
 ├── GameInputGate.cs
-└── UIDemoController.cs        # F1 刷新 HUD / F2 打开日结（开发用）
+└── UIDemoController.cs   # F1 刷新 HUD / F2 日结 / B 商店 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开（开发期）
+
+Assets/Prefabs/UI/         HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel .prefab
+Assets/Editor/UI/          UIPanelCodeGenerator.cs（生成器）
 ```
+
+> `UIPanelRuntimeFactory`、`HUDData`、`DailyReportData` 已移除，不再运行时构造 UI。
 
 ### Canvas 层级（完整规划）
 
-| UILayer | Sort 意图 | 第一阶段 | 典型用途 |
+| UILayer | Sort 意图 | 当前状态 | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | Background | 0 | 未启用 | 全屏背景、场景内嵌 UI |
 | HUD | 50 | **已启用** | 银两、满意度、常驻信息 |
@@ -51,19 +58,20 @@ Assets/script/UI/
 | Popup | 200 | **已启用** | 日结、商店、招聘弹窗 |
 | Top | 300 | 未启用 | Toast、加载遮罩 |
 
+`GetLayerTransform` 目前只对 HUD 返回独立节点，其余层（含 Normal/Background/Top）统一回退到 `popupLayer`，与「第二阶段启用完整 Layer」的计划一致。
+
 ---
 
-## 面板生命周期与加载流程（Open / Show）
+## 面板生命周期与加载流程
 
 ```mermaid
 sequenceDiagram
     participant Caller
     participant UIManager
     participant Registry
-    participant Factory
     participant Panel
 
-    Caller->>UIManager: Open(panelId, param)
+    Caller->>UIManager: ShowPanel<T>(args) / Show(panelId, param)
     UIManager->>UIManager: ResolveConfig(panelId)
     alt Registry 存在
         UIManager->>Registry: GetPanel(panelId)
@@ -78,10 +86,8 @@ sequenceDiagram
         UIManager->>UIManager: InstantiatePanel(config, parent)
         alt config.prefab != null
             UIManager->>UIManager: Instantiate(prefab)
-        else HUD
-            UIManager->>Factory: CreateHUDPanel
-        else DailyReport
-            UIManager->>Factory: CreateDailyReportPanel
+        else 未配置 Prefab
+            UIManager->>UIManager: LogError + 空 RectTransform 占位
         end
         UIManager->>Panel: GetComponent<UIPanelBase> / BindPanelId
         UIManager->>UIManager: ShowHandle(handle)
@@ -93,63 +99,64 @@ sequenceDiagram
 
 **关键步骤**：
 
-1. `ResolveConfig`：Registry 优先，否则内置配置（HUD/Popup）。
+1. `ResolveConfig`：Registry 优先，否则 `CreateBuiltinConfig` 内置配置（MainScreen / HUD / DailyReport / Shop）。
 2. 已存在实例 → 直接 `ShowHandle`（SetActive + OnShow）。
-3. 新建：`CreateHandle` → `InstantiatePanel`（Prefab 或 RuntimeFactory）→ 获取/添加 `UIPanelBase` → `BindPanelId`。
-4. `ShowHandle`：激活、调用生命周期、入 Popup 栈、切换输入模式、触发 `OnPanelOpened` 事件。
+3. 新建：`CreateHandle` → `InstantiatePanel`（**仅 Prefab**）→ 获取 `UIPanelBase` → `BindPanelId`。
+4. `ShowHandle`：激活、调用生命周期、入 Popup 栈、切换输入模式、触发 `OnPanelOpened`。
+5. `panelId` 由类名推导（`ShopPanel` → `Shop`），参数按位置传入 `object[]`，面板内用 `Arg<T>(args, index)` 解包。
 
 ---
 
 ## 关闭与缓存策略
 
-- `Close(panelId)`：
-  - 调用 `OnClose()`
-  - `cacheOnClose == true` → `SetActive(false)` + `IsVisible=false`（保留实例）
-  - 否则 `Destroy` 并从 `activePanels` 移除
-- Popup 关闭后自动 `RemoveFromPopupStack`
-- `TryCloseTopPopup`：Esc 优先关闭栈顶 Popup
+- `Close(panelId)`：调用 `OnClose()`；`cacheOnClose == true` → `SetActive(false)` + `IsVisible=false`（保留实例）；否则 `Destroy` 并从 `activePanels` 移除。
+- `HUDPanel` 在 `OnShow` 订阅 `PlayerWallet.OnSilverChanged`、`OnClose` 退订，扣款/收入后银两数字实时刷新，不依赖重新 `Refresh`。
+- `HUDPanel` 另在 `Update` 里每 0.05s 调 `InnDirector.GetHudState()` 铺「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」；没有 `InnDirector` 时退化为旧的参数刷新（`Refresh<HUDPanel>(silver, satisfaction)` 仍兼容）。UI 只读状态，不回写玩法。
+- `HUDPanel` 同一节拍刷新「客栈 W×H」文本与「扩建 N 两」按钮（满级置灰），数据来自 `InnExpansion.Instance`。点击按钮只调 `InnExpansion.TryExpand()`，**面板本身不碰网格占用、不改存档**。
+- **提示条优先级**：`UIToast`（静态事件，`Show` / `ShowWarning`）> `InnDirector` 的导演提示。两者共用一个 `ToastText`，外部提示到期后自动回落到导演提示，全部无内容时淡出。购买失败/扩建失败/读档失败都走 `UIToast.ShowWarning`（橙红），成功走 `Show`。
+- 面板实例化后由 `UIFontFallback.Apply` 统一补中文：Unity 内置 Arial（LiberationSans）无中文字形，缺字形时优先加载内置 `Resources/Fonts/NotoSansCJKsc-Regular`（Noto Sans CJK SC，OFL 1.1，随包分发、真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。面板预制体本身仍保留 Arial，因此 Scene 视图里中文可能显示为方块，属预期行为，运行即正常。
+- **日结面板的流失明细**：`DailyReportPanel` 除了收支/盈亏/满意度，还显示「今日到店 N · 入住 M · 流失 K」+ 按原因的逐行明细（来自 `InnDayReport.lostBreakdown`，`;` 分隔、面板内换成换行）。参数约定 `ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, lostBreakdown, guests, served, lost)`；只传前四个（旧调试调用）时该行隐藏，不会误显示「无人到店」。
+- Popup 关闭后自动 `RemoveFromPopupStack`；`TryCloseTopPopup` 供 Esc 优先关闭栈顶 Popup，`closeOnEscape=false` 的面板（如主界面）会拒绝关闭。
 
 ---
 
-## 运行时 UI 生成（RuntimeFactory）
+## 面板实例化（Prefab 优先）
 
-当 `config.prefab == null` 时：
-
-- `HUD` → `CreateHUDPanel`：生成 `HUDPanel` + 两个 Text（Silver / Satisfaction）
-- `DailyReport` → `CreateDailyReportPanel`：生成半透明背景 + 标题 + 5 行数据 + 关闭按钮 + `DailyReportPanel`
-
-生成结构使用 `RectTransform` + `Image` + `Text` / `Button`，锚点与布局在工厂方法内硬编码。
+`UIManager.InstantiatePanel` 只走 Prefab：`config.prefab != null` 时 `Instantiate`；未配置时**不再运行时构造**，改为打 `LogError` 并生成一个空 `RectTransform` 占位（便于在 Inspector 里补齐引用时发现）。所有面板必须由「预制体 + 生成器」产出，见 [AGENTS.md](../AGENTS.md) 第 7 条。
 
 ---
 
 ## 输入互斥机制
 
-1. Popup 打开且 `pauseGameplay=true` → `InputMode = UIOnly`
-2. `GameInputGate.AllowsWorldInput` 返回 `UIManager.Instance == null || InputMode == World`
-3. `FurniturePlacer`、`PlacementPreview`、`CameraController` 在 `!AllowsWorldInput` 时跳过射线/输入处理
-4. Esc 流程：`TryCloseTopPopup` → 无 Popup 时才允许摆放取消逻辑
+1. Popup 打开且 `pauseGameplay=true` → `UIManager.RefreshInputMode` 置 `InputMode = UIOnly` 并写入 `InputModeVariable.Value`。
+2. `GameInputGate.Bind(inputMode)` 在 `UIManager.Awake` 完成；`AllowsWorldInput` 只读 SO，玩法层**不依赖 `UIManager.Instance`**（未绑定时默认允许世界输入）。
+3. `FurniturePlacer`、`PlacementPreview`、`CameraController` 在 `!AllowsWorldInput` 时跳过射线/输入处理。
+4. Esc 流程：`UIManager.TryCloseTopPopup` → 无 Popup 时才允许摆放取消逻辑。
 
 ---
 
 ## 事件与扩展点
 
-- `UIManager.OnPanelOpened / OnPanelClosed`：外部可订阅（例如暂停/恢复日循环）
-- `UIPanelBase.RequestClose()`：子面板内部请求关闭自身
-- 未来扩展：Addressables 异步加载、转场动画、对象池、多 Layer 完整支持
+- `UIManager.OnPanelOpened / OnPanelClosed`：外部可订阅（`InnDirector` 就靠 `OnPanelClosed("DailyReport")` 判断日结关掉、进入次日）。
+- `UIPanelBase.RequestClose()`：面板内部请求关闭自身。
+- 未来扩展：Addressables 异步加载、转场动画、对象池、多 Layer 完整支持。
 
 ---
 
 ## 使用示例
 
 ```csharp
-// 打开日结
-UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, income, expense, satisfaction));
+// 打开日结（panelId 由类名推导，参数为 object[]）
+UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, lostBreakdown, guests, served, lost);
+
+// 打开商店
+UIManager.ShowPanel<ShopPanel>();
 
 // 刷新 HUD
-UIManager.Instance.Refresh(UIManager.PanelHUD, new HUDData(silver, satisfactionValue));
+UIManager.Instance.Refresh<HUDPanel>(silver, satisfactionValue);
 
-// 关闭
-UIManager.Instance.Close(UIManager.PanelDailyReport);
+// 关闭（Close 为实例方法）
+UIManager.Instance.Close("DailyReport");
 
 // 查询
 if (UIManager.Instance.HasOpenPopup()) { ... }
@@ -163,36 +170,38 @@ if (UIManager.Instance.HasOpenPopup()) { ... }
 
 ### 已实现能力
 
-- [x] `UIManager`：`Open` / `Close` / `Refresh` / `CloseAll` / `TryCloseTopPopup`
-- [x] `UIPanelConfig` + `UIPanelRegistry`（无 Registry 时使用内置 HUD/日结配置）
-- [x] `UIPanelBase` 生命周期：`OnOpen` / `OnClose` / `OnRefresh`
-- [x] 两层节点：`HUDLayer` + `PopupLayer` + Popup 遮罩
-- [x] `cacheOnClose`：关闭时 Hide 而非 Destroy（HUD、日结默认缓存）
-- [x] `GameInputMode`：`pauseGameplay=true` 的面板打开时切换为 `UIOnly`
-- [x] `GameInputGate`：`FurniturePlacer` / `PlacementPreview` / `CameraController` 已接入
+- [x] `UIManager`：`ShowPanel<T>` / `Close` / `Refresh<T>` / `CloseAll` / `TryCloseTopPopup`
+- [x] `UIPanelConfig` + `UIPanelRegistry`（无 Registry 时使用内置 MainScreen / HUD / DailyReport / Shop 配置）
+- [x] `UIPanelBase` 生命周期：`OnShow` / `OnRefresh` / `OnClose`（与生成器产出一致）
+- [x] 两层节点：`HUDLayer` + `PopupLayer` + Popup 遮罩（自动创建 Canvas / UI Camera / EventSystem）
+- [x] `cacheOnClose`：关闭时 Hide 而非 Destroy
+- [x] `GameInputMode` + `InputModeVariable`(SO)：`pauseGameplay=true` 时切 `UIOnly`，玩法层经 `GameInputGate` 感知
 - [x] Esc：优先关闭顶层 Popup；无 Popup 时再取消拖拽/预览
-- [x] 内置面板：`HUDPanel`、`DailyReportPanel`（无 Prefab 时运行时生成）
-- [x] `UIDemoController`：F1 刷新 HUD，F2 打开日结（演示数据）
+- [x] 面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`（均由 `Assets/Prefabs/UI/` 下预制体实例化）
+- [x] `ShopPanel`：列出家具 → 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement`（落位成功后由预览扣款）
+- [x] `UIDemoController`：F1 刷新 HUD、F2 打开日结、B 打开商店（演示数据）
 
 ### 场景接入
 
-1. 在场景中创建空物体，挂载 `UIManager`（可选挂 `UIDemoController`）。
-2. （可选）创建 `UIPanelRegistry` SO，填入 `HUD` / `DailyReport` 的 `UIPanelConfig` 与 Prefab。
-3. 运行后 HUD 自动打开；经营系统就绪后调用：
+1. 在场景中创建空物体，挂载 `UIManager`（可选挂 `UIDemoController`），为 `mainScreenPrefab` / `hudPrefab` / `dailyReportPrefab` / `shopPrefab` / `inputMode` 赋值。
+2. （可选）创建 `UIPanelRegistry` SO，填入各面板的 `UIPanelConfig` 与 Prefab。
+3. 运行后先显示主界面，点「开始经营」关闭主界面并打开 HUD；经营系统就绪后调用：
 
 ```csharp
-UIManager.Instance.Refresh(UIManager.PanelHUD, new HUDData(silver, satisfaction));
-UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, income, expense, satisfaction));
+UIManager.Instance.Refresh<HUDPanel>(silver, satisfaction);
+UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction);
 ```
 
 ### 面板 ID 与默认配置
 
-无 Registry 时由 `CreateBuiltinConfig` 自动生成对应配置。
+无 Registry 时由 `CreateBuiltinConfig` 生成（MainScreen / HUD / DailyReport / Shop）；`MainScreenPanel` 启动时优先显示，Esc 不可关闭。
 
 | panelId | Layer | pauseGameplay | cacheOnClose | blockInputBelow | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `HUD` | HUD | false | true | false | 常驻信息（银两、满意度），与摆放并存 |
-| `DailyReport` | Popup | true | true | true | 日结弹窗，挡输入 |
+| `MainScreen` | Popup | true | false | true | 启动主界面；点「开始经营」关闭并打开 HUD（Esc 不可关闭） |
+| `HUD` | HUD | false | true | false | 常驻信息（第 N 日、银两、满意度、当前客人需求、耐心条、客栈尺寸 + 扩建按钮、事件提示），与摆放并存 |
+| `DailyReport` | Popup | true | true | true | 日结弹窗，挡输入；含当日收支、盈亏、满意度与**流失归因** |
+| `Shop` | Popup | true | true | true | 家具商店，挡输入；购买后关闭再进入放置预览 |
 
 ---
 
@@ -200,22 +209,22 @@ UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, inc
 
 **目标**：完整 Layer + 与摆放/预览深度互斥；商店等高频面板。
 
+> `FurnitureShop` 已以 `ShopPanel` 提前落地，本阶段剩余工作为 Normal 层与手动服务面板。
+
 ### 计划扩展
 
-- [ ] 启用 `Background` / `Normal` / `Top` 层节点与 Sort Order 策略
+- [ ] 启用 `Background` / `Normal` / `Top` 层节点与 Sort Order 策略（当前 `GetLayerTransform` 仍回退 popupLayer）
 - [ ] Popup 栈完善：非栈顶 Close、CloseAllPopup
 - [ ] 按面板配置 `cacheOnClose`（低频大面板 Destroy）
-- [ ] `FurnitureShop` 面板 + 对接 `PlacementPreview.StartPlacement`
 - [ ] `ManualServicePanel`（v0.2 手动 fallback UI 正式化）
 - [ ] `UIManager.OnPanelOpened/Closed` 订阅方：暂停/恢复日循环
-- [ ] 可选：EventSystem 与 UI Layer 射线分区（避免点 UI 触发家具射线）
+- [ ] EventSystem 与 UI Layer 射线分区（避免点 UI 触发家具射线）
 
 ### 新增 panelId（预估）
 
 | panelId | Layer | 首现版本 |
 | :--- | :--- | :--- |
 | `ManualService` | Popup | v0.2 |
-| `FurnitureShop` | Popup | v0.4 |
 | `RumorBook` | Normal | v0.3 |
 
 ---
@@ -226,12 +235,12 @@ UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, inc
 
 ### 计划扩展
 
-- [ ] Addressables 异步加载（接口与 `Open` 保持不变）
+- [ ] Addressables 异步加载（接口与 `ShowPanel` 保持不变）
 - [ ] `Top` 层：Toast、`LoadingOverlay`
 - [ ] 面板转场（淡入淡出 / 缩放，可选 DOTween）
 - [ ] 对象池：高频 Instantiate 的面板（如订单气泡）
 - [ ] 设置、夜间阶段、势力/对手情报等大面板 `cacheOnClose=false`
-- [ ] 与存档分离：UI 不持久化，仅展示 `EconomyService` / `DayCycleService` 数据
+- [ ] 与存档分离：UI 不持久化，仅展示经营数据
 
 ### 新增 panelId（预估）
 
@@ -244,12 +253,14 @@ UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, inc
 
 ---
 
-## 现状与注意事项
+## 现状与注意事项（2026-12-02 实测）
 
-- **文件目录**：`Assets/Script/UI/` 与 `Assets/script/UI/` 存在重复文件，建议后续统一目录（注意大小写）。
-- **生命周期命名**：`UIPanelBase` 使用 `OnShow`，但代码生成器产出的 `MainScreenPanelBase` 使用 `OnOpen`，存在不一致风险，需统一。
-- **MainScreenPanel**：已通过生成器创建，但尚未完全接入 `UIManager` 流程（`OnShow` / `OnRefresh` / `OnClose` 仍为 TODO）。
-- **维护**：每次修改 `UIManager` 或新增面板时同步更新本文档。
+- **目录**：已统一为 `Assets/script/UI/`，不存在 `Assets/Script/UI/` 重复目录。
+- **生成器模式**：`HUDPanel` / `DailyReportPanel` / `ShopPanel` / `MainScreenPanel` 均为 Base + 业务类；生命周期统一 `OnShow` / `OnRefresh` / `OnClose`，不存在 `OnOpen` 分歧。
+- **单例解耦**：玩法层经 `InputModeVariable`(SO) + `GameInputGate` 查询输入模式；`UIManager.Instance` 仍存在，但仅 UI 内部（`RequestClose`、面板取 `furnitureDatabase` / `furniturePlacer`）使用。
+- **MainScreenPanel**：已接入。`CreateBuiltinConfig` 有 Popup 分支（`pauseGameplay=true`、`cacheOnClose=false`、`closeOnEscape=false`），业务类实现「开始经营」→ `UIManager.EnterGame()`。Prefab 已补齐背景/标题/按钮并绑定脚本（此前是空壳且 Canvas scale=0）。
+- **层级**：仅 HUD / Popup 两层实际创建，其余层回退到 `popupLayer`。
+- **维护**：修改 `UIManager` 或新增面板时同步更新本文档与 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -257,13 +268,15 @@ UIManager.Instance.Open(UIManager.PanelDailyReport, new DailyReportData(day, inc
 
 1. **ScriptableObject 只存配置**，打开/关闭逻辑只在 `UIManager` 与 `UIPanelBase` 子类。
 2. **`panelId` 稳定**，与 `furnitureId` 同级，改名需迁移说明。
-3. **每个 Open 必须有对称 Close**，避免孤儿实例。
+3. **每个 Show 必须有对称 Close**，避免孤儿实例。
 4. **经营规则不进 UI**：面板只展示/转发操作，数据由后续 Service 提供。
 5. **不改变布局不变式**：UI 模块不直接改网格占用与 `LayoutSaver` 数据。
+6. **玩法层不反向依赖 UI 单例**：输入模式一律经 `InputModeVariable` / `GameInputGate`。
 
 ---
 
 ## 参考
 
+- 工程约定与实现状态：[AGENTS.md](../AGENTS.md)
 - 版本排期：[TimeLine.md](TimeLine.md)
-- 工程约定：[AGENTS.md](../AGENTS.md)
+- 架构审计（历史快照）：[architecture-analysis.md](architecture-analysis.md)

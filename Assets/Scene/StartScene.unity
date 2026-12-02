@@ -201,7 +201,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a6b84207afa1f5849916cac2d857f1a2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  initialSilver: 10000
+  initialSilver: 150
   silver: 0
 --- !u!4 &472428628
 Transform:
@@ -595,7 +595,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   cellSize: 1
   gridOrigin: {x: 0, y: 0}
-  gridSize: {x: 20, y: 20}
+  gridSize: {x: 5, y: 5}
+  entryCell: {x: 0, y: 0}
 --- !u!1 &1949271248
 GameObject:
   m_ObjectHideFlags: 0
@@ -627,9 +628,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   panelRegistry: {fileID: 0}
   openHudOnStart: 1
+  openMainScreenOnStart: 1
   hudPrefab: {fileID: 8215752009638755153, guid: 7974a9eb441c1af489489900fa9aab38, type: 3}
   dailyReportPrefab: {fileID: 3694892789729036070, guid: 0dc2675b1654de64cabfab80a54be063, type: 3}
   shopPrefab: {fileID: 160835678309570790, guid: f9ed6ea652eedcb4286b939a0bbf0d86, type: 3}
+  mainScreenPrefab: {fileID: 4095580365784459904, guid: 7878a5d12703c3f43974ead61d7e7fa2, type: 3}
   furnitureDatabase: {fileID: 11400000, guid: 9f873cf896733a247aaba1d14a6487e2, type: 2}
   furniturePlacer: {fileID: 736915002}
   uiCanvas: {fileID: 0}
@@ -702,6 +705,106 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1845123456
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1845123457}
+  - component: {fileID: 1845123458}
+  m_Layer: 0
+  m_Name: InnDirector
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1845123457
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123456}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1845123458
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123456}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2b9e5c1a7f3d4e8b9a6c0d2f4b7e1c35, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  config: {fileID: 0}
+  guestPool: []
+  furniturePlacer: {fileID: 736915002}
+  gridSystem: {fileID: 1794730179}
+  spawnIntervalScale: 1
+  firstGuestDelay: 3
+  nextDayDelay: 1.5
+  initialSatisfaction: 60
+  serveSatisfactionGain: 3
+--- !u!1 &1845123476
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1845123477}
+  - component: {fileID: 1845123478}
+  m_Layer: 0
+  m_Name: InnExpansion
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1845123477
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123476}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1845123478
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123476}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7d1a4c9b2e6f4a8d9b3c5e0f1a2b6c84, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  gridSystem: {fileID: 1794730179}
+  furniturePlacer: {fileID: 736915002}
+  config: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -714,3 +817,5 @@ SceneRoots:
   - {fileID: 736915003}
   - {fileID: 85255282}
   - {fileID: 2103734837}
+  - {fileID: 1845123457}
+  - {fileID: 1845123477}

@@ -1,0 +1,104 @@
+using UnityEditor;
+using UnityEngine;
+
+/// <summary>
+/// 生成 demo 的经营数值与三类客人数据。
+/// 输出到 Assets/Resources/（InnConfig.asset、Guests/*.asset），InnDirector 运行时自动 Resources.Load，
+/// 无需在场景里拖引用。
+/// 菜单：客栈/生成客人数据
+/// </summary>
+public static class GuestGenerator
+{
+    private const string ResourcesDir = "Assets/Resources";
+    private const string GuestDir = "Assets/Resources/Guests";
+    private const string ConfigPath = ResourcesDir + "/InnConfig.asset";
+
+    [MenuItem("客栈/生成客人数据")]
+    public static void Generate()
+    {
+        EnsureFolder(ResourcesDir);
+        EnsureFolder(GuestDir);
+
+        InnConfig config = EnsureConfig();
+
+        UpsertGuest("traveler", "普通旅人", 1.0f, 30f, FurnitureTag.Lodging, 0,
+            "通衢：任意有床的房间",
+            GuestFailBehavior.BadReview, 8f, 0, true);
+
+        UpsertGuest("scholar", "文人", 1.3f, 20f, FurnitureTag.Quiet, Mathf.Max(1, config.quietDistance),
+            "静修：屏风 + 远离入口",
+            GuestFailBehavior.LeaveWithPenalty, 10f, 10, true);
+
+        UpsertGuest("swordsman", "侠客", 1.4f, 25f, FurnitureTag.Weapon, 0,
+            "兵器：兵器架",
+            GuestFailBehavior.CauseTrouble, 12f, 0, true);
+
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 3 类客人数据。");
+    }
+
+    private static InnConfig EnsureConfig()
+    {
+        InnConfig config = AssetDatabase.LoadAssetAtPath<InnConfig>(ConfigPath);
+        if (config == null)
+        {
+            config = ScriptableObject.CreateInstance<InnConfig>();
+            AssetDatabase.CreateAsset(config, ConfigPath);
+        }
+
+        // 数值来源 doc/demo_tuning.csv；已存在则保持 Inspector 里的调整，只补默认值
+        EditorUtility.SetDirty(config);
+        return config;
+    }
+
+    private static void UpsertGuest(
+        string id,
+        string displayName,
+        float feeMultiplier,
+        float patience,
+        FurnitureTag requiredTag,
+        int minDistance,
+        string hint,
+        GuestFailBehavior failBehavior,
+        float failSatisfactionPenalty,
+        int failSilverPenalty,
+        bool wantsMeal)
+    {
+        string path = $"{GuestDir}/guest_{id}.asset";
+        GuestData data = AssetDatabase.LoadAssetAtPath<GuestData>(path);
+        if (data == null)
+        {
+            data = ScriptableObject.CreateInstance<GuestData>();
+            AssetDatabase.CreateAsset(data, path);
+        }
+
+        data.guestTypeId = id;
+        data.displayName = displayName;
+        data.roomFeeMultiplier = feeMultiplier;
+        data.wantsMeal = wantsMeal;
+        data.requiredTag = requiredTag;
+        data.minDistanceToEntry = minDistance;
+        data.requirementHint = hint;
+        data.patienceSeconds = patience;
+        data.failBehavior = failBehavior;
+        data.failSatisfactionPenalty = failSatisfactionPenalty;
+        data.failSilverPenalty = failSilverPenalty;
+
+        EditorUtility.SetDirty(data);
+    }
+
+    private static void EnsureFolder(string path)
+    {
+        if (AssetDatabase.IsValidFolder(path))
+        {
+            return;
+        }
+
+        int slash = path.LastIndexOf('/');
+        string parent = slash > 0 ? path.Substring(0, slash) : "Assets";
+        string leaf = slash > 0 ? path.Substring(slash + 1) : path;
+        EnsureFolder(parent);
+        AssetDatabase.CreateFolder(parent, leaf);
+    }
+}

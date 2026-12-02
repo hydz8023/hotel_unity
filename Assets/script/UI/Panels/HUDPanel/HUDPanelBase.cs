@@ -11,6 +11,7 @@ public abstract class HUDPanelBase : UIPanelBase
 {
     [SerializeField] protected Button saveButton;
     [SerializeField] protected Button loadButton;
+    [SerializeField] protected Button expandButton;
     [SerializeField] protected Text silverText;
     [SerializeField] protected Text satisfactionText;
 }

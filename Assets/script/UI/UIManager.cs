@@ -13,11 +13,13 @@ public class UIManager : MonoBehaviour
     [Header("配置")]
     public UIPanelRegistry panelRegistry;
     public bool openHudOnStart = true;
+    public bool openMainScreenOnStart = true;
 
     [Header("预制体引用（可选，优先于运行时构造）")]
     public GameObject hudPrefab;
     public GameObject dailyReportPrefab;
     public GameObject shopPrefab;
+    public GameObject mainScreenPrefab;
 
     [Header("数据引用（商店等面板回退使用）")]
     public FurnitureDatabase furnitureDatabase;
@@ -74,11 +76,31 @@ public class UIManager : MonoBehaviour
 
     private void Start()
     {
-        if (openHudOnStart)
+        if (openMainScreenOnStart && ShowPanel<MainScreenPanel>() != null)
         {
-            int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
-            ShowPanel<HUDPanel>(silver, 0f);
+            return;
         }
+
+        OpenHud();
+    }
+
+    /// <summary>打开 HUD（openHudOnStart 为 false 时跳过）。</summary>
+    public void OpenHud()
+    {
+        if (!openHudOnStart)
+        {
+            return;
+        }
+
+        int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
+        ShowPanel<HUDPanel>(silver, 0f);
+    }
+
+    /// <summary>开始游戏：关闭主界面并打开 HUD。由 MainScreenPanel 调用。</summary>
+    public void EnterGame()
+    {
+        Close(ResolvePanelId(typeof(MainScreenPanel)));
+        OpenHud();
     }
 
     private void Update()
@@ -100,6 +122,12 @@ public class UIManager : MonoBehaviour
     public bool IsOpen(string panelId)
     {
         return activePanels.TryGetValue(panelId, out UIPanelHandle handle) && handle.IsVisible;
+    }
+
+    /// <summary>按面板类型查询是否打开（ID 为去掉 Panel 后缀的类名）。</summary>
+    public bool IsOpen<T>() where T : UIPanelBase
+    {
+        return IsOpen(ResolvePanelId(typeof(T)));
     }
 
     public static void ShowPanel(string panelId, params object[] args)
@@ -245,7 +273,15 @@ public class UIManager : MonoBehaviour
             return false;
         }
 
-        Close(popupStack.Peek());
+        string topPanelId = popupStack.Peek();
+        if (activePanels.TryGetValue(topPanelId, out UIPanelHandle topHandle)
+            && topHandle.Config != null
+            && !topHandle.Config.closeOnEscape)
+        {
+            return false;
+        }
+
+        Close(topPanelId);
         return true;
     }
 
@@ -268,6 +304,8 @@ public class UIManager : MonoBehaviour
     {
         Transform parent = GetLayerTransform(config.layer);
         GameObject instance = InstantiatePanel(config, parent);
+        UIFontFallback.Apply(instance);
+
         UIPanelBase view = instance.GetComponent<UIPanelBase>();
         if (view == null)
         {
@@ -331,6 +369,17 @@ public class UIManager : MonoBehaviour
     {
         UIPanelConfig config = ScriptableObject.CreateInstance<UIPanelConfig>();
         config.panelId = panelId;
+
+        if (panelId == ResolvePanelId(typeof(MainScreenPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = false;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            config.closeOnEscape = false;
+            config.prefab = Instance?.mainScreenPrefab;
+            return config;
+        }
 
         if (panelId == ResolvePanelId(typeof(HUDPanel)))
         {

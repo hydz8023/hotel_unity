@@ -75,16 +75,20 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 
 ---
 
-## 6. 起步数值（全部 [PLACEHOLDER · 待 playtest 验证]）
+## 6. 起步数值（价格与尺寸已按仿真定值，手感项待实测）
 
-以下仅为首版试跑值，每条带 rationale，实测后必调：
+数值真源是 `Assets/Resources/InnConfig.asset` + `Assets/Data/*.asset`，下表只写口径；完整对照见 `doc/demo_tuning.csv`：
 
-| 数值 | 建议起步 | rationale |
+| 数值 | 当前值 | rationale |
 | :--- | :--- | :--- |
-| 起始银两 | 够买 2–3 件家具 + 1 次小扩建 | 逼前 3 分钟就面临"先摆还是先扩" |
-| 网格大小 | 约 8×8，摆满约 6–8 件 | 空间小才能逼冲突 |
+| 起始银两 | 150 | 刚好够「床 45 + 一件关键件 100」，第 1 天就必须选先买哪条客流线 |
+| 网格大小 | 基准 **5×5**，每次扩建 X/Z 各 +1，最多 4 次到 9×9 | 场地小 + 扩建要钱，逼"先摆还是先扩" |
+| 玩法家具总价 | **395 两**（床 45 / 桌 35 / 椅 35 / 灶台 80 / 屏风 100 / 兵器架 100） | 满配日收入实测 ≈178 两 → 约 2.2 天回本，第 4 天才买齐 |
+| 扩建 | 80 起、每次 +40，**每次客流 +2** | 只给格子时扩建是纯负收益；加客流后首扩约 2.3 天回本 |
 | 客人耐心 | 没有对应标签房就走、扣钱 | 把"没布置对"直接变成丢收入 |
-| 单局长度 | 1 个"天" ≈ 5–8 分钟，连跑 2–3 天看曲线 | 够短能快速重开试不同摆法 |
+| 单局长度 | 1 个"天" ≈ 4–5 分钟，连跑 2–3 天看曲线 | 够短能快速重开试不同摆法 |
+
+> 上表数值由 `Tools/playtest_sim.py` 复核（500 次采样），结论见 [playtest_sim.md](playtest_sim.md)。**空间压力（信号 C）仍未达标**：6 件玩法家具只占 9/25 格，下一轮要加"每床每天只服务一位客人"或提高需求件数。
 
 ---
 
@@ -99,97 +103,155 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 
 ## 8. 程序实施方案（架构映射）
 
-> 目标：把第 2 节的玩法用最小代码量落到现有 `Assets/Script/` 架构上。
+> 目标：把第 2 节的玩法用最小代码量落到现有 `Assets/script/` 架构上。
 > 设计约束（来自 `AGENTS.md`）：SO 只存数据、MonoBehaviour 单一职责、复用既有摆放链路、UI 面板不碰网格/存档、UI 与摆放输入互斥。
-> 既有代码问题见 `doc/architecture-analysis.md`（旋转 footprint / NRE / FindObjectOfType / 单例耦合），其中 P0 必须先修。
+> 架构审计见 `doc/architecture-analysis.md`（历史快照），当前状态以 [AGENTS.md](../AGENTS.md)「当前实现状态」为准。
+
+> **实施进度（2026-12-02 实测）**：Phase 0 前置修复**已完成**；商店购买（校验余额）→ 关闭 Popup → `PlacementPreview.StartPlacement` → 落位成功后 `PlayerWallet.TrySpend` 扣银两的链路已通（`ShopPanel` 已落地）。起始银两已对齐 150。
+> **Phase 1 已完成**：`FurnitureTag` / `GuestData` / `InnConfig` / `NeedMatcher`（纯逻辑）已建，`FurnitureData` 加 `providesTags`，家具库补齐床/兵器架/灶台。
+> **Phase 2 / Phase 3 已完成**：`Guest` / `InnDirector` 已落地并接入 HUD / 日结；场景新增 `InnDirector`、`InnExpansion` 对象，开局等 HUD 打开后才营业。扩建按钮在 HUD 左上（`扩建 80 两`，每扩一次涨 40，最多 4 次），余额不足/满级都有 `UIToast` 提示。
+> **银两真源（已定案）**：按代码实际，采用 `PlayerWallet` 单例（`Assets/script/PlayerWallet.cs`）。本节所有经济读写统一走它。
 
 ### 8.1 复用清单（v0.1 已有，尽量零改动）
 
 | 已有模块 | 在 demo 里的角色 | 是否要改 |
 | :--- | :--- | :--- |
-| `GridSystem` | 网格吸附/占用；demo 设 `gridSize=(8,8)`、加 `entryCell` 与距离查询、扩展开关 | 小幅改 |
-| `FurniturePlacer` | 拖拽/落位/删除 + 触发存档；demo 加"放置扣银两"与"旋转交换 footprint" | 改 |
-| `PlacementPreview` | 购买预览 → 落位入口；demo 改注入引用，去掉 `FindObjectOfType` | 改 |
+| `GridSystem` | 网格吸附/占用；`entryCell` + `WorldToCell` / `GetDistanceToEntry` / `Expand` | 已改（扩建时左下角世界位置不变，已放家具不位移） |
+| `FurniturePlacer` | 拖拽/落位/删除 + 触发存档；`AddFurniture` 返回 bool 供预览判定扣款；`PlacedObjects` 只读视图供需求判定 | 已改（旋转 footprint 已修） |
+| `PlacementPreview` | 购买预览 → 落位入口 | 不改（注入引用已落地） |
 | `FurnitureDatabase` | 按 id/category 查家具；demo 直接用 | 不改 |
 | `LayoutSaver` / `InnLayoutData` | 布局 JSON 存档；demo 复用 | 不改 |
 | `UIManager` / `UIPanelBase` / `HUDPanel` / `DailyReportPanel` | HUD 显银两/需求/耐心、日结报表 | 小幅改 |
-| `GameInputGate` / `GameInputMode` | Popup 打开时暂停世界输入 | 不改 |
+| `GameInputGate` / `GameInputMode` | Popup 打开时暂停世界输入 | 已改为经 `InputModeVariable`(SO) 绑定 |
+| `PlayerWallet`（单例） | **银两唯一真源**：`Silver` / `TrySpend` / `Add` / `OnSilverChanged`；落位扣款、客人收入、扩建、HUD 显示都走它 | 已对齐起始银两 150；`HUDPanel` 已订阅 `OnSilverChanged` 实时刷新 |
+| `ShopPanel` | 家具列表 → 校验余额 → 关闭 Popup → 进入放置预览（落位成功后由预览扣款） | 已落地，可直接复用 |
 
 ### 8.2 必须新增的模块
 
 **数据层（纯 SO / 可序列化）**
-- `FurnitureTag`（枚举，英文命名，替换中文 `FurnitureCategory` 的用法）：`Lodging`(床/住宿)、`Quiet`(屏风→静修)、`Weapon`(兵器架→兵器)、`Kitchen`(灶台)、`Dining`(桌椅)。在 `FurnitureData` 上新增 `public List<FurnitureTag> providesTags;`（**不重命名既有字段**，向后兼容）。
-- `GuestData : ScriptableObject`：`guestTypeId`、`displayName`、`roomFeeMultiplier`、`patience`(s)、`requiredTag`(FurnitureTag)、`failBehavior`(枚举：差评/离场扣钱/闹事扣分)。对应 tuning 的 3 种客人。
-- `FloatVariable : ScriptableObject`（通用数值 SO，带 `OnValueChanged`）→ 实例 `SilverVariable`：银两唯一真源，HUD 订阅、经济系统只写它。**不持久化**（符合 ui-system.md："UI 不持久化"）。
-- （可选）`InnConfig : ScriptableObject`：集中放 demo 数值（起始银两、房费基准、餐饮单价、扩建成本、静修距离 N、网格大小），从 `doc/demo_tuning.csv` 落地，方便 playtest 调参而不改代码。
+- ✅ `FurnitureTag`（玩法标签枚举，与分类枚举 `FurnitureCategory` 语义独立、互不可替代；`ShopPanel` 当前不使用 `category`，保留该字段）：`Lodging`(床/住宿)、`Quiet`(屏风→静修)、`Weapon`(兵器架→兵器)、`Kitchen`(灶台)、`Dining`(桌椅)。`FurnitureData` 已加 `List<FurnitureTag> providesTags`（只新增字段，未重命名既有字段）。
+- ✅ `GuestData : ScriptableObject`：`guestTypeId`、`displayName`、`roomFeeMultiplier`、`wantsMeal`、`requiredTag`、`minDistanceToEntry`、`requirementHint`、`patienceSeconds`、`failBehavior` + 失败惩罚字段。约定：**所有客人都需要床**，`requiredTag = Lodging` 即"通衢"（只要求床）；文人/侠客在床之外另需 `Quiet`(且距入口 ≥ `minDistanceToEntry`) / `Weapon`。
+- **银两真源（已定案）**：复用 `PlayerWallet` 单例。银两是运行时可变状态，按「SO 只存配置」原则由 MonoBehaviour 承载。收入走 `PlayerWallet.Instance.Add(amount)`，支出走 `TrySpend(amount)`（返回 false 即余额不足，且只在家具落位成功后发生），HUD 订阅 `OnSilverChanged`。**银两不持久化**（demo 单局内有效，符合 ui-system.md「UI 不持久化」）。
+- ✅ `InnConfig : ScriptableObject`：房费基准、餐饮单价、扩建成本、网格尺寸与扩建步长、每日客流区间与到达间隔、静修距离，均取自 `doc/demo_tuning.csv`，playtest 只改 SO 不改代码。
 
 **运行时（MonoBehaviour，单一职责）**
-- `NeedMatcher`（纯静态逻辑类，无 MonoBehaviour，**可单测**）：`Matches(GuestData, IEnumerable<FurnitureTag> placedTags, int distToEntry)` → 依据 `requiredTag` + 静修距离条件返回是否满足；命中后算收入（`房费基准 × multiplier` + 餐饮 if 灶台&桌椅）。这是布置"算不算数"的核心，必须独立。
-- `Guest : MonoBehaviour`：持 `GuestData`；耐心倒计时；到达时向 `InnDirector` 问"当前有无满足条件的家具组合"；满足→收钱(`SilverVariable +=`)、播满意度气泡；不满足且耐心耗尽→按 `failBehavior` 扣钱/差评并离场。
-- `InnDirector : MonoBehaviour`：日循环状态机（错峰生成客人→逐个评估→日终触发 `DailyReportPanel`）。维护"今日收入/支出/满意度"供日结；Popup 打开时经 `GameInputGate` 自动暂停。
+- ✅ `NeedMatcher`（纯静态、无 Unity 依赖）：入参是 `IReadOnlyList<PlacedFurnitureInfo>`（每件家具的标签数组 + 到入口曼哈顿距离）。`Matches` 判定需求、`CalculateIncome` 算房费+餐饮、`DescribeMissing` 返回"没有床/缺少屏风/屏风离入口太近"用于 HUD 浮字。
+  - 自检：项目未引入 `com.unity.test-framework`，改用 Editor 菜单 **Tools/客栈/自检 NeedMatcher**，覆盖通衢/静修边界/兵器/无床/餐饮收入/缺失文案共 17 条断言。
+- ✅ `Guest : MonoBehaviour`（已落地）：持 `GuestData`；走到门口后开始耐心倒计时，每 0.4s 向 `InnDirector` 问一次"当前布置是否满足"（允许玩家临时补家具救回客人）；满足→`InnDirector.OnGuestServed` → `PlayerWallet.Add(收入)`、变绿上浮并离场；不满足且耐心耗尽→按 `failBehavior` 扣钱/差评/闹事，变灰下沉离场。运行时用胶囊+球拼占位小人，放在 Ignore Raycast 层避免挡家具拾取。
+- ✅ `InnDirector : MonoBehaviour`（已落地）：日循环状态机（按 `InnConfig` 错峰生成客人 → 逐个评估 → 日终 `DailyReportPanel` → 次日）。维护当日收入/支出/满意度；支出用 `PlayerWallet.OnSilverChanged` 的负向差值统计（买家具、扩建、罚款都自动计入）；对 Guest 暴露 `IsSatisfied` / `CalculateIncome` / `DescribeMissing` / `OnGuestServed` / `OnGuestLeft`；对 HUD 暴露 `GetHudState()`。`config` / `guestPool` 留空时从 `Resources` 加载，再退回内置默认值（与 tuning 一致）。
 
 **UI**
-- 扩展 `HUDPanel`：显示 `SilverVariable` 实时值 + 当前客人需求标签 + 耐心条 + 丢客原因浮字。
-- `DailyReportPanel` 复用（已有），传入 `DailyReportData(day, income, expense, satisfaction)`。
-- 购买/扩建入口：复用 `PlacementPreview.StartPlacement(furniture)` 作买家具入口；扩建做最简按钮（扣 `扩建成本` 并调 `GridSystem` 扩展开关）。不在 demo 做完整商店 UI。
+- ✅ `HUDPanel` 已扩展：银两（`OnSilverChanged` 实时）+ 第 N 日 + 满意度 + 当前客人（`名称｜需求｜缺什么｜耐心 Ns`）+ 耐心条（颜色随剩余时间由绿转红）+ 事件提示条（入住/丢客原因，5–6s 淡出）。数据来自 `InnDirector.GetHudState()`，每 0.05s 拉一次；无 `InnDirector` 时回退旧的参数刷新（F1 仍可用）。
+- `DailyReportPanel` 复用（已有），按当前 API 调用 `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction)`；参数是 `object[]`，面板内 `Arg<T>` 解包（`HUDData` / `DailyReportData` 已移除）。
+- 购买入口：`ShopPanel` 已实现「列表 → 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement` → 落位成功后 `PlayerWallet.TrySpend`」，余额不足时面板内显示「还差 N」并同步弹 `UIToast`。
+- ✅ 扩建入口：`InnExpansion`（单例，场景独立对象）持有 `GridSystem` + `InnConfig`。HUD 左上「扩建」按钮 → `TryExpand()` → 校验次数上限 → 校验余额 → `TrySpend` 成功后 `GridSystem.Expand(+1,+1)` → 立即存档。价格每扩一次 +`expandCostGrowth`(40)，次数上限 `expandMaxTimes`(4)，即 5×5 → 9×9。网格左下角世界坐标不变，已放家具与入口格不迁移。**每次扩建额外给当日客流 +2**（`expandGuestBonus`），否则扩建只给格子、纯负收益。
+- ✅ 跨面板提示：`UIToast`（静态事件，非 MonoBehaviour），HUD 订阅后由 `ToastText` 统一显示，**外部提示优先于 `InnDirector` 的导演提示**，警告用橙红色。购买/扩建/读档都走这一条。
 
-### 8.3 前置修复（来自架构审计，P0 必须先做）
+### 8.3 前置修复（Phase 0，已完成）
 
-1. **旋转 footprint（P0）**：`FurniturePlacer.RotateFurniture`(:167-176) 旋转 90° 后，占用检测仍用固定 `(width,depth)`（`GetGridSizeFromData` :294-297）。修复：旋转时交换 `gridSize.x/y` 并重吸附到网格；`IsPositionAvailable`/`OccupyCells` 用旋转后尺寸。
-2. **占用态 NRE（P0）**：`GridSystem.occupiedGrid` 在 `Start()` 前为 null（:13,28,72）。改在 `Awake()` 初始化或在使用处加空守卫。
-3. **隐藏依赖（P1）**：`PlacementPreview` 用 `FindObjectOfType` 取 `GridSystem`/`FurniturePlacer`（:15、:84）。改为 Inspector 注入序列化引用（与 `FurniturePlacer` 已持有 `gridSystem` 引用一致）。demo 中 `PlacementPreview` 是购买入口，必须改干净。
+> 状态以 [AGENTS.md](../AGENTS.md)「当前实现状态」为准；原始问题清单见 [architecture-analysis.md](architecture-analysis.md)（历史快照）。
+
+1. **旋转 footprint**：已修并收敛。朝向换算统一在 `GridSystem.GetFootprint(baseSize, rotationY)`（90°/270° 交换长宽），`FurniturePlacer` 与 `PlacementPreview` 共用同一口径。
+2. **占用态 NRE**：已修。`GridSystem.EnsureGrid()` 惰性初始化，`IsPositionAvailable` / `RebuildOccupancy` 调用前均确保数组存在。
+3. **占用表维护方式**：已收敛。`FurniturePlacer.placedFurnitures` 是唯一真源，`occupiedGrid` 只在增删改后由 `RebuildGridOccupancy()` 整表重建；拖动期间占用表不动，校验时把家具自己原格子视作空闲。自检菜单 **Tools/客栈/自检 占用表**。
+4. **隐藏依赖 / 单例耦合**：已处理。`PlacementPreview` 改 `[SerializeField]` 注入（保留旧场景兼容回退）；`GameInputGate` 由 `UIManager.Awake` 绑定 `InputModeVariable`(SO)，玩法层不再反向依赖 `UIManager.Instance`。
+
+Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1。
 
 ### 8.4 一次"接待→收钱"的执行链路
 
-1. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 进场，开始耐心倒计时。
-2. `Guest` 问 `InnDirector.GetMatch(guest)` → `InnDirector` 收集 `FurniturePlacer` 当前已放置家具的 `providesTags` + 各家具到 `entryCell` 的距离 → 调 `NeedMatcher.Matches`。
-3. 满足：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `SilverVariable.Value += 收入`；HUD 实时刷新；播满意度气泡。
-4. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；HUD 显示丢客原因。
-5. 日终：`InnDirector` 汇总 → `UIManager.Open(PanelDailyReport, new DailyReportData(...))`；Popup 打开 → `InputMode=UIOnly` → 世界输入暂停（已有机制）。
+1. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 从入口外侧走进来，到位后开始耐心倒计时。
+2. `Guest` 每 0.4s 问 `InnDirector.IsSatisfied(guest)` → `InnDirector` 收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），调 `NeedMatcher.Matches`。
+3. 满足：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `PlayerWallet.Instance.Add(收入)`（触发 `OnSilverChanged` → HUD 实时刷新）+ 满意度 +3；客人变绿上浮消失。
+4. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
+5. 日终（当日客人全部结束）：`InnDirector` 汇总 → `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction)`；关闭报表（Esc 或按钮）→ `OnPanelClosed` 回调 → 次日。Popup 打开时 `InputMode=UIOnly` 写入 `InputModeVariable`，世界输入经 `GameInputGate` 暂停（已有机制）。
 
 > 第 2 步让"摆错/没摆"直接变成"收不到钱"，落地第 1.3 节第二条；第 3 步让银两流动可见，落地第三条。
 
 ### 8.5 实现顺序（带可验证里程碑）
 
-- **Phase 0 — 前置修复**：修旋转 footprint + NRE + `PlacementPreview` 注入引用。里程碑：现有摆放/存档行为不变，旋转后占用正确、空场景不崩。
-- **Phase 1 — 数据 + 标签匹配（纯逻辑）**：加 `FurnitureTag`、`FurnitureData.providesTags`、`GuestData`、`NeedMatcher` + 单测（构造 placedTags 断言 Match 结果）。里程碑：不进 Unity 也能跑通"文人需静修(屏风+距入口≥N)"判定。
-- **Phase 2 — 客人 + 日循环**：`Guest`/`InnDirector` 接入 HUD/`DailyReport`；`entryCell` 距离判定生效。里程碑：跑通一天，文人因无屏风离场扣钱可见。
-- **Phase 3 — 经济闭合**：放置扣银两（`AddFurniture` 扣 `price`，不足则拒）、扩建按钮（扣 `扩建成本` 并解锁网格）。里程碑：前 3 分钟被迫"先摆还是先扩"；信号 A/B/C 开始可观测。
-- **Phase 4 — Playtest**：对照第 5 节失败信号 A/B/C/D 逐条验证；调 `InnConfig` 数值。
+- **Phase 0 — 前置修复（已完成）**：旋转 footprint、占用 NRE、`PlacementPreview` 注入引用、`GameInputGate` SO 解耦均已落地。里程碑已达成：现有摆放/存档行为不变，旋转后占用正确、空场景不崩。
+- **Phase 1 — 数据 + 标签匹配（纯逻辑）（已完成）**：`FurnitureTag`、`FurnitureData.providesTags`、`GuestData`、`InnConfig`、`NeedMatcher` 已落地，Editor 菜单自检 17 条断言覆盖文人静修距离边界。里程碑已达成：判定逻辑与场景解耦，可独立验证。
+- **Phase 2 — 客人 + 日循环（已完成）**：`Guest` / `InnDirector` 接入 HUD / `DailyReport`；收入写 `PlayerWallet.Add`、`entryCell` 距离判定生效。里程碑已达成：跑通一天，文人因无屏风离场扣钱可见。调试快捷键：`F3` 立刻打烊出报表、`F4` 立刻来客。
+- **Phase 3 — 经济闭合（已完成）**：购买扣款由 `PlacementPreview` 在 `AddFurniture` 返回 true 后 `TrySpend` 完成，`ShopPanel` 只校验余额；扩建按钮（`InnExpansion`）与余额不足反馈（`UIToast` + 商店「还差 N」）已落地。网格尺寸随布局存档（`InnLayoutData.gridWidth/gridHeight`，版本升到 2），扩建后重开仍在。里程碑已达成：前 3 分钟被迫"先摆还是先扩"；信号 A/B/C 开始可观测。调试快捷键：`F5` 直接扩建一次。
+- **Phase 4 — Playtest（工具已就绪，模型仿真已出结论，待实测手感）**：新增 `InnPlaytestLog`（每日自动落 `playtest_log.csv`，含到店/入住/流失、收支、`layoutSignature`、丢客归因、当日耗时）、`InnDirector.RestartSession()`（`F8` 不退出运行换摆法重开）、时间倍速（`F6` 1×/2×/4×）、菜单 **Tools/客栈/经济速率体检**（跑之前先算「日收入 vs 家具总价」量级）。操作步骤与判定表见 [playtest.md](playtest.md)；**数值仿真结论见 [playtest_sim.md](playtest_sim.md)**：按「涨价 + 挤空间 + 扩地产出」调整后，A（布置算数）/B（钱稀缺）/D（扩建有意义）通过，C（空间代价）仍未通过。
 
 ### 8.6 文件清单（预估）
 
-**新增**
-- `Assets/Script/FurnitureTag.cs`（枚举）
-- `Assets/Script/GuestData.cs`（SO）
-- `Assets/Script/NeedMatcher.cs`（纯逻辑 + 单测）
-- `Assets/Script/Guest.cs`（MonoBehaviour）
-- `Assets/Script/InnDirector.cs`（MonoBehaviour）
-- `Assets/Script/Variables/FloatVariable.cs`（通用数值 SO）+ `SilverVariable.asset`
-- `Assets/Script/Data/InnConfig.cs`（SO，集中数值）
-- `Assets/Script/Tests/NeedMatcherTests.cs`（Editor 单测）
+**新增（Phase 1 已完成）**
+- `Assets/script/FurnitureTag.cs`（枚举）
+- `Assets/script/GuestData.cs`（SO + `GuestFailBehavior`）
+- `Assets/script/NeedMatcher.cs`（纯逻辑 + `PlacedFurnitureInfo`）
+- `Assets/script/Data/InnConfig.cs`（SO，集中数值）
+- `Assets/Editor/NeedMatcherSelfTest.cs`（菜单自检，替代未引入的 Test Framework）
+
+**新增（Phase 2 已完成）**
+- `Assets/script/Guest.cs`（MonoBehaviour，客人状态机 + 占位小人）
+- `Assets/script/InnDirector.cs`（MonoBehaviour，日循环 + 布置快照 + `InnHudState`）
+- `Assets/Editor/GuestGenerator.cs`（菜单 **客栈/生成客人数据**，产出 `Assets/Resources/InnConfig.asset` 与 `Resources/Guests/guest_*.asset`）
+
+**新增（Phase 3 已完成）**
+- `Assets/script/InnExpansion.cs`（MonoBehaviour，单例；扩建校验/扣款/扩网格/存档，`CurrentSize` / `NextCost` / `ExpandCount` 供 HUD 读）
+- `Assets/script/UI/Core/UIToast.cs`（静态提示通道，`Show` / `ShowWarning`）
+
+**新增（Phase 4 工具）**
+- `Assets/script/InnPlaytestLog.cs`（运行时埋点，`RuntimeInitializeOnLoadMethod` 自建、常驻；订阅 `InnDirector.OnDaySettled`，每日追加一行到 `Application.persistentDataPath/playtest_log.csv`）
+- `Assets/Editor/EconomyCheck.cs`（菜单 **Tools/客栈/经济速率体检**：用当前资产推算日收入 / 家具总价 / 回本天数，先排除量级失衡）
+- `Assets/Editor/DataIntegrityCheck.cs`（菜单 **Tools/客栈/自检 数据完整性**：验证家具标签真的反序列化出来了、每种客人需求都有家具能提供）
+
+**修改（Phase 4）**
+- `InnDirector.cs`：新增 `InnDayReport` 结构 + `OnDaySettled` 事件 + 当日统计（`servedToday` / `lostToday` / 丢客归因）；`RestartSession()` 重开一局；`TimeScale` 属性；`DayLoop` 带 `sessionId` 会话隔离
+- `PlayerWallet.cs`：新增 `ResetToInitial()`
+- `FurniturePlacer.cs`：新增 `ClearAll()`（清家具 + 清占用 + 删存档）
+- `UIDemoController.cs`：新增 `F6` 倍速 / `F7` 日志目录 / `F8` 重开
+- `Assets/Data/*.asset`：`providesTags` 从手写的 hex（`01000000`）改为 Unity 标准序列化（`- 1`），否则 Unity 会静默丢弃，导致所有客人「没有床」而必然流失
+- `DailyReportPanel` + `DailyReportPanelBase` + prefab：面板高 320 → 430，新增 `LossText` 显示「到店 / 入住 / 流失」与逐条流失原因（`InnDayReport.lostBreakdown`）；`InnDirector.EndDay` 追加 4 个参数（归因串、到店、入住、流失）
+- `LayoutSaver`：保存改为原子写（`.tmp` → `File.Replace`），读档加异常兜底（坏档/版本过高按无存档处理，不抛异常到玩法）；`FurniturePlacer` 加变更防抖（`saveDebounceSeconds` 0.5s，`OnDisable`/退出强制 flush），扩建与手动存档仍立即写
+- `Assets/Editor/EconomyCheck.cs`：体检报告末尾给出**具体调参建议值**（目标 3 天买齐 → 反推 `baseRoomFee` / `mealPrice` / `guestsPerDay`），并注明日收入是「全部客人被满足」的上限、按 30% 流失折算
+
+**新增（中文字体，真机可用的前提）**
+- `Assets/Resources/Fonts/NotoSansCJKsc-Regular.otf`（Noto Sans CJK SC Regular，SIL OFL 1.1；许可见仓库根 `THIRD_PARTY_NOTICES.md`）
+- `Assets/script/UI/Core/UIFontFallback.cs`：改为「内置字体优先 → 系统字体兜底」，并缓存解析结果（原来每次开面板都重试系统字体）
+
+**新增（占用表收敛，替代原 P2 待办）**
+- `Assets/Editor/GridOccupancySelfTest.cs`（菜单 **Tools/客栈/自检 占用表**，35 条断言）
+
+**修改（占用表收敛）**
+- `GridSystem.cs`：占用表改为派生 —— 新增 `GridOccupancy` 结构 + `RebuildOccupancy(IList<GridOccupancy>)`（整表重建，返回重叠冲突数）+ `GetFootprint(baseSize, rotationY)`（唯一朝向换算口径）；`IsPositionAvailable` 增「忽略区」重载；`OccupyCells` 移除
+- `FurniturePlacer.cs`：`placedFurnitures` 为唯一真源，增删改/落位后统一 `RebuildGridOccupancy()`；拖动期不再解除占用，取消/失败零回写（同时修掉「落位失败回退时按新朝向占用原格子」的错配）
+- `PlacementPreview.cs`：删掉自成一套的 footprint 换算，改用 `GridSystem.GetFootprint`
+- `FurnitureData.cs`：新增 `GridSizeInt`（footprint 一律从它取，避免各处自行强转）
 
 **修改**
-- `FurnitureData.cs`：加 `providesTags`（不加不改既有字段）
-- `FurniturePlacer.cs`：旋转 footprint、放置扣费、暴露 `IReadOnlyList<FurnitureItem> PlacedItems` 供查询
-- `PlacementPreview.cs`：注入 `GridSystem`/`FurniturePlacer` 引用
-- `GridSystem.cs`：空守卫、`entryCell`、`GetCellDistance`、`Expand` 接口
-- `HUDPanel.cs` / `HUDData.cs`：扩展字段（银两订阅、需求、耐心）
+- `FurnitureData.cs`：**已加** `providesTags`；`FurnitureCategory` 追加 `Bed` / `WeaponRack` / `Stove`（末尾追加，不影响既有索引）
+- `FurniturePlacer.cs`：已改 `AddFurniture` 返回 bool 供预览判定；`PlacedObjects` 只读视图供 `InnDirector` 组装快照（旋转 footprint 已修，扣款不在这里）
+- `GridSystem.cs`：`entryCell`、`GetCellDistanceToEntry`、`CellToWorld` / `EntryWorldPosition`、`Expand`（空守卫已加）、`ClearOccupancy`（读档重建前清占用，修掉旧占用残留）
+- `InnLayoutData.cs`：**存档版本 1 → 2**，新增 `gridWidth` / `gridHeight`（0 表示旧存档，加载时保持场景尺寸）
+- `FurniturePlacer.cs`：存档写入网格尺寸、读档先恢复尺寸再 `ClearOccupancy`；点 UI 时不再穿透选中/拖动家具（`EventSystem.IsPointerOverGameObject`）
+- `PlayerWallet.cs`：**已改** `initialSilver` 100 → 150，与 tuning 对齐（场景里原来覆盖成 10000，已改回 150）
+- `HUDPanel.cs` + `HUDPanel.prefab`：已加日/客人/耐心条/提示条，并修掉白底白字；Phase 3 再加「扩建 N 两」按钮与「客栈 5×5」尺寸文本（每 0.05s 刷新，满级置灰；尺寸文本读 `GridSystem.gridSize`，改基准尺寸无需改 UI）
+- `HUDPanelBase.cs`：新增 `expandButton` 序列化字段（生成器模板同步）
+- `UIDemoController.cs`：新增 `F3` 打烊、`F4` 来客、`F5` 扩建
+- `StartScene.unity`：新增 `InnDirector`、`InnExpansion` 对象；`GridSystem` 初始网格 20×20 → **8×8 → 5×5**（2026-12-02 按仿真收到 5×5，与 `InnConfig.gridSize` 必须一致，否则扩建次数会反推错）；`PlayerWallet.initialSilver=150`
 
-> UI 目录按 `AGENTS.md` 实际路径 `Assets/Script/UI/`。
+> 路径以 [AGENTS.md](../AGENTS.md) 为准：运行时代码统一 `Assets/script/`，UI 为 `Assets/script/UI/`，编辑器工具为 `Assets/Editor/`。
 
 ### 8.7 约定遵守（改动前 self-check）
 
-- [ ] SO 仍只存数据（`GuestData`/`InnConfig`/`FloatVariable` 无场景态）
+- [ ] SO 仍只存数据（`GuestData` / `InnConfig` 无场景态；银两不进 SO）
 - [ ] 复用 `FurniturePlacer` 摆放链路，不重写射线/校验
-- [ ] 任何改 Transform 的动作仍同步占用 + `LayoutSaver`（放置扣费只是附加，不破坏不变式）
+- [ ] 任何改 Transform 的动作仍同步占用 + `LayoutSaver`（不破坏不变式）
 - [ ] 不重命名既有序列化字段（只新增）
-- [ ] UI 面板不直接改网格占用/`LayoutSaver`（经济只写 `SilverVariable`）
+- [ ] 经济读写只走 `PlayerWallet`（`Add` / `TrySpend`），扣款只在落位成功后，不新增第二个银两真源
+- [ ] UI 面板不直接改网格占用/`LayoutSaver`
 - [ ] `GameInputGate` 互斥保留
 
 ### 8.8 开放问题与决策点
 
-- **静修"距大堂"**：demo 是单网格房间，无独立大堂。建议把逻辑原点左下角 `(0,0)` 设为 `entryCell`，曼哈顿距离 ≥ N 即满足；N 取 tuning 的 [PLACEHOLDER]。待 playtest 定。
-- **床的并发上限**：demo "稀缺"靠有限床位。Phase 2 先做成"存在床即满足"，不在意同时住几人；若 playtest 显示不紧张，Phase 4 再加"每床占一个客人槽"的并发上限。
-- **扩建实现**：最简 = `GridSystem` 增大 `gridSize`（保留已占用格重建 `occupiedGrid`）；进阶 = 预建大网格只解锁部分。demo 用最简。
-- **单例解耦（P1）**：`UIManager.Instance` 单例在 demo 可暂不去掉（范围控制），但 `InnDirector` 应通过事件/SO 而非反向持单例与玩法层通信；列入后续重构。
+- **银两真源（已决议）**：以代码实际为准 —— `PlayerWallet` 单例是唯一真源，`TrySpend` / `Add` / `OnSilverChanged` 是唯一出入口。`Guest` / `InnDirector` 可持 `PlayerWallet.Instance`（运行时状态单例，非 UI 反向依赖）。
+- **起始银两（已对齐）**：`PlayerWallet.initialSilver` 为 150；按 2026-12-02 的仿真，150 刚好够「床 45 + 一件关键件 100」，第 1 天就必须选一条客流线，暂不再调。
+- **扣款时机（已决议并落地）**：改为落位成功后扣。`ShopPanel.OnBuyClicked` 只校验 `wallet.Silver`，`PlacementPreview.PlaceFurniture` 在 `FurniturePlacer.AddFurniture` 返回 true 后 `TrySpend`；Esc 取消或落位失败均不扣款，无需退款路径。`AddFurniture` 已由 void 改为返回 bool。
+- **静修"距大堂"（已按此实现）**：demo 是单网格房间，无独立大堂。`GridSystem.entryCell` 设为左下角 `(0,0)`，曼哈顿距离 ≥ `GuestData.minDistanceToEntry` 即满足；N 由 `InnConfig.quietDistance`（当前 4）经生成器写入文人数据。5×5 场地下 Manhattan ≥4 的格子有 10 个，屏风 2×1 仍有多个落点，不构成死局。
+- **床的并发上限（下一轮的重点）**：demo 的"稀缺"本该靠有限床位。当前实现是"存在床即满足"，一张床能接当天所有客人 —— 这正是信号 C（空间即代价）调完 5×5 后仍不过的根因：6 件家具只占 9/25 格。改法是"每张床每天只服务一位客人"（入住占用、离场释放），想接 10 人就要 10 张床 × 2 格 = 20 格，5×5 装不下必须扩建，一次同时解决 B/C/D。详见 [playtest_sim.md](playtest_sim.md) 第 5 节。
+- **扩建实现（已落地）**：用最简方案 —— `GridSystem.Expand` 增大 `gridSize` 并保留已占用格，同时平移 `gridOrigin` 让左下角世界坐标不变，因此已放家具、入口格、客人路径都不需要迁移。价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格），全部走 `InnConfig`；**每次扩建当日客流 +2**（`expandGuestBonus`）；网格尺寸进存档，扩建后重开仍保留。读档时若存档尺寸不在「基准 + n×步长」范围内（例如调过基准尺寸的旧档），忽略该字段并告警，避免扩建次数反推偏大。
+- **单例解耦（P1）**：玩法层对 `UIManager.Instance` 的依赖已由 `InputModeVariable`(SO) 解耦；`PlayerWallet.Instance` 是主动保留的运行时状态单例。`InnDirector` 与玩法层通信仍建议走事件/SO，避免单例依赖扩散。

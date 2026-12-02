@@ -1,3 +1,5 @@
+> 本文件仅供 Claude Code 读取。工程约定、代码组织与当前实现状态见 [AGENTS.md](AGENTS.md)；以下 GitNexus 段与 AGENTS.md 尾部保持同步，勿单独扩写。
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

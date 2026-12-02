@@ -19,6 +19,8 @@ public class DailyReportPanel : DailyReportPanelBase
             profitText = FindRecursive(transform, "ProfitText")?.GetComponent<Text>();
         if (satisfactionText == null)
             satisfactionText = FindRecursive(transform, "SatisfactionText")?.GetComponent<Text>();
+        if (lossText == null)
+            lossText = FindRecursive(transform, "LossText")?.GetComponent<Text>();
         if (closeButton == null)
             closeButton = FindRecursive(transform, "CloseButton")?.GetComponent<Button>();
 
@@ -43,7 +45,44 @@ public class DailyReportPanel : DailyReportPanelBase
                 profitText.text = $"盈亏：{income - expense}";
             if (satisfactionText != null)
                 satisfactionText.text = $"满意度：{Arg<float>(args, 3):F1}";
+
+            ApplyLossText(args);
         }
+    }
+
+    /// <summary>
+    /// 显示当日流失明细。参数约定：args[4]=丢客归因（分号分隔），args[5..7]=到店/入住/流失人数。
+    /// 只传前四个参数（旧的调试调用）时隐藏这一行，不显示误导性的「无人到店」。
+    /// </summary>
+    private void ApplyLossText(object[] args)
+    {
+        if (lossText == null)
+            return;
+
+        if (args.Length <= 4)
+        {
+            lossText.text = string.Empty;
+            return;
+        }
+
+        int guests = Arg<int>(args, 5);
+        int served = Arg<int>(args, 6);
+        int lost = Arg<int>(args, 7);
+        string breakdown = Arg<string>(args, 4);
+
+        if (lost <= 0)
+        {
+            lossText.text = guests > 0
+                ? $"今日到店 {guests} 人 · 入住 {served} 人\n无人流失"
+                : "今日无人到店";
+            return;
+        }
+
+        string detail = string.IsNullOrEmpty(breakdown) || breakdown == "none"
+            ? "流失原因未记录"
+            : breakdown.Replace(";", "\n").Replace(":", "：");
+
+        lossText.text = $"今日到店 {guests} · 入住 {served} · 流失 {lost}\n{detail}";
     }
 
     private void OnCloseClicked()
