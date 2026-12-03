@@ -17,6 +17,16 @@ public class FurnitureData : ScriptableObject
     [Tooltip("决定能满足哪类客人需求；与分类 category 无关")]
     public List<FurnitureTag> providesTags = new List<FurnitureTag>();
 
+    [Header("功能数值")]
+    [Tooltip("餐位：仅 Dining 类有意义。全店餐位之和决定餐饮翻台加成，见 NeedMatcher.MealValue")]
+    public int diningSeats;
+
+    [Tooltip("房费加成（两）：仅 Lodging 类有意义。取全场最好的那张床，不追踪客人实际住哪张")]
+    public int roomFeeBonus;
+
+    [Tooltip("餐费加成（两）：仅 Storage 类有意义。多件累加，受 InnConfig.mealCabinetBonusMax 封顶")]
+    public int mealBonus;
+
     /// <summary>
     /// gridSize 的整数格版本。footprint 一律从这里取，避免各处自己 (int) 强转。
     /// </summary>
@@ -33,5 +43,6 @@ public enum FurnitureCategory
     Lighting,       // 照明
     Bed,            // 床
     WeaponRack,     // 兵器架
-    Stove           // 灶台
+    Stove,          // 灶台
+    Cabinet         // 柜架（橱柜/货架，备料用；追加于末尾以保住已有资产的序列化值）
 }

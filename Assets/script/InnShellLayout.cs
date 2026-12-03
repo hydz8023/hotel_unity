@@ -1,0 +1,437 @@
+using System.Collections.Generic;
+
+/// <summary>
+/// 客栈建筑（台基、墙、柱、梁、檐、匾额、灯笼、酒旗、院前杂物）的**纯几何数据**。
+///
+/// 为什么单独拆出来：
+/// - 不含任何 UnityEngine 类型，可以在编辑器外跑（`Tools/preview_inn_shell.py` 吃它导出的 JSON
+///   出等距预览），不开 Unity 也能看比例；
+/// - <see cref="InnShell"/> 只负责「把零件变成 GameObject」，尺寸/位置全在这里，调建筑只改这个文件；
+/// - 墙要跟着栅格扩建（5×5 → 9×9）重算，所以参数是栅格尺寸，不写死坐标。
+///
+/// 坐标约定与家具一致：单位米，y=0 是地面。相机在 (-X, -Z) 象限俯视（约 31°），
+/// 所以 **-X 与 -Z 是玩家看到的两面**。
+///
+/// ⚠️ 为什么这两面不砌高墙：
+/// 俯角 31° 时，高度 h 的遮挡物会盖住身后 h / tan31° ≈ 1.64h 的地面。2.3 米墙 = 挡住 3.8 米，
+/// 5×5 的屋子几乎全被遮住，家具摆上去玩家看不见。所以采用「剖开式」：
+/// 面向相机的两面只做 0.36 米台基 + 立柱 + 檐枋，实墙、檐口、屋顶全部放在背面（+X / +Z），
+/// 那边永远在房屋之后，不遮挡地面。
+///
+/// ⚠️ 入口开在 (-X, -Z) 这个角上：
+/// 客人出生点固定在 `entry + (-1,0,-1) × 1.2`（`InnDirector.SpawnGuest`），进屋走对角线。
+/// 门开在某面墙中间的话，客人会直接从墙里穿过去 —— 寻路网是预先烘焙的，加墙不改路径。
+/// 角上那根柱子也故意不立。
+/// </summary>
+public struct ShellPart
+{
+    public string name;
+    public float x, y, z;        // 中心点
+    public float sx, sy, sz;     // 尺寸（未旋转时的包围盒）
+    public float rotX, rotY, rotZ;
+    public string color;         // 配色键：Assets/Materials/Furniture/&lt;key&gt;.mat；"text" 表示文字
+    public string text;          // 非空表示这一件是文字（世界空间 Canvas，不是方块）
+
+    public ShellPart(string name, string color,
+                     float x, float y, float z,
+                     float sx, float sy, float sz,
+                     float rotX = 0f, float rotY = 0f, float rotZ = 0f)
+    {
+        this.name = name;
+        this.color = color;
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.sx = sx;
+        this.sy = sy;
+        this.sz = sz;
+        this.rotX = rotX;
+        this.rotY = rotY;
+        this.rotZ = rotZ;
+        text = null;
+    }
+}
+
+public static class InnShellLayout
+{
+    // ── 竖向尺寸 ──────────────────────────────────────
+    public const float FloorTop = 0.025f;      // 木地板面高度，2.5cm：家具腿基本看不出被埋
+    public const float PlinthHeight = 0.36f;   // 台基（正面只到膝盖以下，不挡视线）
+    public const float WallThickness = 0.16f;
+    public const float WallHeight = 2.30f;     // 实墙高度（只在背面）
+    public const float BeamHeight = 0.22f;     // 檐枋
+    public const float PostSize = 0.22f;
+    public const float Margin = 0.35f;         // 墙内表面到栅格边界的余量，贴墙家具才不会插进墙里
+    public const float OpenWidth = 1.70f;      // 敞门开口（沿两面墙，从角上算起）
+
+    public const string InnName = "清风客栈";
+
+    public static List<ShellPart> Build(int gridW, int gridH, float cellSize)
+    {
+        var parts = new List<ShellPart>(128);
+
+        float halfX = gridW * cellSize * 0.5f;
+        float halfZ = gridH * cellSize * 0.5f;
+        float wx = halfX + Margin;             // 左右墙中线
+        float wz = halfZ + Margin;             // 前后墙中线
+        float t = WallThickness;
+        float h = WallHeight;
+        float endX = wx + t * 0.5f;
+        float endZ = wz + t * 0.5f;
+
+        float frontStartX = -wx + OpenWidth;   // 前侧（-Z）从 x 这头开始
+        float leftStartZ = -wz + OpenWidth;    // 左侧（-X）从 z 这头开始
+
+        AddCourtyard(parts, halfX, halfZ);
+        AddFloor(parts, halfX, halfZ);
+        AddPlinth(parts, wx, wz, endX, endZ, frontStartX, leftStartZ, t);
+        AddBackWalls(parts, wx, wz, endX, endZ, t, h);
+        AddPosts(parts, wx, wz, frontStartX, leftStartZ);
+        AddBeams(parts, wx, wz);
+        AddBackEaves(parts, wx, wz);
+        AddPlaque(parts, wz, t);
+        AddLanterns(parts, wx, wz);
+        AddBanner(parts, wx, wz);
+        AddEntrance(parts, wx, wz, frontStartX, leftStartZ);
+        AddYardProps(parts, wx, wz);
+
+        return parts;
+    }
+    // ── 院墙：把「这家客栈的院子」框出来 ──────────────────────
+    //    高度只有 1.25 米（加瓦帽 1.35），离栅格 ≥ 4 米，遮挡落在院子自己身上，
+    //    不会盖住屋内地面。开口和屋门一样留在 (-X,-Z) 角，石板路正好穿过去。
+    private static void AddCourtyard(List<ShellPart> parts, float halfX, float halfZ)
+    {
+        float r = System.Math.Max(halfX, halfZ) + 4.0f;      // 院墙到中心的距离
+        float t = 0.34f;
+        float h = 1.25f;
+        const float gate = 2.20f;                            // 角上开口
+
+        float startX = -r + gate;
+        float startZ = -r + gate;
+
+        // -Z 侧（从开口到右端）
+        float lenZ = (r + t * 0.5f) - startX;
+        parts.Add(new ShellPart("yard_front", "paper_warm",
+            (startX + r + t * 0.5f) * 0.5f, h * 0.5f, -r, lenZ, h, t));
+        // -X 侧
+        float lenX = (r + t * 0.5f) - startZ;
+        parts.Add(new ShellPart("yard_left", "paper_warm",
+            -r, h * 0.5f, (startZ + r + t * 0.5f) * 0.5f, t, h, lenX));
+        // +Z / +X 侧整面
+        float full = r * 2f + t;
+        parts.Add(new ShellPart("yard_back", "paper_warm", 0f, h * 0.5f, r, full, h, t));
+        parts.Add(new ShellPart("yard_right", "paper_warm", r, h * 0.5f, 0f, t, h, full));
+
+        // 瓦帽：压一圈青瓦，白墙灰顶才像院墙
+        float capY = h + 0.05f;
+        parts.Add(new ShellPart("yard_cap_front", "tile",
+            (startX + r + t * 0.5f) * 0.5f, capY, -r, lenZ + 0.10f, 0.10f, t + 0.12f));
+        parts.Add(new ShellPart("yard_cap_left", "tile",
+            -r, capY, (startZ + r + t * 0.5f) * 0.5f, t + 0.12f, 0.10f, lenX + 0.10f));
+        parts.Add(new ShellPart("yard_cap_back", "tile", 0f, capY, r, full + 0.10f, 0.10f, t + 0.12f));
+        parts.Add(new ShellPart("yard_cap_right", "tile", r, capY, 0f, t + 0.12f, 0.10f, full + 0.10f));
+
+        // 门柱：开口两侧各一根，比院墙高一截，路口才立得住
+        float postH = 1.95f;
+        parts.Add(new ShellPart("yard_post_front", "wood_dark", startX, postH * 0.5f, -r, 0.34f, postH, 0.34f));
+        parts.Add(new ShellPart("yard_post_left", "wood_dark", -r, postH * 0.5f, startZ, 0.34f, postH, 0.34f));
+        parts.Add(new ShellPart("yard_post_front_cap", "tile", startX, postH + 0.06f, -r, 0.44f, 0.12f, 0.44f));
+        parts.Add(new ShellPart("yard_post_left_cap", "tile", -r, postH + 0.06f, startZ, 0.44f, 0.12f, 0.44f));
+
+        // 门枕石
+        parts.Add(new ShellPart("yard_step_front", "stone", startX, 0.06f, -r + 0.30f, 0.60f, 0.12f, 0.40f));
+        parts.Add(new ShellPart("yard_step_left", "stone", -r + 0.30f, 0.06f, startZ, 0.40f, 0.12f, 0.60f));
+    }
+
+    // ── 木地板：0.5 米宽的板条，深浅交替、板长错开 ────────────────
+    private static void AddFloor(List<ShellPart> parts, float halfX, float halfZ)
+    {
+        float deckX = halfX + 0.12f;
+        float deckZ = halfZ + 0.12f;
+        const float plankW = 0.50f;
+        const float gap = 0.015f;
+        float thick = 0.05f;
+        float top = FloorTop;
+
+        int count = (int)System.Math.Ceiling((2f * deckX) / plankW);
+        for (int i = 0; i < count; i++)
+        {
+            float x0 = -deckX + i * plankW;
+            float x1 = System.Math.Min(x0 + plankW, deckX);
+            float w = x1 - x0 - gap;
+            if (w <= 0.02f)
+            {
+                continue;
+            }
+
+            float inset = (i % 3) * 0.04f;     // 手工铺出来的错缝感
+            parts.Add(new ShellPart(
+                $"floor_{i:00}", (i % 2 == 0) ? "wood_mid" : "wood_light",
+                (x0 + x1) * 0.5f, top - thick * 0.5f, 0f,
+                w, thick, deckZ * 2f - inset));
+        }
+    }
+
+    // ── 台基：正/左两面到膝盖的石头矮边，把屋子「托」起来 ───────────
+    private static void AddPlinth(List<ShellPart> parts, float wx, float wz,
+                                  float endX, float endZ,
+                                  float frontStartX, float leftStartZ, float t)
+    {
+        float y = PlinthHeight * 0.5f;
+        float thickness = 0.22f;
+
+        // 前侧：从敞门边到右端头（角上留口给客人进）
+        float frontW = endX - frontStartX;
+        parts.Add(new ShellPart("plinth_front", "stone",
+            (frontStartX + endX) * 0.5f, y, -(wz + t * 0.5f) + thickness * 0.5f,
+            frontW, PlinthHeight, thickness));
+
+        // 左侧：从敞门边到里端头
+        float leftW = endZ - leftStartZ;
+        parts.Add(new ShellPart("plinth_left", "stone",
+            -(wx + t * 0.5f) + thickness * 0.5f, y, (leftStartZ + endZ) * 0.5f,
+            thickness, PlinthHeight, leftW));
+
+        // 台基压顶：一条深色石沿，边界更清楚
+        parts.Add(new ShellPart("plinth_cap_front", "stone",
+            (frontStartX + endX) * 0.5f, PlinthHeight + 0.02f, -(wz + t * 0.5f) + thickness * 0.5f,
+            frontW + 0.04f, 0.06f, thickness + 0.08f));
+        parts.Add(new ShellPart("plinth_cap_left", "stone",
+            -(wx + t * 0.5f) + thickness * 0.5f, PlinthHeight + 0.02f, (leftStartZ + endZ) * 0.5f,
+            thickness + 0.08f, 0.06f, leftW + 0.04f));
+    }
+
+    // ── 背面实墙：+X / +Z 两面（相机在背后看不见它们挡地面）──────────
+    private static void AddBackWalls(List<ShellPart> parts, float wx, float wz,
+                                     float endX, float endZ, float t, float h)
+    {
+        float full = endZ * 2f + 0.02f;
+        parts.Add(new ShellPart("wall_right", "wood_light", wx, h * 0.5f, 0f, t, h, full));
+        parts.Add(new ShellPart("wall_back", "wood_light", 0f, h * 0.5f, wz, full, h, t));
+
+        // 内侧面露在相机视野里，加几条木框让它不像一块板
+        float inZ = wz - t * 0.5f - 0.015f;
+        float inX = wx - t * 0.5f - 0.015f;
+        parts.Add(new ShellPart("wall_back_rail_top", "wood_dark", 0f, 2.02f, inZ, full - 0.3f, 0.10f, 0.03f));
+        parts.Add(new ShellPart("wall_back_rail_low", "wood_dark", 0f, 0.30f, inZ, full - 0.3f, 0.14f, 0.03f));
+        for (int i = 0; i < 5; i++)
+        {
+            float x = -wx + 0.55f + i * ((wx * 2f - 1.1f) / 4f);
+            parts.Add(new ShellPart($"wall_back_stud_{i}", "wood_dark", x, h * 0.5f, inZ, 0.16f, h, 0.03f));
+        }
+
+        parts.Add(new ShellPart("wall_right_rail", "wood_dark", inX, 0.30f, 0f, 0.03f, 0.14f, full - 0.3f));
+
+        // 后墙挂一幅布幔：整间屋子只有木板会显得空，布色是唯一的软装
+        parts.Add(new ShellPart("wall_back_rod", "wood_dark", wx * 0.45f, 2.28f, inZ - 0.03f, 1.10f, 0.06f, 0.06f));
+        parts.Add(new ShellPart("wall_back_cloth", "cloth_blue", wx * 0.45f, 1.42f, inZ - 0.05f, 0.98f, 1.66f, 0.04f));
+        parts.Add(new ShellPart("wall_back_cloth_hem", "paper_warm", wx * 0.45f, 0.57f, inZ - 0.055f, 0.98f, 0.14f, 0.05f));
+    }
+
+    // ── 立柱：三个角 + 敞门两侧（角上那根故意不立）＋ 柱头垫块 ────────
+    private static void AddPosts(List<ShellPart> parts, float wx, float wz,
+                                 float frontStartX, float leftStartZ)
+    {
+        float postH = WallHeight + BeamHeight;
+        float p = PostSize;
+
+        var posts = new[]
+        {
+            ("post_front_right", wx, -wz),
+            ("post_right_back", wx, wz),
+            ("post_left_back", -wx, wz),
+            ("post_gate_front", frontStartX, -wz),
+            ("post_gate_left", -wx, leftStartZ),
+        };
+
+        foreach (var post in posts)
+        {
+            parts.Add(new ShellPart(post.Item1, "wood_dark",
+                post.Item2, postH * 0.5f, post.Item3, p, postH, p));
+            parts.Add(new ShellPart(post.Item1 + "_cap", "wood_mid",
+                post.Item2, WallHeight - 0.02f, post.Item3,
+                p + 0.16f, 0.08f, p + 0.16f));
+        }
+
+    }
+
+    // ── 檐枋：四边一圈，正面的横梁架在两根门柱上 ─────────────────
+    private static void AddBeams(List<ShellPart> parts, float wx, float wz)
+    {
+        float beamY = WallHeight + BeamHeight * 0.5f;
+        float len = (wx + 0.30f) * 2f;
+
+        parts.Add(new ShellPart("beam_front", "wood_dark", 0f, beamY, -wz, len, BeamHeight, 0.30f));
+        parts.Add(new ShellPart("beam_back", "wood_dark", 0f, beamY, wz, len, BeamHeight, 0.30f));
+        parts.Add(new ShellPart("beam_left", "wood_dark", -wx, beamY, 0f, 0.30f, BeamHeight, len));
+        parts.Add(new ShellPart("beam_right", "wood_dark", wx, beamY, 0f, 0.30f, BeamHeight, len));
+    }
+
+    // ── 背面出檐 + 屋面：只做 +X / +Z，正面不做（会挡住整间屋子的地面）──
+    //    做法是单坡顶：内缘压在后墙墙头（2.62 米），往外斜下 14° 落到 2.34 米，
+    //    坡脚用封檐板收口、内缘加屋脊 —— 三件套咬住，屋顶才不会像一片浮板。
+    private static void AddBackEaves(List<ShellPart> parts, float wx, float wz)
+    {
+        const float slopeY = 2.62f;      // 内缘高度（檐枋顶 2.52 再抬一点，压住墙头）
+        const float depth = 1.50f;       // 出檐进深
+        const float tilt = 11f;
+        float drop = depth * (float)System.Math.Tan(tilt * System.Math.PI / 180.0);   // 坡脚比内缘低多少
+
+        float midZ = wz + 0.06f + depth * 0.5f;
+        float midY = slopeY - drop * 0.5f;
+        float len = (wx + 0.30f) * 2f + 0.30f;
+
+        // 屋面
+        parts.Add(new ShellPart("roof_back", "tile", 0f, midY, midZ, len, 0.07f, depth, rotX: tilt));
+        parts.Add(new ShellPart("roof_right", "tile", midZ, midY, 0f, depth, 0.07f, len, rotZ: -tilt));
+
+        // 屋脊：压住墙面与屋面的接缝
+        float ridgeZ = wz + 0.06f;
+        parts.Add(new ShellPart("ridge_back", "tile", 0f, slopeY + 0.06f, ridgeZ, len, 0.14f, 0.22f));
+        parts.Add(new ShellPart("ridge_right", "tile", ridgeZ, slopeY + 0.06f, 0f, 0.22f, 0.14f, len));
+
+        // 封檐板：坡脚的竖板，檐口靠它收边
+        float edgeZ = wz + 0.06f + depth - 0.02f;
+        float edgeY = slopeY - drop;
+        parts.Add(new ShellPart("fascia_back", "wood_dark", 0f, edgeY - 0.06f, edgeZ, len + 0.06f, 0.26f, 0.10f));
+        parts.Add(new ShellPart("fascia_right", "wood_dark", edgeZ, edgeY - 0.06f, 0f, 0.10f, 0.26f, len + 0.06f));
+
+        // 瓦当：坡脚一排小方头，把「一片瓦」的层次做出来
+        // （命名用序号而不是坐标：Hierarchy 里 `tilecap_back_-2.85` 这种没法看）
+        int capIndex = 0;
+        for (float x = -wx; x <= wx + 0.01f; x += 0.32f, capIndex++)
+        {
+            parts.Add(new ShellPart($"tilecap_back_{capIndex:00}", "tile",
+                x, edgeY - 0.05f, edgeZ - 0.02f, 0.13f, 0.13f, 0.10f));
+        }
+        capIndex = 0;
+        for (float z = -wz; z <= wz + 0.01f; z += 0.32f, capIndex++)
+        {
+            parts.Add(new ShellPart($"tilecap_right_{capIndex:00}", "tile",
+                edgeZ - 0.02f, edgeY - 0.05f, z, 0.10f, 0.13f, 0.13f));
+        }
+
+        // 椽：贴在屋面底下，坡向外
+        float rafterY = midY - 0.08f;
+        const float step = 0.78f;
+        int n = (int)System.Math.Floor((wx * 2f) / step);
+        for (int i = 0; i <= n; i++)
+        {
+            float x = -wx + i * step;
+            parts.Add(new ShellPart($"rafter_back_{i:00}", "wood_mid",
+                x, rafterY, midZ, 0.08f, 0.10f, depth - 0.10f, rotX: tilt));
+        }
+
+        int m = (int)System.Math.Floor((wz * 2f) / step);
+        for (int i = 0; i <= m; i++)
+        {
+            float z = -wz + i * step;
+            parts.Add(new ShellPart($"rafter_right_{i:00}", "wood_mid",
+                midZ, rafterY, z, depth - 0.10f, 0.10f, 0.08f, rotZ: -tilt));
+        }
+    }
+
+    // ── 匾额：挂在后墙内侧，正对相机 —— 放门口会挡住屋子中间的地面 ─────
+    private static void AddPlaque(List<ShellPart> parts, float wz, float t)
+    {
+        float z = wz - t * 0.5f - 0.05f;
+        float y = 2.02f;
+
+        parts.Add(new ShellPart("plaque_board", "wood_dark", 0f, y, z, 2.10f, 0.64f, 0.07f));
+        parts.Add(new ShellPart("plaque_trim_top", "metal", 0f, y + 0.31f, z - 0.02f, 2.16f, 0.06f, 0.09f));
+        parts.Add(new ShellPart("plaque_trim_bottom", "metal", 0f, y - 0.31f, z - 0.02f, 2.16f, 0.06f, 0.09f));
+
+        ShellPart text = new ShellPart("plaque_text", "text", 0f, y, z - 0.05f, 1.92f, 0.46f, 0.02f, rotY: 180f);
+        text.text = InnName;
+        parts.Add(text);
+    }
+
+    // ── 两只红灯笼：挂在敞门两侧的门柱上，正好夹住入口 ────────────────
+    private static void AddLanterns(List<ShellPart> parts, float wx, float wz)
+    {
+        // (x, z) 分别贴在两根门柱的外侧
+        var spots = new[]
+        {
+            ("lantern_gate_front", -1.15f, -(wz + 0.26f)),
+            ("lantern_gate_left", -(wx + 0.26f), -1.15f),
+        };
+
+        foreach (var s in spots)
+        {
+            float x = s.Item2;
+            float z = s.Item3;
+            string n = s.Item1;
+
+            parts.Add(new ShellPart(n + "_cord", "wood_dark", x, 2.20f, z, 0.03f, 0.34f, 0.03f));
+            parts.Add(new ShellPart(n + "_cap_top", "metal", x, 2.01f, z, 0.34f, 0.06f, 0.34f));
+            parts.Add(new ShellPart(n + "_body", "lacquer_red", x, 1.77f, z, 0.34f, 0.44f, 0.34f));
+            parts.Add(new ShellPart(n + "_glow", "lantern_glow", x, 1.77f, z, 0.21f, 0.31f, 0.21f));
+            parts.Add(new ShellPart(n + "_cap_bottom", "metal", x, 1.53f, z, 0.28f, 0.05f, 0.28f));
+            parts.Add(new ShellPart(n + "_tassel", "lacquer_red", x, 1.38f, z, 0.06f, 0.24f, 0.06f));
+        }
+    }
+
+    // ── 酒旗：门外一根杆挑一幅红布 ─────────────────────────
+    private static void AddBanner(List<ShellPart> parts, float wx, float wz)
+    {
+        float x = -(wx + 0.85f);
+        float z = -wz + 1.80f;
+
+        parts.Add(new ShellPart("banner_pole", "wood_dark", x, 1.65f, z, 0.10f, 3.30f, 0.10f));
+        parts.Add(new ShellPart("banner_arm", "wood_dark", x, 3.18f, z + 0.42f, 0.08f, 0.08f, 0.92f));
+        parts.Add(new ShellPart("banner_finial", "metal", x, 3.36f, z, 0.14f, 0.14f, 0.14f));
+        parts.Add(new ShellPart("banner_cloth", "cloth_red", x + 0.02f, 2.42f, z + 0.40f, 0.05f, 1.45f, 0.62f));
+        parts.Add(new ShellPart("banner_hem", "paper_warm", x + 0.025f, 1.65f, z + 0.40f, 0.055f, 0.16f, 0.62f));
+        parts.Add(new ShellPart("banner_top_bar", "wood_dark", x + 0.02f, 3.14f, z + 0.40f, 0.07f, 0.06f, 0.66f));
+    }
+
+    // ── 入口：门槛石 + 斜向石板路 + 门口一块石地 ───────────────
+    private static void AddEntrance(List<ShellPart> parts, float wx, float wz,
+                                    float frontStartX, float leftStartZ)
+    {
+        float y = 0.045f;
+
+        parts.Add(new ShellPart("threshold_front", "stone",
+            (frontStartX - wx) * 0.5f, y, -wz, OpenWidth - 0.1f, 0.09f, 0.42f));
+        parts.Add(new ShellPart("threshold_left", "stone",
+            -wx, y, (leftStartZ - wz) * 0.5f, 0.42f, 0.09f, OpenWidth - 0.1f));
+
+        // 门口石地：铺在敞门下方，和木地板做一个材质上的分界
+        parts.Add(new ShellPart("entry_pad", "stone",
+            -wx + OpenWidth * 0.5f + 0.10f, 0.026f, -wz + OpenWidth * 0.5f + 0.10f,
+            OpenWidth - 0.30f, 0.02f, OpenWidth - 0.30f, rotY: 45f));
+
+        // 台阶：沿两面墙做出 L 形，把 0.36 米台基接回地面
+        float gateMid = (-wx + frontStartX) * 0.5f;     // 开口中点，扩建后自动跟着走
+        parts.Add(new ShellPart("step_front", "stone",
+            gateMid, 0.075f, -(wz + 0.46f), 2.00f, 0.15f, 0.66f));
+        parts.Add(new ShellPart("step_left", "stone",
+            -(wx + 0.46f), 0.075f, gateMid, 0.66f, 0.15f, 2.00f));
+
+        // 石板路：沿着客人走进来的那条对角线
+        for (int i = 0; i < 6; i++)
+        {
+            float k = 0.62f + i * 0.72f;
+            parts.Add(new ShellPart($"path_{i}", "stone",
+                -wx - k * 0.7071f, 0.03f, -wz - k * 0.7071f,
+                1.30f, 0.06f, 0.52f, rotY: 45f));
+        }
+    }
+
+    // ── 院子杂物：酒坛 / 水缸 / 柴堆，全在墙外，不占可摆家具的格子 ──────
+    private static void AddYardProps(List<ShellPart> parts, float wx, float wz)
+    {
+        parts.Add(new ShellPart("jar_a", "ceramic", -wx + 1.55f, 0.21f, -(wz + 0.62f), 0.42f, 0.42f, 0.42f));
+        parts.Add(new ShellPart("jar_a_lid", "lacquer_red", -wx + 1.55f, 0.45f, -(wz + 0.62f), 0.46f, 0.06f, 0.46f));
+        parts.Add(new ShellPart("jar_b", "ceramic", -wx + 2.05f, 0.18f, -(wz + 0.70f), 0.36f, 0.36f, 0.36f));
+        parts.Add(new ShellPart("jar_b_lid", "lacquer_red", -wx + 2.05f, 0.38f, -(wz + 0.70f), 0.40f, 0.05f, 0.40f));
+
+        parts.Add(new ShellPart("vat", "stone", -(wx + 0.78f), 0.30f, 0.55f, 0.72f, 0.60f, 0.72f));
+        parts.Add(new ShellPart("vat_rim", "stone", -(wx + 0.78f), 0.61f, 0.55f, 0.80f, 0.06f, 0.80f));
+
+        parts.Add(new ShellPart("log_a", "wood_dark", -(wx + 0.70f), 0.11f, -wz + 0.75f, 0.20f, 0.20f, 0.62f));
+        parts.Add(new ShellPart("log_b", "wood_dark", -(wx + 0.70f), 0.11f, -wz + 1.40f, 0.20f, 0.20f, 0.62f));
+        parts.Add(new ShellPart("log_c", "wood_dark", -(wx + 0.70f), 0.31f, -wz + 1.08f, 0.20f, 0.20f, 0.62f));
+    }
+}

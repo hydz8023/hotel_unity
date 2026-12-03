@@ -9,5 +9,6 @@ public enum FurnitureTag
     Quiet,      // 静修：屏风，需配合与入口的距离
     Weapon,     // 兵器：兵器架
     Kitchen,    // 烹饪：灶台，解锁餐饮收入
-    Dining      // 用餐：桌椅，配合灶台产生餐饮收入
+    Dining,     // 用餐：桌椅，配合灶台产生餐饮收入
+    Storage     // 备料：橱柜/货架，提升餐费单价（见 FurnitureData.mealBonus）
 }

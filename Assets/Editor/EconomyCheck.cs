@@ -139,6 +139,32 @@ public class EconomyCheckWindow : EditorWindow
             sb.AppendLine();
 
             // ── 单人收入 ──
+            // 餐饮不再是固定单价：餐位越多越贵。这里按「开局布局」（1 木桌 4 席 + 1 木椅 1 席 = 5 餐位）
+            // 算一个基准值，满配能到多少另在下面的阶梯表里给出。
+            int startSeats = 5;
+            int mealAtStart = NeedMatcher.MealValue(
+                new List<PlacedFurnitureInfo> { new PlacedFurnitureInfo(null, 0, startSeats, 0, 0) },
+                config.mealPrice,
+                config.mealSeatsPerBonus,
+                config.mealSeatBonusMax,
+                config.mealCabinetBonusMax);
+
+            sb.AppendLine($"--- 餐饮阶梯（基准 {config.mealPrice} 两，每 {config.mealSeatsPerBonus} 餐位 +1，翻台上限 +{config.mealSeatBonusMax}，备料上限 +{config.mealCabinetBonusMax}）---");
+            for (int seats = 1; seats <= 24; seats += 1)
+            {
+                if (seats != 1 && seats % 3 != 0 && seats != 4 && seats != 5 && seats != startSeats)
+                {
+                    continue;
+                }
+
+                int v = NeedMatcher.MealValue(
+                    new List<PlacedFurnitureInfo> { new PlacedFurnitureInfo(null, 0, seats, 0, 0) },
+                    config.mealPrice, config.mealSeatsPerBonus, config.mealSeatBonusMax, config.mealCabinetBonusMax);
+                sb.AppendLine($"  {seats,2} 餐位 → {v,2} 两");
+            }
+            sb.AppendLine($"  开局布局按 {startSeats} 餐位算，单人餐饮 {mealAtStart} 两");
+            sb.AppendLine();
+
             sb.AppendLine("--- 单人收入（含餐饮，需灶台+桌椅）---");
             float avgGuestIncome = 0f;
             float sumMultiplier = 0f;
@@ -151,11 +177,11 @@ public class EconomyCheckWindow : EditorWindow
                 string[] names = { "普通旅人", "文人", "侠客" };
                 for (int i = 0; i < names.Length; i++)
                 {
-                    int income = Mathf.RoundToInt(config.baseRoomFee * multipliers[i]) + config.mealPrice;
+                    int income = Mathf.RoundToInt(config.baseRoomFee * multipliers[i]) + mealAtStart;
                     avgGuestIncome += income;
                     sumMultiplier += multipliers[i];
-                    sumMeal += config.mealPrice;
-                    sb.AppendLine($"  {names[i],-6} 房费 {Mathf.RoundToInt(config.baseRoomFee * multipliers[i]),3} + 餐饮 {config.mealPrice,2} = {income,3} 两");
+                    sumMeal += mealAtStart;
+                    sb.AppendLine($"  {names[i],-6} 房费 {Mathf.RoundToInt(config.baseRoomFee * multipliers[i]),3} + 餐饮 {mealAtStart,2} = {income,3} 两");
                 }
 
                 avgGuestIncome /= names.Length;
@@ -166,7 +192,7 @@ public class EconomyCheckWindow : EditorWindow
                 {
                     GuestData g = guests[i];
                     int room = Mathf.RoundToInt(config.baseRoomFee * g.roomFeeMultiplier);
-                    int meal = g.wantsMeal ? config.mealPrice : 0;
+                    int meal = g.wantsMeal ? mealAtStart : 0;
                     int income = room + meal;
                     avgGuestIncome += income;
                     sumMultiplier += g.roomFeeMultiplier;

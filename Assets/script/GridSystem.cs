@@ -228,6 +228,38 @@ public class GridSystem : MonoBehaviour
     }
 
     /// <summary>
+    /// 把吸附点夹到「footprint 完全落在网格内」的最接近位置。
+    /// <para>
+    /// 旋转后专用的修正：1×2 的床贴着右墙转成 2×1 会多占出去一格，
+    /// 不夹回来玩家只会看到凭空变红，完全读不出是"越界"。
+    /// 已经在界内时原样返回，避免无谓的浮点抖动。
+    /// </para>
+    /// </summary>
+    public Vector3 ClampToGrid(Vector3 worldPos, Vector2Int size)
+    {
+        Vector2 cornerOrigin = GetGridCornerOrigin();
+        int halfX = (size.x - 1) / 2;
+        int halfZ = (size.y - 1) / 2;
+
+        int startX = Mathf.RoundToInt((worldPos.x - cornerOrigin.x) / cellSize) - halfX;
+        int startZ = Mathf.RoundToInt((worldPos.z - cornerOrigin.y) / cellSize) - halfZ;
+
+        int clampedX = Mathf.Clamp(startX, 0, Mathf.Max(0, gridSize.x - size.x));
+        int clampedZ = Mathf.Clamp(startZ, 0, Mathf.Max(0, gridSize.y - size.y));
+
+        if (clampedX == startX && clampedZ == startZ)
+        {
+            return worldPos;
+        }
+
+        return new Vector3(
+            cornerOrigin.x + (clampedX + halfX) * cellSize,
+            0f,
+            cornerOrigin.y + (clampedZ + halfZ) * cellSize);
+    }
+
+
+    /// <summary>
     /// 格子中心的世界坐标（网格数学按世界 XZ 计算，y 恒为 0）。
     /// </summary>
     public Vector3 CellToWorld(Vector2Int cell)

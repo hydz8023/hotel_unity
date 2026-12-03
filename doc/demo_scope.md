@@ -194,7 +194,20 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 9 — 店小二与寻路（已完成，对应 TimeLine v0.4 第 9 周）**：`InnWaiter` 自举 + `NavMeshAgent` 从 `InnDirector.ReadyGuests` 挑最近一位走过去，调 `TryServeGuest(guest, InnServeSource.Waiter, out income)`；**跑堂里没有一行需求判定**，来源只影响小费与日结计数。寻路走**预烘焙 + `NavMeshObstacle` 挖洞**（原计划的「家具变更后动态烘焙」不采用：地面永不变形、家具在动、工程未装 `com.unity.ai.navigation`，理由见 [nav-and-staff.md](nav-and-staff.md)）。客人新增 `Ready` 状态：需求满足后等人接，没跑堂则当场自助（等同 v0.2）、有跑堂来不了则 6 秒兜底，期间耐心照常下降 —— 所以「门口被堵死」有真实代价。体力 100/接待 −20，见底去最近的椅子歇脚。里程碑已达成：雇跑堂后自动迎客（`H` 键可切换对比），堵路时能从「客人改走自助、拿不到小费」看出来。
 
-> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9 周（店小二 + 预烘焙寻路）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 10 周（家具功能与商店）。
+- **Phase 10 — 家具功能与商店（已完成，对应 TimeLine v0.4 第 10 周）**：家具从「有/没有的标签」升级成「有数值的功能件」—— `FurnitureData` 加 `diningSeats`（餐位）/ `roomFeeBonus`（房费加成，取全场最好的床）/ `mealBonus`（备料，累加后封顶），`NeedMatcher.MealValue` 把餐位换成单人餐费（每 3 席 +1 两、封顶 +4，备料另加、封顶 +3）。于是「买桌椅就有餐饮收入提升」第一次成立：起步 5 席 → 9 两/人，摆到 18 席 + 橱柜 → 14 两/人，8 位客人日收入 221 → 261（见 [playtest_sim.md](playtest_sim.md) 第 10 周对照）。商店 `ShopPanel` 加 6 个分类页签（全部/桌椅/床铺/厨房/陈设/器物）与每行两排文字（名字+分类 / 功能说明，数值优先）；页签搭在 `ScrollRect` 顶部并把 Viewport 顶边收进来 —— **页签不能放进 Content**，否则翻两行就滚走了。家具扩到 **17 种**（新增方桌/长凳/雕花床/刀枪架/大灶/橱柜/货架/地毯）。新增 `Ctrl+Z`/`Ctrl+Y` 撤销重做：`LayoutHistory` 用**快照对 + 银两增量**而不是逆操作，购买记 `-price`、撤销自动退钱、重做先查余额。旋转打磨：`GridSystem.ClampToGrid` 把吸附点夹进网格内，贴墙的长条家具转 90° 不再「原地变红但看不出为什么」。里程碑已达成：买桌椅直接看到日收入变化，且两段加成各自封顶，床位仍是接客上限。
+
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–10 周（店小二 + 预烘焙寻路、家具功能与商店）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 11 周（菜谱与食材）。
+
+### 8.5.1 场景外观（2026-12-03）
+
+原来 `StartScene` 只有一块 20×20 的草地平面，看不出是客栈。现在整座建筑**静态烘焙在 `InnEnvironment/Shell` 下**（打开场景就能看见，不用按 Play），几何仍由一张零件表算出：
+
+- `InnShellLayout.cs` 出**纯几何表**（156 件 / 5×5）：木地板、0.36 米石台基、立柱 + 檐枋、背面实墙、单坡青瓦顶（含屋脊、封檐板、瓦当、椽）、堂号匾额「清风客栈」、门口两只红灯笼（带暖光灯）、酒旗、酒坛水缸柴堆、石板路与台阶、一圈白墙灰瓦的院墙。
+- **面向相机的 -X/-Z 两面故意不砌高墙**：相机俯角约 31°，2.3 米墙会遮住身后 3.8 米地面，5×5 的屋子就看不见了。实墙、屋顶、匾额全放在 +X/+Z 背面。
+- **入口开在 (-X,-Z) 角**：客人出生点固定在 `entry + (-1,0,-1)×1.2`，走对角线进屋，门开在墙中间会让人从墙里穿过去（寻路网预先烘焙，加墙不改路径）。
+- 建筑随扩建自动重建（5×5 → 9×9，`Update` 里比较 `gridSize`），院前杂物、台阶、石板路都按「相对入口角」算，不会在扩建后跑到墙中间。
+- 地面平面换成夯土色 `Assets/Materials/Inn/Ground.mat`；新增青瓦材质 `Assets/Materials/Furniture/tile.mat`。
+- 预览：`Tools/preview_inn_shell.py` 读零件表画等距图（相机参数照抄 `Main Camera`），调比例不用开 Unity。
 
 ### 8.6 文件清单（预估）
 
@@ -260,6 +273,21 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `InnConfig` 新增 9 个店小二字段（`Assets/Resources/InnConfig.asset` 同步）；`InnPlaytestLog` CSV 追加 `waiterServed`
 - 文档：[nav-and-staff.md](nav-and-staff.md)（为什么预烘焙、agent 参数、Obstacle 三个坑、职责边界、三种接待路径、体力）
 
+**新增（Phase 10 家具功能与商店，2026-12-03）**
+- `Assets/script/InnFurnitureInfo.cs`（商店分类页 `ShopTabs` + 家具功能文案的唯一真源）
+- `Assets/script/InnLayoutHistory.cs`（撤销/重做栈：快照对 + `silverDelta`，纯 C#）
+- `Assets/Editor/InnFurnitureSelfTest.cs`（菜单 **Tools/客栈/自检 家具与撤销**）
+- `Assets/Data/*.asset` 新增 8 件家具（`table_02` / `bench_01` / `bed_02` / `weapon_rack_02` / `stove_02` / `cabinet_01` / `shelf_01` / `rug_01`）与对应 `Assets/Prefabs/Furniture/*.prefab`；`FurnitureDatabase.asset` 17 条
+- `FurnitureData`：新增 `diningSeats` / `roomFeeBonus` / `mealBonus`；`FurnitureTag` 追加 `Storage`；`FurnitureCategory` 追加 `Cabinet`（**只能追加，索引即存档值**）
+- `NeedMatcher`：`MealValue` / `TotalDiningSeats` / `BestRoomFeeBonus` / `TotalMealBonus`，`CalculateIncome` 的第 4 参改成「算好的单人餐费」
+- `InnDirector`：快照带上三个功能数值、`MealValueNow` / `DiningSeatsNow` 供面板读取
+- `GridSystem.ClampToGrid`（旋转后夹回网格内）
+- `FurniturePlacer`：`CaptureLayout` / `ApplyLayout` / `UndoLayout` / `RedoLayout`、`AddFurniture` 增 `paidSilver` 参数、拖拽前拍快照
+- `ShopPanel`：分类页签、功能说明行、切页签后列表回顶部
+- `Assets/Editor/FurnitureGenerator.cs`：`FurnitureIds` 扩到 17 条，`Spec` 加三个功能数值；prefab 改为按 `Assets/Data/FurnitureShapes.json` 拼件生成，新增菜单 **客栈/刷新家具外观（只重建预制体）**（不动价格/标签）
+- `Assets/Data/FurnitureShapes.json` + `Tools/gen_furniture_prefabs.py`：家具外观唯一数据源（155 个拼件 / 17 件）与生成器；`Tools/preview_furniture.py` 输出等距预览 SVG（不开 Unity 也能看比例）；`Assets/Materials/Furniture/*.mat` 12 种配色
+- 文档：[playtest_sim.md](playtest_sim.md) 第 10 周对照表；[playtest.md](playtest.md) 3.3 节；`demo_tuning.csv` 新增 13 行
+
 **新增（Phase 2 已完成）**
 - `Assets/script/Guest.cs`（MonoBehaviour，客人状态机 + 占位小人）
 - `Assets/script/InnDirector.cs`（MonoBehaviour，日循环 + 布置快照 + `InnHudState`）
@@ -267,6 +295,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 **新增（Phase 3 已完成）**
 - `Assets/script/InnExpansion.cs`（MonoBehaviour，单例；扩建校验/扣款/扩网格/存档，`CurrentSize` / `NextCost` / `ExpandCount` 供 HUD 读）
+- `Assets/script/InnShellLayout.cs` + `InnShell.cs` + `Assets/Editor/InnShellBaker.cs`（几何表 + 场景烘焙；改布局后跑菜单 **Tools/客栈/烘焙客栈建筑到场景**，或用 `Tools/bake_inn_shell_scene.py`）
 - `Assets/script/UI/Core/UIToast.cs`（静态提示通道，`Show` / `ShowWarning`）
 
 **新增（Phase 4 工具）**

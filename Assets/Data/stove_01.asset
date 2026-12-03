@@ -19,5 +19,7 @@ MonoBehaviour:
   price: 40
   category: 7
   icon: {fileID: 0}
-  providesTags:
-  - 3
+  providesTags: 03000000
+  diningSeats: 0
+  roomFeeBonus: 0
+  mealBonus: 0

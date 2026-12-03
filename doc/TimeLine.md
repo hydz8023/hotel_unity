@@ -2,7 +2,7 @@
 
 > 依据 [idear.md](idear.md) 策划案制定。采用**多版本、小步交付**：每个版本结束都有可运行、可演示的 build，避免 16 周内铺全所有系统。
 >
-> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel` / `QuestPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）；**v0.2 经营闭环**（客人入住→收房费→日结、床位上限、扩建、playtest 埋点）、**v0.3 全四周（第 5–8 周）**（江湖客人 + 需求气泡 / 风闻与小乞丐 / 对街对手 + 5 条委托 / 声音与台词 + v0.3 标签包）、**v0.4 第 9 周**（店小二 + 预烘焙 NavMesh + 家具阻挡体 + 体力）已完成。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)，更新说明见 [release_v0.3.md](release_v0.3.md)，寻路与员工的设计口径见 [nav-and-staff.md](nav-and-staff.md)。
+> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel` / `QuestPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）；**v0.2 经营闭环**（客人入住→收房费→日结、床位上限、扩建、playtest 埋点）、**v0.3 全四周（第 5–8 周）**（江湖客人 + 需求气泡 / 风闻与小乞丐 / 对街对手 + 5 条委托 / 声音与台词 + v0.3 标签包）、**v0.4 第 9–10 周**（店小二 + 预烘焙 NavMesh + 家具阻挡体 + 体力；家具功能化 + 商店分类 + 17 种家具 + 撤销重做）已完成。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)，更新说明见 [release_v0.3.md](release_v0.3.md)，寻路与员工的设计口径见 [nav-and-staff.md](nav-and-staff.md)。
 
 ---
 
@@ -191,12 +191,13 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 
 ### 第 10 周：家具功能与商店
 
-- [ ] 家具功能化：床、桌椅、兵器架、灶台、橱柜
-- [ ] **家具商店 UI**：分类、价格、购买预览（依赖 UI 第二阶段 `FurnitureShop` 面板）
-- [ ] 撤销/重做（Ctrl+Z / Y）、旋转碰撞检测打磨
-- [ ] 家具扩至 **15–20 种**
+- [x] 家具功能化：床、桌椅、兵器架、灶台、橱柜
+      —— 桌椅改成分数量级（`diningSeats` 决定餐位 → 餐费），床有房费加成（`roomFeeBonus`），橱柜/货架提供备料加成（`mealBonus`）
+- [x] **家具商店 UI**：分类、价格、购买预览（`ShopPanel` 新增 6 个分类页签 + 每件家具的功能说明行）
+- [x] 撤销/重做（`Ctrl+Z` / `Ctrl+Y`）、旋转碰撞检测打磨（旋转后夹回网格内）
+- [x] 家具扩至 **17 种**（原 9 种 + 新增 8 种：方桌/长凳/雕花床/刀枪架/大灶/橱柜/货架/地毯）
 
-**周里程碑**：买桌椅后餐饮收入提升；布局影响客人路径。
+**周里程碑**：买桌椅后餐饮收入提升（8 → 14 两/人，见 [playtest_sim.md](playtest_sim.md) 第 10 周对照表）；布局影响客人路径（第 9 周已达成）。
 
 ### 第 11 周：菜谱与食材
 

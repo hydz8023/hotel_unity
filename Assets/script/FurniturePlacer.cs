@@ -28,8 +28,20 @@ public class FurniturePlacer : MonoBehaviour
     private bool isDragging = false;
     private List<GameObject> placedFurnitures = new List<GameObject>();
 
+    // 撤销/重做：只认布局快照，见 InnLayoutHistory 的说明
+    private readonly LayoutHistory history = new LayoutHistory();
+    private List<PlacedFurniture> dragStartLayout;   // 本次拖拽开始前的快照，松手时配对成一条记录
+    private FurnitureDatabase database;
+
+    /// <summary>撤销栈（只读视图）。自检与调试菜单用它看步数。</summary>
+    public LayoutHistory History => history;
+
     // 重建占用表时的复用缓冲，避免每帧拖动都 new List
     private readonly List<GridOccupancy> occupancyBuffer = new List<GridOccupancy>();
+
+    // 拖拽染色用的逐渲染器覆盖（见 SetMaterial 的说明）：复用同一个 block，别每帧 new
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private MaterialPropertyBlock tintBlock;
 
     // 布局自身重叠的告警只报一次，避免每次落位刷屏
     private bool conflictReported;
@@ -110,6 +122,31 @@ public class FurniturePlacer : MonoBehaviour
         {
             DeleteDraggingFurniture();
         }
+
+        // 撤销 / 重做（Ctrl+Z / Ctrl+Y）。拖动过程中不响应：手上正拿着一件家具时
+        // 整盘替换布局会把 currentDraggingFurniture 变成已销毁对象，直接炸。
+        if (!isDragging)
+        {
+            HandleHistoryKeys();
+        }
+    }
+
+    private void HandleHistoryKeys()
+    {
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (!ctrl)
+        {
+            return;
+        }
+
+        if (Input.GetKeyDown(KeyCode.Z))
+        {
+            UndoLayout();
+        }
+        else if (Input.GetKeyDown(KeyCode.Y))
+        {
+            RedoLayout();
+        }
     }
     
     /// <summary>
@@ -132,6 +169,10 @@ public class FurniturePlacer : MonoBehaviour
                 originalPosition = currentDraggingFurniture.transform.position;
                 originalRotation = currentDraggingFurniture.transform.rotation;
                 originalFootprint = GridSystem.GetFootprint(currentFurnitureData.GridSizeInt, originalRotation.eulerAngles.y);
+
+                // 抬起前拍一份快照：这次拖动最后可能变成一条撤销记录，
+                // 也可能被 Esc / 非法落位取消 —— 取消时直接丢弃即可，不产生空记录
+                dragStartLayout = CaptureLayout();
 
                 // 占用表保持「抬起前」的状态不动。拖动期间的校验把原位置这块当成空闲（见 DragFurniture），
                 // 因此取消/落位失败都不需要回写占用，也就没有「忘记配对释放」这类问题。
@@ -199,6 +240,16 @@ public class FurniturePlacer : MonoBehaviour
             InnObstacle.SetCarving(currentDraggingFurniture, true);
             OnFurniturePlaced?.Invoke();
 
+            // 位置或朝向真的变了才记一步（LayoutHistory 内部会丢掉空操作）。
+            // dragStartLayout 只在 TrySelectFurniture 里赋值，为 null 说明这条路径没经过选中，
+            // 宁可不记也不要记一条 before 为空的假记录（那会把整盘家具算成"新增"）
+            if (dragStartLayout != null)
+            {
+                history.Push(dragStartLayout, CaptureLayout(), 0, "移动家具");
+            }
+
+            dragStartLayout = null;
+
             // 保存布局（防抖，合并连续操作）
             MarkLayoutDirty();
         }
@@ -209,6 +260,7 @@ public class FurniturePlacer : MonoBehaviour
             currentDraggingFurniture.transform.rotation = originalRotation;
             SetMaterial(currentDraggingFurniture, normalMaterial);
             InnObstacle.SetCarving(currentDraggingFurniture, true);
+            dragStartLayout = null;
 
             Debug.Log("放置位置无效！");
         }
@@ -225,13 +277,20 @@ public class FurniturePlacer : MonoBehaviour
     {
         // 每次旋转90度
         currentDraggingFurniture.transform.Rotate(0, 90, 0);
-        
+
         // 旋转后重新计算占用 footprint（非正方形家具需交换长宽）并检测碰撞
-        Vector3 currentPos = currentDraggingFurniture.transform.position;
-        float rotationY = currentDraggingFurniture.transform.eulerAngles.y;
+        Vector2Int footprint = GridSystem.GetFootprint(
+            currentFurnitureData.GridSizeInt,
+            currentDraggingFurniture.transform.eulerAngles.y);
+
+        // 贴着墙的长条家具转过来会多占出去一格：先夹回网格内，玩家才看得出"是越界了"，
+        // 否则家具停在原地变红，位置本身明明在屋里，读不出原因
+        Vector3 clamped = gridSystem.ClampToGrid(currentDraggingFurniture.transform.position, footprint);
+        currentDraggingFurniture.transform.position = clamped;
+
         bool isValid = gridSystem.IsPositionAvailable(
-            currentPos,
-            GridSystem.GetFootprint(currentFurnitureData.GridSizeInt, rotationY),
+            clamped,
+            footprint,
             originalPosition,
             originalFootprint);
         SetMaterial(currentDraggingFurniture, isValid ? validMaterial : invalidMaterial);
@@ -247,7 +306,8 @@ public class FurniturePlacer : MonoBehaviour
         // 占用表在整段拖动里没被改动过，直接退出即可
         SetMaterial(currentDraggingFurniture, normalMaterial);
         InnObstacle.SetCarving(currentDraggingFurniture, true);
-        
+
+        dragStartLayout = null;
         isDragging = false;
         currentDraggingFurniture = null;
         currentFurnitureData = null;
@@ -261,6 +321,7 @@ public class FurniturePlacer : MonoBehaviour
         GameObject target = currentDraggingFurniture;
         if (target == null)
         {
+            dragStartLayout = null;
             isDragging = false;
             currentDraggingFurniture = null;
             currentFurnitureData = null;
@@ -271,6 +332,7 @@ public class FurniturePlacer : MonoBehaviour
         // 拖动期间占用表没被改动过，所以这里不需要再补一次释放。
         RemoveFurniture(target);
 
+        dragStartLayout = null;
         isDragging = false;
         currentDraggingFurniture = null;
         currentFurnitureData = null;
@@ -278,14 +340,18 @@ public class FurniturePlacer : MonoBehaviour
     
     /// <summary>
     /// 新增家具（从商店购买）。返回是否成功落位，供调用方决定扣款时机。
+    /// <paramref name="paidSilver"/> 只用于撤销栈：撤销这次购买要把钱退回来的数额，
+    /// 委托奖励的免费家具传 0。
     /// </summary>
-    public bool AddFurniture(FurnitureData furniture, Vector3 position, float rotationY = 0f)
+    public bool AddFurniture(FurnitureData furniture, Vector3 position, float rotationY = 0f, int paidSilver = 0)
     {
         Vector3 snappedPos = gridSystem.SnapToGrid(position);
         Vector2Int gridSize = GridSystem.GetFootprint(furniture.GridSizeInt, rotationY);
         
         if (gridSystem.IsPositionAvailable(snappedPos, gridSize))
         {
+            List<PlacedFurniture> before = CaptureLayout();
+
             GameObject newFurniture = Instantiate(furniture.prefab, snappedPos, Quaternion.Euler(0, rotationY, 0));
             FurnitureItem item = newFurniture.AddComponent<FurnitureItem>();
             item.Initialize(furniture);
@@ -293,6 +359,9 @@ public class FurniturePlacer : MonoBehaviour
 
             placedFurnitures.Add(newFurniture);
             RebuildGridOccupancy();
+
+            // 购买是一条带银两的操作：delta 记负数，撤销时按 -delta 退还
+            history.Push(before, CaptureLayout(), -Mathf.Max(0, paidSilver), "购买家具");
             
             // 保存数据（防抖）
             MarkLayoutDirty();
@@ -329,6 +398,9 @@ public class FurniturePlacer : MonoBehaviour
         // 取消挂起的写盘，否则刚删完档又被延迟保存写回一个空档
         layoutDirty = false;
         LayoutSaver.DeleteSave("inn_01");
+
+        // 重开一局：撤销栈也跟着清空，避免 Ctrl+Z 把上一局的家具变出来
+        history.Clear();
     }
 
     /// <summary>
@@ -355,11 +427,186 @@ public class FurniturePlacer : MonoBehaviour
         FurnitureItem item = furniture.GetComponent<FurnitureItem>();
         if (item != null)
         {
+            // 删除不退款，所以 delta 为 0；撤销会把家具原样放回来，同样不涉及银两
+            List<PlacedFurniture> before = CaptureLayout();
+
             placedFurnitures.Remove(furniture);
             Destroy(furniture);
             RebuildGridOccupancy();
+
+            history.Push(before, CaptureLayout(), 0, "删除家具");
             MarkLayoutDirty();
         }
+    }
+
+    // ── 撤销 / 重做 ─────────────────────────────────────
+
+    /// <summary>当前布置的快照。撤销栈、重做与"这次拖动有没有改东西"都靠它。</summary>
+    public List<PlacedFurniture> CaptureLayout()
+    {
+        List<PlacedFurniture> snapshot = new List<PlacedFurniture>(placedFurnitures.Count);
+
+        for (int i = 0; i < placedFurnitures.Count; i++)
+        {
+            GameObject furniture = placedFurnitures[i];
+            if (furniture == null)
+            {
+                continue;   // 已 Destroy 但还没移出列表的假 null
+            }
+
+            FurnitureItem item = furniture.GetComponent<FurnitureItem>();
+            if (item == null || item.furnitureData == null)
+            {
+                continue;
+            }
+
+            snapshot.Add(new PlacedFurniture(
+                item.furnitureData.furnitureId,
+                furniture.transform.position,
+                furniture.transform.eulerAngles.y));
+        }
+
+        return snapshot;
+    }
+
+    /// <summary>
+    /// 用一份快照整盘替换当前布置。只动家具，不动网格尺寸 ——
+    /// 扩建是不可撤销的（钱已经花了、格子已经开出来了），撤销某次摆放时把地缩回去会很莫名其妙。
+    /// </summary>
+    public void ApplyLayout(List<PlacedFurniture> layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+
+        FurnitureDatabase db = ResolveDatabase();
+        if (db == null)
+        {
+            UIToast.ShowWarning("找不到家具数据库，无法撤销");
+            return;
+        }
+
+        for (int i = 0; i < placedFurnitures.Count; i++)
+        {
+            if (placedFurnitures[i] != null)
+            {
+                Destroy(placedFurnitures[i]);
+            }
+        }
+        placedFurnitures.Clear();
+
+        for (int i = 0; i < layout.Count; i++)
+        {
+            PlacedFurniture data = layout[i];
+            FurnitureData furnitureData = db.GetFurnitureById(data.furnitureId);
+            if (furnitureData == null || furnitureData.prefab == null)
+            {
+                Debug.LogWarning($"[FurniturePlacer] 撤销时找不到家具 {data.furnitureId}，已跳过");
+                continue;
+            }
+
+            GameObject instance = Instantiate(
+                furnitureData.prefab,
+                data.GetPosition(),
+                Quaternion.Euler(0, data.rotationY, 0));
+            FurnitureItem item = instance.AddComponent<FurnitureItem>();
+            item.Initialize(furnitureData);
+            AttachObstacle(instance, furnitureData);
+
+            placedFurnitures.Add(instance);
+        }
+
+        RebuildGridOccupancy();
+        OnFurniturePlaced?.Invoke();
+        MarkLayoutDirty();
+    }
+
+    private FurnitureDatabase ResolveDatabase()
+    {
+        if (database == null && UIManager.Instance != null)
+        {
+            database = UIManager.Instance.furnitureDatabase;
+        }
+
+        return database;
+    }
+
+    private void UndoLayout()
+    {
+        LayoutHistoryEntry entry = history.PeekUndo;
+        if (entry == null)
+        {
+            UIToast.Show("没有可撤销的操作", 2f);
+            return;
+        }
+
+        if (!history.TryUndo(out entry))
+        {
+            return;
+        }
+
+        ApplyLayout(entry.before);
+
+        // 撤销购买要把钱退回来：delta 是「应用 after 时的变化」，撤销就是它的相反数
+        if (entry.silverDelta != 0)
+        {
+            PlayerWallet wallet = PlayerWallet.Instance;
+            if (wallet != null)
+            {
+                if (entry.silverDelta < 0)
+                {
+                    wallet.Add(-entry.silverDelta);
+                }
+                else if (!wallet.TrySpend(entry.silverDelta))
+                {
+                    // 钱已经花掉了，退不回去。布局本身仍然撤销了，只是这笔差额留个提示
+                    UIToast.ShowWarning($"撤销时银两不足以退回 {entry.silverDelta} 两");
+                }
+            }
+        }
+
+        UIToast.Show($"撤销：{entry.label}", 2f);
+    }
+
+    private void RedoLayout()
+    {
+        LayoutHistoryEntry entry = history.PeekRedo;
+        if (entry == null)
+        {
+            UIToast.Show("没有可重做的操作", 2f);
+            return;
+        }
+
+        // 重做购买要再扣一次钱：钱不够就整条不执行，别把布局改了却扣不出款
+        if (entry.silverDelta < 0)
+        {
+            int cost = -entry.silverDelta;
+            PlayerWallet wallet = PlayerWallet.Instance;
+            if (wallet == null || wallet.Silver < cost)
+            {
+                UIToast.ShowWarning($"银两不足，无法重做（需 {cost} 两）");
+                return;
+            }
+
+            wallet.TrySpend(cost);
+        }
+        else if (entry.silverDelta > 0)
+        {
+            PlayerWallet wallet = PlayerWallet.Instance;
+            if (wallet != null)
+            {
+                wallet.Add(entry.silverDelta);
+            }
+        }
+
+        if (!history.TryRedo(out entry))
+        {
+            return;
+        }
+
+        ApplyLayout(entry.after);
+        UIToast.Show($"重做：{entry.label}", 2f);
     }
     
     /// <summary>
@@ -491,6 +738,9 @@ public class FurniturePlacer : MonoBehaviour
 
         // 全部放完再一次性重建，避免逐件 OccupyCells 与列表不同步
         RebuildGridOccupancy();
+
+        // 读档是一次「整盘替换」，之前的撤销记录对不上现在的布局，直接丢掉
+        history.Clear();
     }
 
     /// <summary>
@@ -566,16 +816,44 @@ public class FurniturePlacer : MonoBehaviour
         }
     }
     
+    /// <summary>
+    /// 给家具整棵子树染色（可放置=绿 / 不可=红），传 normalMaterial 表示还原。
+    ///
+    /// 两处必须注意：
+    /// 1) 家具是拼件（桌板 + 四条腿 + 牙板 + 椅背……），只染第一个 Renderer 会变成
+    ///    「一条腿变绿、桌子还是木色」，看着像模型缺了一块，所以遍历全部子渲染器。
+    /// 2) 用 MaterialPropertyBlock 覆盖 _Color 而不是换 material。换材质会把拼件各自的
+    ///    木色/布色/金属色一起抹平，松手后再设回 normalMaterial 就永远回不到原色了
+    ///    （材质是共享资产，改了会污染所有同类家具）。PropertyBlock 是逐渲染器的
+    ///    临时覆盖，清掉即还原。
+    /// </summary>
     private void SetMaterial(GameObject obj, Material mat)
     {
-        if (obj == null || mat == null)
+        if (obj == null)
             return;
 
-        // Renderer 位于子物体（如 Mesh）上，根物体本身无 Renderer。
-        Renderer renderer = obj.GetComponentInChildren<Renderer>();
-        if (renderer != null)
+        Renderer[] renderers = obj.GetComponentsInChildren<Renderer>();
+        if (renderers.Length == 0)
+            return;
+
+        // normalMaterial（或未配置）表示"恢复到家具原本的配色"
+        bool restore = mat == null || mat == normalMaterial;
+
+        for (int i = 0; i < renderers.Length; i++)
         {
-            renderer.material = mat;
+            if (restore)
+            {
+                renderers[i].SetPropertyBlock(null);
+                continue;
+            }
+
+            if (tintBlock == null)
+            {
+                tintBlock = new MaterialPropertyBlock();
+            }
+            renderers[i].GetPropertyBlock(tintBlock);
+            tintBlock.SetColor(ColorId, mat.color);
+            renderers[i].SetPropertyBlock(tintBlock);
         }
     }
 }

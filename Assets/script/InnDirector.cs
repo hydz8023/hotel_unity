@@ -105,6 +105,8 @@ public class InnDirector : MonoBehaviour
     private float satisfaction;
     private int spawnedToday;
     private int servedToday;
+    private int mealIncomeToday;    // 当天餐饮部分合计（日结拆账用）
+    private int mealsServedToday;   // 当天吃到饭的人数
     private int waiterServedToday;
     private int lostToday;
     private int targetGuestsToday;
@@ -305,6 +307,8 @@ public class InnDirector : MonoBehaviour
         dayExpense = 0;
         spawnedToday = 0;
         servedToday = 0;
+        mealIncomeToday = 0;
+        mealsServedToday = 0;
         waiterServedToday = 0;
         lostToday = 0;
         dayStartedAt = Time.time;
@@ -462,6 +466,11 @@ public class InnDirector : MonoBehaviour
         sb.Append(InnWaiter.HasOnDuty
             ? $"\n小二引路 {waiterServedToday}/{servedToday} 位（每位多收 {WaiterTip} 文小费）"
             : "\n小二未雇，客人自己进屋（按 H 雇一个）");
+
+        // 餐饮明细：第 10 周起餐费随桌椅数量变化，不写出来的话玩家看不出「买桌子到底有没有用」
+        sb.Append(mealsServedToday > 0
+            ? $"\n今日餐饮 {mealIncomeToday} 两（{mealsServedToday} 位客人吃到，餐位 {DiningSeatsNow}、单人 {MealValueNow} 两）"
+            : "\n今日没有客人吃到饭（需要灶台 + 桌椅，并点餐）");
 
         return sb.ToString();
     }
@@ -755,9 +764,22 @@ public class InnDirector : MonoBehaviour
             return false;   // 需求满足但没有空床：这一位接不了
         }
 
-        int baseIncome = config != null
-            ? NeedMatcher.CalculateIncome(guest.Data, placed, config.baseRoomFee, config.mealPrice)
-            : 0;
+        int baseIncome = 0;
+        if (config != null)
+        {
+            // 拆账口径与计算总收入同源（IncomeBreakdown），只在需要统计餐饮时才用
+            NeedMatcher.IncomeBreakdown(
+                guest.Data, placed, config.baseRoomFee, CurrentMealValue(placed),
+                out int roomPart, out int mealPart);
+
+            if (mealPart > 0)
+            {
+                mealIncomeToday += mealPart;
+                mealsServedToday++;
+            }
+
+            baseIncome = roomPart + mealPart;
+        }
 
         // 有人引路的小费：客人自己进屋没有。数值很小（默认 2 两），
         // 定位是"雇人有回报"的可见信号，不是主要收入来源
@@ -806,12 +828,37 @@ public class InnDirector : MonoBehaviour
         return NeedMatcher.Matches(data, GetSnapshot()) && !beds.IsFull;
     }
 
-    /// <summary>命中后的收入（房费 × 倍率 + 餐饮）。</summary>
+    /// <summary>命中后的收入（房费 × 倍率 + 最好的床加成 + 餐饮）。</summary>
     public int CalculateIncome(GuestData data)
     {
+        IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         return config != null
-            ? NeedMatcher.CalculateIncome(data, GetSnapshot(), config.baseRoomFee, config.mealPrice)
+            ? NeedMatcher.CalculateIncome(data, placed, config.baseRoomFee, CurrentMealValue(placed))
             : 0;
+    }
+
+    /// <summary>当前单人餐饮价（基准 + 餐位翻台 + 备料）。面板与 HUD 用它显示"再买桌椅能多收多少"。</summary>
+    public int MealValueNow => config != null
+        ? NeedMatcher.MealValue(GetSnapshot(), config.mealPrice,
+            config.mealSeatsPerBonus, config.mealSeatBonusMax, config.mealCabinetBonusMax)
+        : 0;
+
+    /// <summary>全场餐位之和。</summary>
+    public int DiningSeatsNow => NeedMatcher.TotalDiningSeats(GetSnapshot());
+
+    private int CurrentMealValue(IReadOnlyList<PlacedFurnitureInfo> placed)
+    {
+        if (config == null)
+        {
+            return 0;
+        }
+
+        return NeedMatcher.MealValue(
+            placed,
+            config.mealPrice,
+            config.mealSeatsPerBonus,
+            config.mealSeatBonusMax,
+            config.mealCabinetBonusMax);
     }
 
     /// <summary>
@@ -860,7 +907,13 @@ public class InnDirector : MonoBehaviour
                 }
 
                 int distance = gridSystem.GetDistanceToEntry(go.transform.position);
-                snapshot.Add(new PlacedFurnitureInfo(tags, distance));
+                FurnitureData data = item.furnitureData;
+                snapshot.Add(new PlacedFurnitureInfo(
+                    tags,
+                    distance,
+                    data.diningSeats,
+                    data.roomFeeBonus,
+                    data.mealBonus));
             }
         }
 
@@ -1031,6 +1084,8 @@ public class InnDirector : MonoBehaviour
         dayExpense = 0;
         spawnedToday = 0;
         servedToday = 0;
+        mealIncomeToday = 0;
+        mealsServedToday = 0;
         waiterServedToday = 0;
         lostToday = 0;
         lostByReason.Clear();

@@ -62,3 +62,12 @@ $RECYCLE.BIN/
 # Windows shortcuts
 *.lnk
 .vscode/mcp.json
+
+# 家具预览图（Tools/preview_furniture.py 生成，随时可重画）
+Tools/furniture_preview.svg
+# 客栈建筑预览图（Tools/preview_inn_shell.py 生成，随时可重画）
+Tools/inn_shell_preview.svg
+
+# 例外：这个小工具的工程文件是仓库的一部分（离线编译 InnShellLayout.cs 导出零件表），
+# 上面的 *.csproj 是给 Unity 自动生成的工程用的
+!Tools/InnShellDump/InnShellDump.csproj

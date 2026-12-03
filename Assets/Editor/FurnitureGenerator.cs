@@ -1,22 +1,37 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
 /// <summary>
 /// 一键生成 v0.1 基础家具：primitive Prefab + FurnitureData 资产 + FurnitureDatabase。
 /// - 菜单手动触发：客栈/生成基础家具
+/// - 只想重做外观（不动价格/标签）：客栈/刷新家具外观
 /// 采用两步法：先生成 prefab 并刷新，再重新加载 prefab 资产引用以生成 FurnitureData，
 /// 避免 SaveAsPrefabAsset 后立即序列化导致的 prefab 引用为空（{fileID: 0}）。
+///
+/// 家具长什么样不在这个文件里写死：外观来自 Assets/Data/FurnitureShapes.json（拼件表），
+/// 由 Tools/gen_furniture_prefabs.py 生成同一份 prefab 文本。两边读同一张表，
+/// 所以「跑菜单重建」不会把手工调过的外观打回方块。
 /// </summary>
 public static class FurnitureGenerator
 {
     private const string PrefabFolder = "Assets/Prefabs/Furniture";
     private const string DataFolder = "Assets/Data";
     private const string DatabasePath = "Assets/Data/FurnitureDatabase.asset";
+    private const string ShapePath = "Assets/Data/FurnitureShapes.json";
+    private const string MaterialFolder = "Assets/Materials/Furniture";
+
+    /// <summary>碰撞盒最小尺寸：薄片（地毯）和细杆（花瓶）太小会点不中。</summary>
+    private const float MinColliderXZ = 0.4f;
+    private const float MinColliderY = 0.35f;
 
     private static readonly string[] FurnitureIds =
     {
         "table_01", "chair_01", "counter_01", "screen_01", "lantern_01", "vase_01",
-        "bed_01", "weapon_rack_01", "stove_01"
+        "bed_01", "weapon_rack_01", "stove_01",
+        // 第 10 周：家具扩到 17 种。新增项一律追加在末尾，商店按数据库顺序展示
+        "table_02", "bench_01", "bed_02", "weapon_rack_02",
+        "stove_02", "cabinet_01", "shelf_01", "rug_01"
     };
 
     private struct Spec
@@ -27,6 +42,9 @@ public static class FurnitureGenerator
         public int price;
         public FurnitureCategory category;
         public FurnitureTag[] tags;
+        public int diningSeats;
+        public int roomFeeBonus;
+        public int mealBonus;
     }
 
     [MenuItem("客栈/生成基础家具")]
@@ -68,6 +86,66 @@ public static class FurnitureGenerator
     }
 
     /// <summary>
+    /// 只重建 prefab 外观，不碰 FurnitureData（价格/标签/功能数值一律保持现状）。
+    /// 调外观时用这个：走「生成基础家具」会把 Assets/Data/*.asset 里的数值写回 Spec 默认值。
+    /// </summary>
+    [MenuItem("客栈/刷新家具外观（只重建预制体）")]
+    public static void RefreshPrefabs()
+    {
+        shapeCache = null;      // 刚改完 JSON 时能读到新表
+        materialCache.Clear();
+
+        foreach (string id in FurnitureIds)
+        {
+            CreatePrefab(id, GetSpec(id));
+        }
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
+
+        int repaired = RepairPrefabReferences();
+        Debug.Log($"[FurnitureGenerator] 已按外观表重建 {FurnitureIds.Length} 个家具 prefab（未改动家具数值）"
+                  + (repaired > 0 ? $"，并修复了 {repaired} 个空引用。" : "。"));
+    }
+
+    /// <summary>
+    /// 把 FurnitureData.prefab 重新指向重建后的 prefab 根节点。
+    /// 资产引用是「GUID + 根 GameObject 的 fileID」，SaveAsPrefabAsset 覆盖时根节点 fileID 可能变，
+    /// 变了 Unity 只会默默解析成 null —— 商店里点了没反应，自检报「缺预制体」。
+    /// 只在引用为空时修复，不动已有引用（避免误改）。
+    /// </summary>
+    private static int RepairPrefabReferences()
+    {
+        string[] guids = AssetDatabase.FindAssets("t:FurnitureData", new[] { DataFolder });
+        int repaired = 0;
+        foreach (string guid in guids)
+        {
+            FurnitureData data = AssetDatabase.LoadAssetAtPath<FurnitureData>(
+                AssetDatabase.GUIDToAssetPath(guid));
+            if (data == null || string.IsNullOrEmpty(data.furnitureId) || data.prefab != null)
+            {
+                continue;
+            }
+
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                $"{PrefabFolder}/{data.furnitureId}.prefab");
+            if (prefab == null)
+            {
+                continue;
+            }
+
+            data.prefab = prefab;
+            EditorUtility.SetDirty(data);
+            repaired++;
+        }
+
+        if (repaired > 0)
+        {
+            AssetDatabase.SaveAssets();
+        }
+        return repaired;
+    }
+
+    /// <summary>
     /// 强制重建：删除全部家具资产与数据库后重新生成。
     /// 会更换资产 GUID，场景中的 furnitureDatabase 引用需重新拖拽，仅在需要恢复默认数值时使用。
     /// </summary>
@@ -98,18 +176,230 @@ public static class FurnitureGenerator
         }
     }
 
+    /// <summary>家具外观表里的一件拼件。字段名必须和 FurnitureShapes.json 一致（JsonUtility 按名匹配）。</summary>
+    [System.Serializable]
+    private class ShapePart
+    {
+        public string name;
+        public float[] pos;
+        public float[] size;
+        public float rotY;
+        public string color;
+    }
+
+    [System.Serializable]
+    private class ShapeEntry
+    {
+        public string id;
+        public ShapePart[] parts;
+    }
+
+    [System.Serializable]
+    private class ShapeFile
+    {
+        public ShapeEntry[] shapes;
+    }
+
+    private static Dictionary<string, ShapeEntry> shapeCache;
+    private static readonly Dictionary<string, Material> materialCache = new Dictionary<string, Material>();
+
+    private static Dictionary<string, ShapeEntry> LoadShapes()
+    {
+        if (shapeCache != null)
+        {
+            return shapeCache;
+        }
+
+        shapeCache = new Dictionary<string, ShapeEntry>();
+        TextAsset json = AssetDatabase.LoadAssetAtPath<TextAsset>(ShapePath);
+        if (json == null)
+        {
+            Debug.LogWarning($"[FurnitureGenerator] 找不到外观表 {ShapePath}，将退回方块外观。");
+            return shapeCache;
+        }
+
+        ShapeFile file = JsonUtility.FromJson<ShapeFile>(json.text);
+        if (file == null || file.shapes == null)
+        {
+            Debug.LogWarning($"[FurnitureGenerator] 外观表解析失败（{ShapePath}），将退回方块外观。");
+            return shapeCache;
+        }
+
+        foreach (ShapeEntry entry in file.shapes)
+        {
+            if (entry != null && !string.IsNullOrEmpty(entry.id))
+            {
+                shapeCache[entry.id] = entry;
+            }
+        }
+        return shapeCache;
+    }
+
+    private static Material LoadMaterial(string color)
+    {
+        if (string.IsNullOrEmpty(color))
+        {
+            return null;
+        }
+        if (materialCache.TryGetValue(color, out Material cached))
+        {
+            return cached;
+        }
+
+        Material mat = AssetDatabase.LoadAssetAtPath<Material>($"{MaterialFolder}/{color}.mat");
+        if (mat == null)
+        {
+            Debug.LogWarning($"[FurnitureGenerator] 缺配色材质 {color}.mat（{MaterialFolder}）");
+        }
+        materialCache[color] = mat;
+        return mat;
+    }
+
+    // ── 自检钩子（InnFurnitureSelfTest 用）──────────────
+
+    /// <summary>外观表被改过之后调用：丢掉缓存，下次重新读盘。</summary>
+    public static void ReloadShapeTable()
+    {
+        shapeCache = null;
+        materialCache.Clear();
+    }
+
+    /// <summary>
+    /// 这件家具的外观问题清单（空数组 = 通过）。规则与 Tools/check_furniture_prefabs.py 一致：
+    /// 不许缺条目、不许还是单块方块、不许埋地、不许超占地格、配色材质必须存在。
+    /// </summary>
+    public static string[] ShapeProblems(string id, Vector2Int footprint)
+    {
+        List<string> problems = new List<string>();
+        if (!LoadShapes().TryGetValue(id, out ShapeEntry shape) || shape.parts == null || shape.parts.Length == 0)
+        {
+            problems.Add("外观表无此条目（跑菜单会退回方块）");
+            return problems.ToArray();
+        }
+
+        if (shape.parts.Length < 2)
+        {
+            problems.Add($"只有 {shape.parts.Length} 个拼件，等于还是一个方块");
+        }
+
+        float halfX = footprint.x * 0.5f;
+        float halfZ = footprint.y * 0.5f;
+        foreach (ShapePart part in shape.parts)
+        {
+            Vector3 p = ToVector(part.pos);
+            Vector3 s = ToVector(part.size);
+            string name = string.IsNullOrEmpty(part.name) ? "?" : part.name;
+
+            if (p.y - s.y * 0.5f < -0.005f)
+            {
+                problems.Add($"{name} 埋进地面");
+            }
+            if (Mathf.Abs(p.x) + s.x * 0.5f > halfX + 0.03f)
+            {
+                problems.Add($"{name} 超出占地 X");
+            }
+            if (Mathf.Abs(p.z) + s.z * 0.5f > halfZ + 0.03f)
+            {
+                problems.Add($"{name} 超出占地 Z");
+            }
+            if (s.x <= 0f || s.y <= 0f || s.z <= 0f)
+            {
+                problems.Add($"{name} 尺寸为零");
+            }
+            if (string.IsNullOrEmpty(part.color) ||
+                AssetDatabase.LoadAssetAtPath<Material>($"{MaterialFolder}/{part.color}.mat") == null)
+            {
+                problems.Add($"{name} 缺材质 {part.color}.mat");
+            }
+        }
+        return problems.ToArray();
+    }
+
     private static void CreatePrefab(string id, Spec spec)
     {
-        // 根节点 pivot 贴地；Cube 子物体抬高，避免 Instantiate(y=0) 时家具半埋入地面。
-        GameObject root = new GameObject(spec.displayName);
-        GameObject mesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        mesh.name = "Mesh";
-        mesh.transform.SetParent(root.transform, false);
-        mesh.transform.localPosition = new Vector3(0f, spec.scale.y * 0.5f, 0f);
-        mesh.transform.localScale = spec.scale;
+        // 根节点 pivot 贴地：所有拼件的位置都是「离地米数」，root 本身永远是 0
+        GameObject root = new GameObject(id);
+
+        if (LoadShapes().TryGetValue(id, out ShapeEntry shape) && shape.parts != null && shape.parts.Length > 0)
+        {
+            BuildFromShape(root, shape);
+        }
+        else
+        {
+            // 外观表缺这一件时退回一个方块：宁可难看，也不要生成空 prefab（商店里会变成隐形家具）
+            Debug.LogWarning($"[FurnitureGenerator] 外观表缺 {id}，退回方块外观。");
+            GameObject mesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            mesh.name = "Mesh";
+            mesh.transform.SetParent(root.transform, false);
+            mesh.transform.localPosition = new Vector3(0f, spec.scale.y * 0.5f, 0f);
+            mesh.transform.localScale = spec.scale;
+        }
 
         PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabFolder}/{id}.prefab");
-        UnityEngine.Object.DestroyImmediate(root);
+        Object.DestroyImmediate(root);
+    }
+
+    /// <summary>
+    /// 按拼件表搭一个家具。结构约定（和 Tools/gen_furniture_prefabs.py 完全一致）：
+    /// - Collider 子物体：只有一个 BoxCollider，尺寸=所有拼件的实际包围盒（选家具的射线打它）
+    /// - 每个拼件：MeshFilter + MeshRenderer，不挂 Collider —— 挂了一点击会命中好几个碰撞体
+    /// </summary>
+    private static void BuildFromShape(GameObject root, ShapeEntry shape)
+    {
+        float minX = float.MaxValue, maxX = float.MinValue;
+        float maxY = 0f;
+        float minZ = float.MaxValue, maxZ = float.MinValue;
+
+        foreach (ShapePart part in shape.parts)
+        {
+            Vector3 p = ToVector(part.pos);
+            Vector3 s = ToVector(part.size);
+            minX = Mathf.Min(minX, p.x - s.x * 0.5f);
+            maxX = Mathf.Max(maxX, p.x + s.x * 0.5f);
+            minZ = Mathf.Min(minZ, p.z - s.z * 0.5f);
+            maxZ = Mathf.Max(maxZ, p.z + s.z * 0.5f);
+            maxY = Mathf.Max(maxY, p.y + s.y * 0.5f);
+        }
+
+        Vector3 center = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
+        Vector3 size = new Vector3(
+            Mathf.Max(MinColliderXZ, maxX - minX),
+            Mathf.Max(MinColliderY, maxY),
+            Mathf.Max(MinColliderXZ, maxZ - minZ));
+
+        GameObject colliderGo = new GameObject("Collider");
+        colliderGo.transform.SetParent(root.transform, false);
+        BoxCollider box = colliderGo.AddComponent<BoxCollider>();
+        box.size = size;
+        box.center = new Vector3(center.x, size.y * 0.5f, center.z);
+
+        foreach (ShapePart part in shape.parts)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = string.IsNullOrEmpty(part.name) ? "part" : part.name;
+            // CreatePrimitive 自带 BoxCollider，拆掉：家具只留一个碰撞体
+            Object.DestroyImmediate(go.GetComponent<Collider>());
+            go.transform.SetParent(root.transform, false);
+            go.transform.localPosition = ToVector(part.pos);
+            go.transform.localScale = ToVector(part.size);
+            go.transform.localRotation = Quaternion.Euler(0f, part.rotY, 0f);
+
+            Renderer renderer = go.GetComponent<Renderer>();
+            if (renderer != null)
+            {
+                // 用 sharedMaterial：用 material 会在编辑期给每个拼件克隆一份材质
+                renderer.sharedMaterial = LoadMaterial(part.color);
+            }
+        }
+    }
+
+    private static Vector3 ToVector(float[] v)
+    {
+        if (v == null || v.Length < 3)
+        {
+            return Vector3.one;
+        }
+        return new Vector3(v[0], v[1], v[2]);
     }
 
     private static FurnitureData CreateFurnitureData(string id, GameObject prefab, Spec spec)
@@ -128,6 +418,9 @@ public static class FurnitureGenerator
         data.gridSize = spec.gridSize;
         data.price = spec.price;
         data.category = spec.category;
+        data.diningSeats = spec.diningSeats;
+        data.roomFeeBonus = spec.roomFeeBonus;
+        data.mealBonus = spec.mealBonus;
         if (data.providesTags == null)
         {
             data.providesTags = new System.Collections.Generic.List<FurnitureTag>();
@@ -152,8 +445,8 @@ public static class FurnitureGenerator
             // 改这里必须同步 Assets/Data/*.asset 的 price，否则跑一次本菜单会把价格写回默认值。
             // 结构上"床管量、关键件管解锁"：床 25（一床一天一位客人，靠数量堆），屏风 / 兵器架 40 各换 1/3 客流，灶台 40 + 桌 20 换餐费。
             // 改这里必须同步 Assets/Data/*.asset 的 price 字段，否则跑一次本菜单会把价格写回默认值。
-            case "table_01":   return new Spec { displayName = "木桌", scale = new Vector3(1.0f, 0.5f, 1.0f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
-            case "chair_01":   return new Spec { displayName = "木椅", scale = new Vector3(0.6f, 0.45f, 0.6f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
+            case "table_01":   return new Spec { displayName = "木桌", scale = new Vector3(1.0f, 0.5f, 1.0f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 4 };
+            case "chair_01":   return new Spec { displayName = "木椅", scale = new Vector3(0.6f, 0.45f, 0.6f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 1 };
             case "counter_01": return new Spec { displayName = "柜台", scale = new Vector3(2.0f, 1.0f, 0.8f), gridSize = new Vector2(2, 1), price = 260, category = FurnitureCategory.Counter };
             case "screen_01":  return new Spec { displayName = "屏风", scale = new Vector3(2.0f, 1.6f, 0.15f), gridSize = new Vector2(2, 1), price = 40, category = FurnitureCategory.Screen, tags = new[] { FurnitureTag.Quiet } };
             case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting };
@@ -161,6 +454,17 @@ public static class FurnitureGenerator
             case "bed_01":     return new Spec { displayName = "木床", scale = new Vector3(1.0f, 0.45f, 2.0f), gridSize = new Vector2(1, 2), price = 25, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging } };
             case "weapon_rack_01": return new Spec { displayName = "兵器架", scale = new Vector3(1.2f, 1.5f, 0.3f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
             case "stove_01":   return new Spec { displayName = "灶台", scale = new Vector3(1.0f, 0.8f, 1.6f), gridSize = new Vector2(1, 2), price = 40, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen } };
+
+            // ── 第 10 周：功能化与扩充。价格口径：功能更强的同类件更贵，
+            //    但"量"的投入（床/桌）必须便宜，否则玩家只会买关键件、不铺量。
+            case "table_02":   return new Spec { displayName = "方桌", scale = new Vector3(2.0f, 0.5f, 1.0f), gridSize = new Vector2(2, 1), price = 45, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 6 };
+            case "bench_01":   return new Spec { displayName = "长凳", scale = new Vector3(2.0f, 0.35f, 0.5f), gridSize = new Vector2(2, 1), price = 30, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 3 };
+            case "bed_02":     return new Spec { displayName = "雕花床", scale = new Vector3(1.0f, 0.55f, 2.0f), gridSize = new Vector2(1, 2), price = 90, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging }, roomFeeBonus = 8 };
+            case "weapon_rack_02": return new Spec { displayName = "刀枪架", scale = new Vector3(2.0f, 1.5f, 0.3f), gridSize = new Vector2(2, 1), price = 70, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
+            case "stove_02":   return new Spec { displayName = "大灶", scale = new Vector3(2.0f, 0.9f, 2.0f), gridSize = new Vector2(2, 2), price = 90, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen } };
+            case "cabinet_01": return new Spec { displayName = "橱柜", scale = new Vector3(1.0f, 1.4f, 2.0f), gridSize = new Vector2(1, 2), price = 60, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 2 };
+            case "shelf_01":   return new Spec { displayName = "货架", scale = new Vector3(1.0f, 1.6f, 1.0f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 1 };
+            case "rug_01":     return new Spec { displayName = "地毯", scale = new Vector3(2.0f, 0.05f, 2.0f), gridSize = new Vector2(2, 2), price = 35, category = FurnitureCategory.Decoration };
             default: throw new System.ArgumentException($"未知家具 id: {id}");
         }
     }

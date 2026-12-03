@@ -3,9 +3,8 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 商店面板：列出家具商品，点击购买后进入放置预览。
+/// 商店面板：按分类页签列出家具商品，点击购买后进入放置预览。
 /// 依赖 PlayerWallet 校验余额、PlacementPreview 在落位成功后扣款。
-/// 由 ShopPanel.prefab 实例化，字段由 ShopPanelBase 绑定，Awake 自动回退查找 UI 引用。
 /// </summary>
 public class ShopPanel : ShopPanelBase
 {
@@ -13,25 +12,23 @@ public class ShopPanel : ShopPanelBase
     [SerializeField] private FurnitureDatabase database;
     [SerializeField] private PlacementPreview placementPreview;
 
+    /// <summary>页签高度。Viewport 顶部按这个值收进来，列表不会钻到页签底下。</summary>
+    private const float TabsHeight = 48f;
+
     private PlayerWallet wallet;
     private readonly List<GameObject> itemInstances = new List<GameObject>();
+    private readonly List<Button> tabButtons = new List<Button>();
+    private readonly List<Text> tabTexts = new List<Text>();
+
+    private RectTransform tabsRow;
+    private int activeTab;
+    private bool viewportShrunk;
+
+    private static readonly Color TabActiveColor = new Color(0.62f, 0.47f, 0.20f, 1f);
+    private static readonly Color TabIdleColor = new Color(0.22f, 0.22f, 0.26f, 1f);
 
     private void Awake()
     {
-        // Prefab 模式下自动从子对象（含深层）查找绑定
-        // if (closeButton == null)
-        //     closeButton = FindRecursive(transform, "CloseButton")?.GetComponent<Button>();
-        // if (messageText == null)
-        //     messageText = FindRecursive(transform, "MessageText")?.GetComponent<Text>();
-        // if (moneyText == null)
-        // {
-        //     moneyText = FindRecursive(transform, "MoneyText")?.GetComponent<Text>();
-        //     if (moneyText == null)
-        //         moneyText = FindRecursive(transform, "SilverText")?.GetComponent<Text>();
-        // }
-        // if (viewScrollRect == null)
-        //     viewScrollRect = FindRecursive(transform, "Content")?.GetComponentInParent<ScrollRect>();
-
         BindCloseButton();
     }
 
@@ -39,6 +36,7 @@ public class ShopPanel : ShopPanelBase
     {
         BindCloseButton();
         ResolveDependencies();
+        EnsureTabs();
         RefreshWalletDisplay();
         RebuildItems();
     }
@@ -46,6 +44,7 @@ public class ShopPanel : ShopPanelBase
     public override void OnRefresh(object param)
     {
         ResolveDependencies();
+        EnsureTabs();
         RefreshWalletDisplay();
         RebuildItems();
     }
@@ -58,13 +57,22 @@ public class ShopPanel : ShopPanelBase
 
     private void BindCloseButton()
     {
+        if (closeButton == null)
+        {
+            return;
+        }
 
+        // 幂等：Awake 与 OnShow 都会调，直接 Add 会挂两个监听
+        closeButton.onClick.RemoveAllListeners();
         closeButton.onClick.AddListener(OnCloseClicked);
     }
 
     private void UnbindCloseButton()
     {
-        closeButton.onClick.RemoveAllListeners();
+        if (closeButton != null)
+        {
+            closeButton.onClick.RemoveAllListeners();
+        }
     }
 
     private void ResolveDependencies()
@@ -93,6 +101,126 @@ public class ShopPanel : ShopPanelBase
         return (RectTransform)transform;
     }
 
+    // ── 分类页签 ────────────────────────────────────────
+
+    /// <summary>
+    /// 在 ScrollRect 顶部搭一行分类页签，并把 Viewport 的顶边收进来。
+    /// 页签**不能**放进 Content：那是滚动区，往下翻两行页签就跟着滚走了，
+    /// 玩家再想换分类只能先滚回顶部。
+    /// </summary>
+    private void EnsureTabs()
+    {
+        Transform parent = viewScrollRect != null ? viewScrollRect.transform : transform;
+
+        if (tabsRow == null)
+        {
+            GameObject row = new GameObject("tabs",
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(HorizontalLayoutGroup));
+            row.layer = LayerMask.NameToLayer("UI");
+            row.transform.SetParent(parent, false);
+
+            tabsRow = row.GetComponent<RectTransform>();
+            tabsRow.anchorMin = new Vector2(0f, 1f);
+            tabsRow.anchorMax = new Vector2(1f, 1f);
+            tabsRow.pivot = new Vector2(0.5f, 1f);
+            tabsRow.sizeDelta = new Vector2(0f, TabsHeight);
+            tabsRow.anchoredPosition = Vector2.zero;
+
+            HorizontalLayoutGroup layout = row.GetComponent<HorizontalLayoutGroup>();
+            layout.spacing = 6f;
+            layout.padding = new RectOffset(2, 2, 4, 4);
+            layout.childAlignment = TextAnchor.MiddleLeft;
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = true;
+        }
+
+        // Viewport 只在第一次收：重复设置会让顶边一直往上缩
+        if (!viewportShrunk && viewScrollRect != null && viewScrollRect.viewport != null)
+        {
+            RectTransform viewport = viewScrollRect.viewport;
+            viewport.offsetMax = new Vector2(viewport.offsetMax.x, -TabsHeight - 4f);
+            viewportShrunk = true;
+        }
+
+        if (tabButtons.Count == InnFurnitureInfo.ShopTabs.Length)
+        {
+            RefreshTabVisuals();
+            return;
+        }
+
+        tabButtons.Clear();
+        tabTexts.Clear();
+
+        for (int i = 0; i < InnFurnitureInfo.ShopTabs.Length; i++)
+        {
+            int index = i;
+            ShopCategoryTab tab = InnFurnitureInfo.ShopTabs[i];
+
+            GameObject buttonObj = new GameObject("tab_" + tab.label,
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            buttonObj.layer = LayerMask.NameToLayer("UI");
+            buttonObj.transform.SetParent(tabsRow, false);
+
+            Image bg = buttonObj.GetComponent<Image>();
+            bg.color = TabIdleColor;
+
+            Button button = buttonObj.GetComponent<Button>();
+            button.targetGraphic = bg;
+            button.onClick.AddListener(() => OnTabClicked(index));
+
+            Text label = CreateText(buttonObj.transform, "Label", tab.label, TextAnchor.MiddleCenter, 18);
+            RectTransform labelRect = label.GetComponent<RectTransform>();
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = Vector2.zero;
+            labelRect.offsetMax = Vector2.zero;
+
+            tabButtons.Add(button);
+            tabTexts.Add(label);
+        }
+
+        RefreshTabVisuals();
+    }
+
+    private void RefreshTabVisuals()
+    {
+        for (int i = 0; i < tabButtons.Count; i++)
+        {
+            Image bg = tabButtons[i].targetGraphic as Image;
+            if (bg != null)
+            {
+                bg.color = i == activeTab ? TabActiveColor : TabIdleColor;
+            }
+
+            if (i < tabTexts.Count && tabTexts[i] != null)
+            {
+                tabTexts[i].color = i == activeTab ? Color.white : new Color(0.78f, 0.78f, 0.78f);
+            }
+        }
+    }
+
+    private void OnTabClicked(int index)
+    {
+        if (index == activeTab)
+        {
+            return;
+        }
+
+        activeTab = index;
+        RefreshTabVisuals();
+        RebuildItems();
+
+        // 换页签后列表要回到顶部，否则会停在上一页滚到的位置，看着像"空了"
+        if (viewScrollRect != null)
+        {
+            viewScrollRect.verticalNormalizedPosition = 1f;
+        }
+    }
+
+    // ── 商品列表 ────────────────────────────────────────
+
     private void RebuildItems()
     {
         ClearItems();
@@ -109,20 +237,30 @@ public class ShopPanel : ShopPanelBase
             return;
         }
 
-        SetMessage(null);
+        ShopCategoryTab tab = activeTab >= 0 && activeTab < InnFurnitureInfo.ShopTabs.Length
+            ? InnFurnitureInfo.ShopTabs[activeTab]
+            : InnFurnitureInfo.ShopTabs[0];
 
-        foreach (FurnitureData furniture in database.allFurniture)
+        int shown = 0;
+        for (int i = 0; i < database.allFurniture.Count; i++)
         {
-            if (furniture != null)
-                CreateItem(furniture);
+            FurnitureData furniture = database.allFurniture[i];
+            if (furniture == null || !tab.Contains(furniture.category))
+            {
+                continue;
+            }
+
+            CreateItem(furniture);
+            shown++;
         }
+
+        SetMessage(shown == 0 ? "本页暂无家具" : null);
     }
 
     private void CreateItem(FurnitureData furniture)
     {
         RectTransform content = ResolveContent();
 
-        // 条目根：Image 背景 + Button
         GameObject item = new GameObject("Item_" + furniture.furnitureId,
             typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
         item.layer = LayerMask.NameToLayer("UI");
@@ -138,6 +276,7 @@ public class ShopPanel : ShopPanelBase
         bg.color = new Color(0.22f, 0.22f, 0.26f, 1f);
 
         Button button = item.GetComponent<Button>();
+        button.targetGraphic = bg;
         FurnitureData captured = furniture;
         button.onClick.AddListener(() => OnBuyClicked(captured));
 
@@ -160,16 +299,29 @@ public class ShopPanel : ShopPanelBase
             iconImage.raycastTarget = false;
         }
 
-        // 名称
-        Text nameText = CreateText(item.transform, "Name", furniture.furnitureName, TextAnchor.MiddleLeft, 22);
+        // 第一行：名字 + 分类
+        Text nameText = CreateText(item.transform, "Name",
+            $"{furniture.furnitureName}　<size=15><color=#9A9A9A>{InnFurnitureInfo.CategoryName(furniture.category)}</color></size>",
+            TextAnchor.LowerLeft, 21);
+        nameText.supportRichText = true;
         RectTransform nameRect = nameText.GetComponent<RectTransform>();
-        nameRect.anchorMin = Vector2.zero;
+        nameRect.anchorMin = new Vector2(0f, 0.5f);
         nameRect.anchorMax = new Vector2(0.62f, 1f);
-        nameRect.offsetMin = new Vector2(88f, 0f);
-        nameRect.offsetMax = Vector2.zero;
+        nameRect.offsetMin = new Vector2(88f, -2f);
+        nameRect.offsetMax = new Vector2(0f, -6f);
+
+        // 第二行：这件家具到底干什么用的（数值优先）
+        Text functionText = CreateText(item.transform, "Function",
+            InnFurnitureInfo.FunctionText(furniture), TextAnchor.UpperLeft, 15);
+        functionText.color = new Color(0.72f, 0.78f, 0.72f);
+        RectTransform functionRect = functionText.GetComponent<RectTransform>();
+        functionRect.anchorMin = new Vector2(0f, 0f);
+        functionRect.anchorMax = new Vector2(0.62f, 0.5f);
+        functionRect.offsetMin = new Vector2(88f, 6f);
+        functionRect.offsetMax = new Vector2(0f, 2f);
 
         // 价格
-        Text priceText = CreateText(item.transform, "Price", $"{furniture.price} 两", TextAnchor.MiddleRight, 22);
+        Text priceText = CreateText(item.transform, "Price", $"{furniture.price} 两", TextAnchor.MiddleRight, 21);
         RectTransform priceRect = priceText.GetComponent<RectTransform>();
         priceRect.anchorMin = new Vector2(0.62f, 0f);
         priceRect.anchorMax = Vector2.one;
@@ -256,20 +408,5 @@ public class ShopPanel : ShopPanelBase
     private void OnCloseClicked()
     {
         RequestClose();
-    }
-
-    private static Transform FindRecursive(Transform root, string name)
-    {
-        if (root.name == name)
-            return root;
-
-        foreach (Transform child in root)
-        {
-            Transform found = FindRecursive(child, name);
-            if (found != null)
-                return found;
-        }
-
-        return null;
     }
 }

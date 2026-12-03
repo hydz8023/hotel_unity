@@ -95,6 +95,9 @@ def load_config():
         "spawnIntervalMin": float(raw["spawnIntervalMin"]),
         "spawnIntervalMax": float(raw["spawnIntervalMax"]),
         "quietDistance": int(raw["quietDistance"]),
+        "mealSeatsPerBonus": int(raw.get("mealSeatsPerBonus", 3)),
+        "mealSeatBonusMax": int(raw.get("mealSeatBonusMax", 4)),
+        "mealCabinetBonusMax": int(raw.get("mealCabinetBonusMax", 3)),
         "rivalReputation": float(raw.get("rivalReputation", 70)),
         "rivalDailyGrowth": float(raw.get("rivalDailyGrowth", 1.2)),
         "rivalStealBase": float(raw.get("rivalStealBase", 0.06)),
@@ -136,6 +139,9 @@ def load_furniture():
             "price": int(raw.get("price", 0)),
             "cells": int(raw["gridSize"]["x"]) * int(raw["gridSize"]["y"]),
             "tags": [int(t) for t in (raw.get("providesTags") or [])],
+            "seats": int(raw.get("diningSeats", 0)),
+            "roomBonus": int(raw.get("roomFeeBonus", 0)),
+            "mealBonus": int(raw.get("mealBonus", 0)),
         }
     return items
 
@@ -159,13 +165,35 @@ def matches(guest, layout):
     return has_qualifying(layout, guest["requiredTag"], guest["minDistance"])
 
 
+def make_owned(furniture, fid, distance):
+    """按资产数据造一件"已放置家具"快照，字段与 simulate_round 里的 owned 一致。"""
+    item = furniture[fid]
+    return {"id": fid, "tags": item["tags"], "distance": distance,
+            "seats": item["seats"], "roomBonus": item["roomBonus"],
+            "mealBonus": item["mealBonus"]}
+
+
+def meal_value(layout, cfg):
+    """餐费 = 基准 + 翻台加成（每 mealSeatsPerBonus 个餐位 +1，封顶）+ 备料加成（橱柜累加，封顶）。
+
+    与 NeedMatcher.MealValue 同口径：第一件餐饮家具不算加成，所以是 (seats-1)/per。
+    """
+    seats = sum(max(0, f.get("seats", 0)) for f in layout)
+    per = max(1, cfg["mealSeatsPerBonus"])
+    seat_bonus = 0 if seats <= 0 else min(max(0, cfg["mealSeatBonusMax"]), (seats - 1) // per)
+    cabinet = min(max(0, cfg["mealCabinetBonusMax"]), sum(max(0, f.get("mealBonus", 0)) for f in layout))
+    return max(0, cfg["mealPrice"]) + seat_bonus + cabinet
+
+
 def income_of(guest, layout, cfg):
     # (int)Math.Round(x, MidpointRounding.AwayFromZero)
     room = cfg["baseRoomFee"] * guest["mult"]
     room = int(room + 0.5) if room >= 0 else -int(-room + 0.5)
+    # 房费加成取全场最好的那张床（NeedMatcher.BestRoomFeeBonus）
+    room += max([f.get("roomBonus", 0) for f in layout] or [0])
     meal = 0
     if guest["wantsMeal"] and has_tag(layout, TAG_KITCHEN) and has_tag(layout, TAG_DINING):
-        meal = cfg["mealPrice"]
+        meal = meal_value(layout, cfg)
     return room + meal
 
 
@@ -308,7 +336,9 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                 if silver >= item["price"]:
                     silver -= item["price"]
                     spent += item["price"]
-                    owned.append({"id": fid, "tags": item["tags"], "distance": distance})
+                    owned.append({"id": fid, "tags": item["tags"], "distance": distance,
+                                  "seats": item["seats"], "roomBonus": item["roomBonus"],
+                                  "mealBonus": item["mealBonus"]})
 
             for _ in range(expand_times):
                 price = expand_price(cfg, expand_count)
@@ -397,7 +427,7 @@ def fmt(triple, unit=""):
 
 def print_round(r):
     print()
-    print(f"## {r['name']}（{r['trials']} 次模拟，中位数区间 p10–p90）")
+    print(f"## {r['name']}（{r['trials']} 次模拟，均值 [p10–p90]）")
     print()
     print("| 日 | 本镇 | 分走 | 到店 | 入住 | 流失 | 床位 | 收入 | 支出 | 日终银两 | 满意度 | 声誉 | 家具 | 扩建 | 当日耗时 |")
     print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
@@ -496,6 +526,38 @@ def main():
         print_round(r)
 
     print()
+    print("## 餐饮升级对照（第 10 周：同样 8 张床，只差餐饮家具）")
+    print()
+    base_room = [make_owned(furniture, "bed_01", 3) for _ in range(8)]
+    base_room += [make_owned(furniture, "screen_01", 5), make_owned(furniture, "weapon_rack_01", 3),
+                  make_owned(furniture, "stove_01", 3)]
+    combos = [
+        ("只有灶台（没桌椅，不产餐饮）", []),
+        ("1 木桌(4 席) + 1 木椅(1 席)", ["table_01", "chair_01"]),
+        ("2 木桌 + 2 木椅（10 席）", ["table_01", "table_01", "chair_01", "chair_01"]),
+        ("2 木桌 + 2 木椅 + 1 橱柜", ["table_01", "table_01", "chair_01", "chair_01", "cabinet_01"]),
+        ("方桌 2 + 木桌 1 + 木椅 2 + 1 橱柜（18 席，翻台已封顶）",
+         ["table_02", "table_02", "table_01", "chair_01", "chair_01", "cabinet_01"]),
+    ]
+    print("| 餐饮配置 | 餐位 | 单人餐饮 | 单人总收入 | 8 位客人日收入 | 比最省多收 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- |")
+    baseline = None
+    for label, extra in combos:
+        layout = base_room + [make_owned(furniture, fid, 2) for fid in extra]
+        seats = sum(f["seats"] for f in layout if f["tags"] and TAG_DINING in f["tags"])
+        meal = meal_value(layout, cfg)
+        per = sum(income_of(g, layout, cfg) for g in guests) / len(guests)
+        day = per * 8
+        if baseline is None:
+            baseline = day
+        gain = day - baseline
+        print(f"| {label} | {seats} | {meal if seats else 0} | {per:.1f} | {day:.0f} 两 | "
+              f"{'—' if gain == 0 else f'+{gain:.0f} 两'} |")
+    print()
+    print("结论：桌椅从「有/没有」变成「有几桌」以后，多摆一张方桌能直接看到日收入变化；")
+    print("      翻台与备料各自封顶，所以摆满椅子不会盖过房费 —— 床位仍是接客上限。")
+    print()
+
     print("## 结论")
     print()
     d1 = r1["days"][0]

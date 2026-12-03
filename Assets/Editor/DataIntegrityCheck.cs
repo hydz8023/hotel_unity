@@ -111,9 +111,85 @@ public class DataIntegrityWindow : EditorWindow
                 tagText = string.Join("/", names);
             }
 
-            sb.AppendLine($"  {f.furnitureId,-16} {f.price,4} 两  [{tagText}]  {f.gridSize.x}×{f.gridSize.y}");
+            sb.AppendLine($"  {f.furnitureId,-16} {f.price,4} 两  [{tagText}]  {f.gridSize.x}×{f.gridSize.y}  {InnFurnitureInfo.FunctionText(f)}");
+
+            // 功能数值必须挂在对的标签上：错挂的话商店会写出「餐位 4」但餐饮根本不生效
+            bool hasDining = tags.Contains(FurnitureTag.Dining);
+            bool hasLodging = tags.Contains(FurnitureTag.Lodging);
+            bool hasStorage = tags.Contains(FurnitureTag.Storage);
+
+            if (f.diningSeats > 0 && !hasDining)
+            {
+                errors.Add($"{f.furnitureId}：有餐位 {f.diningSeats} 但没有 Dining 标签，餐位不生效");
+            }
+
+            if (f.diningSeats < 0 || f.roomFeeBonus < 0 || f.mealBonus < 0)
+            {
+                errors.Add($"{f.furnitureId}：功能数值出现负数（餐位/房费加成/备料加成）");
+            }
+
+            if (f.roomFeeBonus > 0 && !hasLodging)
+            {
+                errors.Add($"{f.furnitureId}：有房费加成 {f.roomFeeBonus} 但不是床（Lodging），加成会被忽略");
+            }
+
+            if (f.mealBonus > 0 && !hasStorage)
+            {
+                errors.Add($"{f.furnitureId}：有备料加成 {f.mealBonus} 但没有 Storage 标签，加成不生效");
+            }
+
+            if (hasDining && f.diningSeats <= 0)
+            {
+                warnings.Add($"{f.furnitureId}：是餐饮家具但餐位为 0，买了不提升餐饮收入");
+            }
+
+            if (f.price <= 0)
+            {
+                warnings.Add($"{f.furnitureId}：价格为 {f.price}，商店会白送");
+            }
         }
 
+        // 商店分类页必须覆盖所有分类，且每个分类只能落在一个页签里
+        Dictionary<FurnitureCategory, int> tabHits = new Dictionary<FurnitureCategory, int>();
+        foreach (FurnitureCategory category in System.Enum.GetValues(typeof(FurnitureCategory)))
+        {
+            tabHits[category] = 0;
+        }
+
+        for (int i = 0; i < InnFurnitureInfo.ShopTabs.Length; i++)
+        {
+            ShopCategoryTab tab = InnFurnitureInfo.ShopTabs[i];
+            if (tab.categories == null)
+            {
+                continue;
+            }
+
+            for (int c = 0; c < tab.categories.Length; c++)
+            {
+                if (tabHits.ContainsKey(tab.categories[c]))
+                {
+                    tabHits[tab.categories[c]]++;
+                }
+                else
+                {
+                    errors.Add($"商店页签「{tab.label}」引用了不存在的分类 {tab.categories[c]}");
+                }
+            }
+        }
+
+        foreach (KeyValuePair<FurnitureCategory, int> pair in tabHits)
+        {
+            if (pair.Value == 0)
+            {
+                errors.Add($"商店分类 {pair.Key} 没有任何页签收录，这类家具在商店里买不到");
+            }
+            else if (pair.Value > 1)
+            {
+                warnings.Add($"商店分类 {pair.Key} 同时落在 {pair.Value} 个页签里，会重复出现");
+            }
+        }
+
+        sb.AppendLine($"  商店页签：{string.Join(" / ", System.Array.ConvertAll(InnFurnitureInfo.ShopTabs, t => t.label))}");
         sb.AppendLine();
         sb.AppendLine("--- 标签供给 ---");
         foreach (KeyValuePair<FurnitureTag, List<string>> pair in providers)

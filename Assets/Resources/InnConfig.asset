@@ -25,6 +25,9 @@ MonoBehaviour:
   spawnIntervalMin: 20
   spawnIntervalMax: 35
   quietDistance: 4
+  mealSeatsPerBonus: 3
+  mealSeatBonusMax: 4
+  mealCabinetBonusMax: 3
   bedCapacityPerDay: 1
   waiterOnDutyAtStart: 1
   waiterSpeed: 2.2

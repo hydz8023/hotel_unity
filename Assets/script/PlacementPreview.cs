@@ -141,8 +141,9 @@ public class PlacementPreview : MonoBehaviour
             return;
         }
 
-        // 传入预览当前旋转，确保落位 footprint 与预览校验一致
-        if (!furniturePlacer.AddFurniture(pendingFurniture, previewObject.transform.position, previewObject.transform.eulerAngles.y))
+        // 传入预览当前旋转，确保落位 footprint 与预览校验一致。
+        // price 一并带进历史记录：撤销这次购买要把钱退回来
+        if (!furniturePlacer.AddFurniture(pendingFurniture, previewObject.transform.position, previewObject.transform.eulerAngles.y, price))
         {
             return; // 位置被占用：保留预览，不扣款
         }

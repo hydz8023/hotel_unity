@@ -1,0 +1,245 @@
+{
+  "_comment": "家具外观的唯一数据源：prefab 由 Tools/gen_furniture_prefabs.py 按此表生成，编辑器菜单 客栈/生成基础家具 也从这里读。改外观只改这张表，两边都跟。单位=米，原点=占地格中心、y=0 为地面，+Z 为正面（椅背/床头在 -Z）。",
+  "shapes": [
+    {
+      "id": "table_01",
+      "parts": [
+        { "name": "top", "pos": [0, 0.49, 0], "size": [0.98, 0.06, 0.98], "color": "wood_light" },
+        { "name": "apron_f", "pos": [0, 0.43, 0.44], "size": [0.9, 0.08, 0.05], "color": "wood_mid" },
+        { "name": "apron_b", "pos": [0, 0.43, -0.44], "size": [0.9, 0.08, 0.05], "color": "wood_mid" },
+        { "name": "apron_l", "pos": [-0.44, 0.43, 0], "size": [0.05, 0.08, 0.9], "color": "wood_mid" },
+        { "name": "apron_r", "pos": [0.44, 0.43, 0], "size": [0.05, 0.08, 0.9], "color": "wood_mid" },
+        { "name": "leg_fl", "pos": [-0.42, 0.2, 0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_fr", "pos": [0.42, 0.2, 0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_bl", "pos": [-0.42, 0.2, -0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_br", "pos": [0.42, 0.2, -0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" }
+      ]
+    },
+    {
+      "id": "chair_01",
+      "parts": [
+        { "name": "seat", "pos": [0, 0.44, 0], "size": [0.52, 0.06, 0.52], "color": "wood_light" },
+        { "name": "leg_fl", "pos": [-0.21, 0.21, 0.21], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "leg_fr", "pos": [0.21, 0.21, 0.21], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "leg_bl", "pos": [-0.21, 0.21, -0.21], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "leg_br", "pos": [0.21, 0.21, -0.21], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "post_l", "pos": [-0.21, 0.63, -0.23], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "post_r", "pos": [0.21, 0.63, -0.23], "size": [0.06, 0.42, 0.06], "color": "wood_dark" },
+        { "name": "back_panel", "pos": [0, 0.72, -0.23], "size": [0.4, 0.2, 0.04], "color": "wood_light" },
+        { "name": "stretcher", "pos": [0, 0.13, 0.21], "size": [0.44, 0.04, 0.04], "color": "wood_mid" }
+      ]
+    },
+    {
+      "id": "counter_01",
+      "parts": [
+        { "name": "body", "pos": [0, 0.44, 0], "size": [1.9, 0.88, 0.84], "color": "wood_mid" },
+        { "name": "top", "pos": [0, 0.92, 0], "size": [2.0, 0.09, 0.94], "color": "wood_light" },
+        { "name": "drawer_l", "pos": [-0.45, 0.64, 0.43], "size": [0.7, 0.16, 0.03], "color": "wood_dark" },
+        { "name": "drawer_r", "pos": [0.45, 0.64, 0.43], "size": [0.7, 0.16, 0.03], "color": "wood_dark" },
+        { "name": "handle_l", "pos": [-0.45, 0.64, 0.455], "size": [0.2, 0.03, 0.02], "color": "metal" },
+        { "name": "handle_r", "pos": [0.45, 0.64, 0.455], "size": [0.2, 0.03, 0.02], "color": "metal" },
+        { "name": "kick_rail", "pos": [0, 0.06, 0.44], "size": [1.9, 0.12, 0.03], "color": "wood_dark" }
+      ]
+    },
+    {
+      "id": "screen_01",
+      "parts": [
+        { "name": "frame_l", "pos": [-0.66, 0.82, -0.03], "size": [0.66, 1.6, 0.05], "color": "wood_dark" },
+        { "name": "frame_c", "pos": [0, 0.82, 0.03], "size": [0.66, 1.6, 0.05], "color": "wood_dark" },
+        { "name": "frame_r", "pos": [0.66, 0.82, -0.03], "size": [0.66, 1.6, 0.05], "color": "wood_dark" },
+        { "name": "paper_l", "pos": [-0.66, 0.82, -0.03], "size": [0.52, 1.42, 0.07], "color": "paper_warm" },
+        { "name": "paper_c", "pos": [0, 0.82, 0.03], "size": [0.52, 1.42, 0.07], "color": "paper_warm" },
+        { "name": "paper_r", "pos": [0.66, 0.82, -0.03], "size": [0.52, 1.42, 0.07], "color": "paper_warm" },
+        { "name": "foot_l", "pos": [-0.66, 0.03, -0.03], "size": [0.7, 0.06, 0.16], "color": "wood_dark" },
+        { "name": "foot_r", "pos": [0.66, 0.03, -0.03], "size": [0.7, 0.06, 0.16], "color": "wood_dark" }
+      ]
+    },
+    {
+      "id": "lantern_01",
+      "parts": [
+        { "name": "base", "pos": [0, 0.06, 0], "size": [0.34, 0.12, 0.34], "color": "wood_dark" },
+        { "name": "pole", "pos": [0, 0.6, 0], "size": [0.07, 0.96, 0.07], "color": "wood_mid" },
+        { "name": "arm", "pos": [0.17, 1.05, 0], "size": [0.38, 0.05, 0.05], "color": "wood_mid" },
+        { "name": "cap_top", "pos": [0.32, 1.0, 0], "size": [0.3, 0.05, 0.3], "color": "wood_dark" },
+        { "name": "body", "pos": [0.32, 0.79, 0], "size": [0.28, 0.38, 0.28], "color": "lantern_glow" },
+        { "name": "cap_bottom", "pos": [0.32, 0.58, 0], "size": [0.26, 0.04, 0.26], "color": "wood_dark" },
+        { "name": "tassel", "pos": [0.32, 0.5, 0], "size": [0.06, 0.12, 0.06], "color": "lacquer_red" }
+      ]
+    },
+    {
+      "id": "vase_01",
+      "parts": [
+        { "name": "stand", "pos": [0, 0.14, 0], "size": [0.32, 0.28, 0.32], "color": "wood_dark" },
+        { "name": "belly", "pos": [0, 0.45, 0], "size": [0.24, 0.34, 0.24], "color": "ceramic" },
+        { "name": "neck", "pos": [0, 0.66, 0], "size": [0.13, 0.1, 0.13], "color": "ceramic" },
+        { "name": "blossom", "pos": [0, 0.82, 0], "size": [0.24, 0.16, 0.24], "color": "lacquer_red" },
+        { "name": "sprig", "pos": [0.06, 0.93, 0.04], "size": [0.14, 0.12, 0.14], "color": "paper_warm" }
+      ]
+    },
+    {
+      "id": "bed_01",
+      "parts": [
+        { "name": "leg_fl", "pos": [-0.42, 0.21, 0.9], "size": [0.1, 0.42, 0.1], "color": "wood_dark" },
+        { "name": "leg_fr", "pos": [0.42, 0.21, 0.9], "size": [0.1, 0.42, 0.1], "color": "wood_dark" },
+        { "name": "leg_bl", "pos": [-0.42, 0.21, -0.9], "size": [0.1, 0.42, 0.1], "color": "wood_dark" },
+        { "name": "leg_br", "pos": [0.42, 0.21, -0.9], "size": [0.1, 0.42, 0.1], "color": "wood_dark" },
+        { "name": "frame", "pos": [0, 0.48, 0], "size": [0.96, 0.12, 1.96], "color": "wood_mid" },
+        { "name": "mattress", "pos": [0, 0.62, 0.03], "size": [0.9, 0.16, 1.78], "color": "cloth_blue" },
+        { "name": "quilt", "pos": [0, 0.72, 0.34], "size": [0.88, 0.07, 1.2], "color": "cloth_red" },
+        { "name": "pillow", "pos": [0, 0.74, -0.62], "size": [0.54, 0.13, 0.3], "color": "ceramic" },
+        { "name": "headboard", "pos": [0, 0.62, -0.93], "size": [0.96, 0.9, 0.08], "color": "wood_mid" }
+      ]
+    },
+    {
+      "id": "weapon_rack_01",
+      "parts": [
+        { "name": "base", "pos": [0, 0.06, 0], "size": [0.86, 0.12, 0.36], "color": "wood_dark" },
+        { "name": "post_l", "pos": [-0.38, 0.75, 0], "size": [0.09, 1.38, 0.09], "color": "wood_dark" },
+        { "name": "post_r", "pos": [0.38, 0.75, 0], "size": [0.09, 1.38, 0.09], "color": "wood_dark" },
+        { "name": "bar_top", "pos": [0, 1.32, 0], "size": [0.86, 0.08, 0.12], "color": "wood_mid" },
+        { "name": "bar_mid", "pos": [0, 0.8, 0], "size": [0.86, 0.06, 0.1], "color": "wood_mid" },
+        { "name": "spear_a", "pos": [-0.24, 0.85, 0.02], "size": [0.04, 1.4, 0.04], "color": "metal" },
+        { "name": "spear_b", "pos": [0, 0.85, 0.02], "size": [0.04, 1.4, 0.04], "color": "metal" },
+        { "name": "spear_c", "pos": [0.24, 0.85, 0.02], "size": [0.04, 1.4, 0.04], "color": "metal" },
+        { "name": "blade", "pos": [0.24, 1.62, 0.02], "size": [0.09, 0.16, 0.03], "color": "metal" }
+      ]
+    },
+    {
+      "id": "stove_01",
+      "parts": [
+        { "name": "body", "pos": [0, 0.4, 0], "size": [0.96, 0.8, 1.94], "color": "stone" },
+        { "name": "plate", "pos": [0, 0.83, 0], "size": [1.0, 0.06, 1.98], "color": "metal" },
+        { "name": "wok", "pos": [0, 0.9, -0.42], "size": [0.52, 0.14, 0.52], "color": "metal" },
+        { "name": "pot", "pos": [0, 0.94, 0.5], "size": [0.44, 0.2, 0.44], "color": "metal" },
+        { "name": "fire_mouth", "pos": [0, 0.3, 0.98], "size": [0.36, 0.3, 0.04], "color": "ember" },
+        { "name": "jamb_l", "pos": [-0.26, 0.3, 0.99], "size": [0.1, 0.4, 0.03], "color": "wood_dark" },
+        { "name": "jamb_r", "pos": [0.26, 0.3, 0.99], "size": [0.1, 0.4, 0.03], "color": "wood_dark" },
+        { "name": "lintel", "pos": [0, 0.53, 0.99], "size": [0.62, 0.08, 0.03], "color": "wood_dark" },
+        { "name": "firewood", "pos": [-0.36, 0.09, 0.72], "size": [0.18, 0.18, 0.44], "color": "wood_dark" },
+        { "name": "chimney", "pos": [0.3, 1.1, -0.74], "size": [0.3, 0.48, 0.3], "color": "stone" }
+      ]
+    },
+    {
+      "id": "table_02",
+      "parts": [
+        { "name": "top", "pos": [0, 0.49, 0], "size": [1.98, 0.06, 0.98], "color": "wood_light" },
+        { "name": "apron_f", "pos": [0, 0.43, 0.44], "size": [1.86, 0.08, 0.05], "color": "wood_mid" },
+        { "name": "apron_b", "pos": [0, 0.43, -0.44], "size": [1.86, 0.08, 0.05], "color": "wood_mid" },
+        { "name": "apron_l", "pos": [-0.9, 0.43, 0], "size": [0.05, 0.08, 0.9], "color": "wood_mid" },
+        { "name": "apron_r", "pos": [0.9, 0.43, 0], "size": [0.05, 0.08, 0.9], "color": "wood_mid" },
+        { "name": "leg_fl", "pos": [-0.9, 0.2, 0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_fr", "pos": [0.9, 0.2, 0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_bl", "pos": [-0.9, 0.2, -0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" },
+        { "name": "leg_br", "pos": [0.9, 0.2, -0.42], "size": [0.09, 0.4, 0.09], "color": "wood_dark" }
+      ]
+    },
+    {
+      "id": "bench_01",
+      "parts": [
+        { "name": "seat", "pos": [0, 0.38, 0], "size": [1.9, 0.08, 0.46], "color": "wood_light" },
+        { "name": "leg_fl", "pos": [-0.8, 0.17, 0.17], "size": [0.08, 0.34, 0.08], "color": "wood_dark" },
+        { "name": "leg_fr", "pos": [0.8, 0.17, 0.17], "size": [0.08, 0.34, 0.08], "color": "wood_dark" },
+        { "name": "leg_bl", "pos": [-0.8, 0.17, -0.17], "size": [0.08, 0.34, 0.08], "color": "wood_dark" },
+        { "name": "leg_br", "pos": [0.8, 0.17, -0.17], "size": [0.08, 0.34, 0.08], "color": "wood_dark" },
+        { "name": "stretcher_f", "pos": [0, 0.14, 0.17], "size": [1.68, 0.05, 0.05], "color": "wood_mid" },
+        { "name": "stretcher_b", "pos": [0, 0.14, -0.17], "size": [1.68, 0.05, 0.05], "color": "wood_mid" }
+      ]
+    },
+    {
+      "id": "bed_02",
+      "parts": [
+        { "name": "post_fl", "pos": [-0.43, 0.95, 0.93], "size": [0.08, 1.9, 0.08], "color": "wood_dark" },
+        { "name": "post_fr", "pos": [0.43, 0.95, 0.93], "size": [0.08, 1.9, 0.08], "color": "wood_dark" },
+        { "name": "post_bl", "pos": [-0.43, 0.95, -0.93], "size": [0.08, 1.9, 0.08], "color": "wood_dark" },
+        { "name": "post_br", "pos": [0.43, 0.95, -0.93], "size": [0.08, 1.9, 0.08], "color": "wood_dark" },
+        { "name": "rail_f", "pos": [0, 1.86, 0.93], "size": [0.94, 0.08, 0.08], "color": "wood_mid" },
+        { "name": "rail_b", "pos": [0, 1.86, -0.93], "size": [0.94, 0.08, 0.08], "color": "wood_mid" },
+        { "name": "rail_l", "pos": [-0.43, 1.86, 0], "size": [0.08, 0.08, 1.9], "color": "wood_mid" },
+        { "name": "rail_r", "pos": [0.43, 1.86, 0], "size": [0.08, 0.08, 1.9], "color": "wood_mid" },
+        { "name": "frame", "pos": [0, 0.5, 0], "size": [0.94, 0.14, 1.9], "color": "wood_mid" },
+        { "name": "mattress", "pos": [0, 0.63, 0.02], "size": [0.86, 0.16, 1.8], "color": "cloth_red" },
+        { "name": "quilt", "pos": [0, 0.74, 0.3], "size": [0.84, 0.08, 1.24], "color": "cloth_blue" },
+        { "name": "pillow", "pos": [0, 0.76, -0.62], "size": [0.5, 0.14, 0.3], "color": "ceramic" },
+        { "name": "headboard", "pos": [0, 0.9, -0.92], "size": [0.9, 1.3, 0.06], "color": "wood_light" },
+        { "name": "knob_l", "pos": [-0.22, 1.2, -0.88], "size": [0.1, 0.1, 0.05], "color": "lacquer_red" },
+        { "name": "knob_r", "pos": [0.22, 1.2, -0.88], "size": [0.1, 0.1, 0.05], "color": "lacquer_red" },
+        { "name": "curtain", "pos": [0, 1.5, 0.9], "size": [0.8, 0.6, 0.03], "color": "lacquer_red" }
+      ]
+    },
+    {
+      "id": "weapon_rack_02",
+      "parts": [
+        { "name": "base", "pos": [0, 0.06, 0], "size": [1.86, 0.12, 0.4], "color": "wood_dark" },
+        { "name": "post_l", "pos": [-0.85, 0.8, 0], "size": [0.1, 1.5, 0.1], "color": "wood_dark" },
+        { "name": "post_r", "pos": [0.85, 0.8, 0], "size": [0.1, 1.5, 0.1], "color": "wood_dark" },
+        { "name": "bar_top", "pos": [0, 1.4, 0], "size": [1.86, 0.09, 0.14], "color": "wood_mid" },
+        { "name": "bar_mid", "pos": [0, 0.85, 0], "size": [1.86, 0.07, 0.12], "color": "wood_mid" },
+        { "name": "shaft_1", "pos": [-0.6, 0.9, 0.02], "size": [0.05, 1.5, 0.05], "color": "metal" },
+        { "name": "shaft_2", "pos": [-0.2, 0.9, 0.02], "size": [0.05, 1.5, 0.05], "color": "metal" },
+        { "name": "shaft_3", "pos": [0.2, 0.9, 0.02], "size": [0.05, 1.5, 0.05], "color": "metal" },
+        { "name": "shaft_4", "pos": [0.6, 0.9, 0.02], "size": [0.05, 1.5, 0.05], "color": "metal" },
+        { "name": "blade_1", "pos": [-0.6, 1.72, 0.02], "size": [0.12, 0.2, 0.04], "color": "metal" },
+        { "name": "blade_2", "pos": [0.6, 1.72, 0.02], "size": [0.12, 0.2, 0.04], "color": "metal" }
+      ]
+    },
+    {
+      "id": "stove_02",
+      "parts": [
+        { "name": "body", "pos": [0, 0.45, 0], "size": [1.96, 0.9, 1.96], "color": "stone" },
+        { "name": "plate", "pos": [0, 0.93, 0], "size": [2.0, 0.06, 2.0], "color": "metal" },
+        { "name": "wok_l", "pos": [-0.45, 0.99, -0.4], "size": [0.6, 0.14, 0.6], "color": "metal" },
+        { "name": "wok_r", "pos": [0.45, 0.99, -0.4], "size": [0.6, 0.14, 0.6], "color": "metal" },
+        { "name": "pot", "pos": [0.45, 1.03, 0.5], "size": [0.46, 0.22, 0.46], "color": "metal" },
+        { "name": "fire_mouth", "pos": [0, 0.32, 0.99], "size": [0.52, 0.32, 0.05], "color": "ember" },
+        { "name": "jamb_l", "pos": [-0.36, 0.32, 1.0], "size": [0.12, 0.46, 0.03], "color": "wood_dark" },
+        { "name": "jamb_r", "pos": [0.36, 0.32, 1.0], "size": [0.12, 0.46, 0.03], "color": "wood_dark" },
+        { "name": "lintel", "pos": [0, 0.59, 1.0], "size": [0.84, 0.1, 0.03], "color": "wood_dark" },
+        { "name": "firewood_a", "pos": [-0.72, 0.1, 0.62], "size": [0.24, 0.2, 0.6], "color": "wood_dark" },
+        { "name": "firewood_b", "pos": [-0.72, 0.1, 0.0], "size": [0.24, 0.2, 0.5], "color": "wood_dark" },
+        { "name": "chimney", "pos": [-0.7, 1.55, -0.7], "size": [0.44, 1.2, 0.44], "color": "stone" }
+      ]
+    },
+    {
+      "id": "cabinet_01",
+      "parts": [
+        { "name": "body", "pos": [0, 0.78, 0], "size": [0.94, 1.5, 1.9], "color": "wood_mid" },
+        { "name": "top", "pos": [0, 1.57, 0], "size": [1.0, 0.08, 1.98], "color": "wood_light" },
+        { "name": "door_a", "pos": [0.48, 0.78, 0.5], "size": [0.04, 1.36, 0.86], "color": "wood_dark" },
+        { "name": "door_b", "pos": [0.48, 0.78, -0.5], "size": [0.04, 1.36, 0.86], "color": "wood_dark" },
+        { "name": "knob_a", "pos": [0.51, 0.78, 0.12], "size": [0.03, 0.14, 0.03], "color": "metal" },
+        { "name": "knob_b", "pos": [0.51, 0.78, -0.12], "size": [0.03, 0.14, 0.03], "color": "metal" },
+        { "name": "jar_a", "pos": [-0.15, 1.73, -0.55], "size": [0.26, 0.24, 0.26], "color": "ceramic" },
+        { "name": "jar_b", "pos": [0.18, 1.7, -0.15], "size": [0.2, 0.18, 0.2], "color": "ceramic" }
+      ]
+    },
+    {
+      "id": "shelf_01",
+      "parts": [
+        { "name": "post_fl", "pos": [-0.44, 0.86, 0.44], "size": [0.07, 1.72, 0.07], "color": "wood_dark" },
+        { "name": "post_fr", "pos": [0.44, 0.86, 0.44], "size": [0.07, 1.72, 0.07], "color": "wood_dark" },
+        { "name": "post_bl", "pos": [-0.44, 0.86, -0.44], "size": [0.07, 1.72, 0.07], "color": "wood_dark" },
+        { "name": "post_br", "pos": [0.44, 0.86, -0.44], "size": [0.07, 1.72, 0.07], "color": "wood_dark" },
+        { "name": "shelf_1", "pos": [0, 0.3, 0], "size": [0.9, 0.06, 0.9], "color": "wood_light" },
+        { "name": "shelf_2", "pos": [0, 0.78, 0], "size": [0.9, 0.06, 0.9], "color": "wood_light" },
+        { "name": "shelf_3", "pos": [0, 1.26, 0], "size": [0.9, 0.06, 0.9], "color": "wood_light" },
+        { "name": "shelf_top", "pos": [0, 1.7, 0], "size": [0.94, 0.08, 0.94], "color": "wood_light" },
+        { "name": "jar_a", "pos": [-0.22, 0.43, 0.2], "size": [0.2, 0.2, 0.2], "color": "ceramic" },
+        { "name": "jar_b", "pos": [0.2, 0.41, 0.22], "size": [0.16, 0.16, 0.16], "color": "ceramic" },
+        { "name": "jar_c", "pos": [0.05, 0.9, -0.15], "size": [0.22, 0.18, 0.22], "color": "ceramic" },
+        { "name": "sack", "pos": [0.22, 1.36, 0.15], "size": [0.28, 0.14, 0.24], "color": "cloth_blue" }
+      ]
+    },
+    {
+      "id": "rug_01",
+      "parts": [
+        { "name": "base", "pos": [0, 0.015, 0], "size": [1.94, 0.03, 1.94], "color": "lacquer_red" },
+        { "name": "border_f", "pos": [0, 0.033, 0.88], "size": [1.72, 0.012, 0.1], "color": "ceramic" },
+        { "name": "border_b", "pos": [0, 0.033, -0.88], "size": [1.72, 0.012, 0.1], "color": "ceramic" },
+        { "name": "border_l", "pos": [-0.88, 0.033, 0], "size": [0.1, 0.012, 1.72], "color": "ceramic" },
+        { "name": "border_r", "pos": [0.88, 0.033, 0], "size": [0.1, 0.012, 1.72], "color": "ceramic" },
+        { "name": "medallion", "pos": [0, 0.034, 0], "size": [0.9, 0.012, 0.9], "color": "cloth_blue" },
+        { "name": "diamond", "pos": [0, 0.036, 0], "size": [0.5, 0.012, 0.5], "rotY": 45, "color": "ceramic" }
+      ]
+    }
+  ]
+}

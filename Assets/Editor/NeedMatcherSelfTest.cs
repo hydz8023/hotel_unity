@@ -57,6 +57,36 @@ public static class NeedMatcherSelfTest
         Check("文人不点餐 → 13", NeedMatcher.CalculateIncome(
             MakeGuest("scholar_nomeal", 1.3f, FurnitureTag.Quiet, 4, false), L(bed, stove, table), 10, 8), 13);
 
+        // 餐位数（第 10 周）：桌椅从「有/没有」变成「有几桌」
+        PlacedFurnitureInfo seat4 = Seat(4, FurnitureTag.Dining);
+        PlacedFurnitureInfo seat1 = Seat(1, FurnitureTag.Dining);
+        PlacedFurnitureInfo bedPlus = Room(8, FurnitureTag.Lodging);
+        PlacedFurnitureInfo cabinet = Meal(2, FurnitureTag.Storage);
+
+        Check("空布置餐位 0", NeedMatcher.TotalDiningSeats(L()), 0);
+        Check("一桌 4 椅 1 → 5 餐位", NeedMatcher.TotalDiningSeats(L(seat4, seat1)), 5);
+        Check("纯装饰不贡献餐位", NeedMatcher.TotalDiningSeats(L(bed, stove)), 0);
+
+        // 餐位翻台：每 3 个餐位 +1 两，上限 4
+        Check("1 餐位不加成（第一件不算）",
+            NeedMatcher.MealValue(L(seat1), 8, 3, 4, 3), 8);
+        Check("4 餐位 → +1", NeedMatcher.MealValue(L(seat4), 8, 3, 4, 3), 9);
+        Check("9 餐位 → +2", NeedMatcher.MealValue(L(seat4, seat4, seat1), 8, 3, 4, 3), 10);
+        Check("16 餐位撞上限 → 8+4", NeedMatcher.MealValue(L(seat4, seat4, seat4, seat4), 8, 3, 4, 3), 12);
+        Check("餐位为 0 时不出现负加成", NeedMatcher.MealValue(L(bed), 8, 3, 4, 3), 8);
+
+        // 备料（橱柜/货架）：累加后按上限封顶
+        Check("1 个橱柜 +2", NeedMatcher.MealValue(L(seat4, cabinet), 8, 3, 4, 3), 11);
+        Check("2 个橱柜撞上限 +3", NeedMatcher.MealValue(L(seat4, cabinet, cabinet), 8, 3, 4, 3), 12);
+        Check("备料与翻台分开封顶",
+            NeedMatcher.MealValue(L(seat4, seat4, seat4, seat4, cabinet, cabinet), 8, 3, 4, 3), 15);
+
+        // 房费加成取最好的那张床
+        Check("没有好床 → 0", NeedMatcher.BestRoomFeeBonus(L(bed)), 0);
+        Check("雕花床 +8", NeedMatcher.BestRoomFeeBonus(L(bed, bedPlus)), 8);
+        Check("两张好床不叠加", NeedMatcher.BestRoomFeeBonus(L(bedPlus, bedPlus)), 8);
+        Check("好床房费 10+8", NeedMatcher.CalculateIncome(traveler, L(bedPlus), 10, 8), 18);
+
         // 缺失原因
         Check("无床原因", NeedMatcher.DescribeMissing(traveler, L()), "没有床");
         Check("缺屏风原因", NeedMatcher.DescribeMissing(scholar, L(bed)), "缺少屏风");
@@ -143,6 +173,24 @@ public static class NeedMatcherSelfTest
     private static PlacedFurnitureInfo Info(int distance, params FurnitureTag[] tags)
     {
         return new PlacedFurnitureInfo(tags, distance);
+    }
+
+    /// <summary>带餐位的家具（桌椅）。</summary>
+    private static PlacedFurnitureInfo Seat(int seats, params FurnitureTag[] tags)
+    {
+        return new PlacedFurnitureInfo(tags, 1, seats, 0, 0);
+    }
+
+    /// <summary>带房费加成的家具（高档床）。</summary>
+    private static PlacedFurnitureInfo Room(int roomFeeBonus, params FurnitureTag[] tags)
+    {
+        return new PlacedFurnitureInfo(tags, 3, 0, roomFeeBonus, 0);
+    }
+
+    /// <summary>带备料加成的家具（橱柜）。</summary>
+    private static PlacedFurnitureInfo Meal(int mealBonus, params FurnitureTag[] tags)
+    {
+        return new PlacedFurnitureInfo(tags, 1, 0, 0, mealBonus);
     }
 
     private static List<PlacedFurnitureInfo> L(params PlacedFurnitureInfo[] items)

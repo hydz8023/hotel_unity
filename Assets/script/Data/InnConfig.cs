@@ -56,6 +56,14 @@ public class InnConfig : ScriptableObject
     [Tooltip("静修要求家具距入口的最小格数，tuning 标 [PLACEHOLDER]")]
     public int quietDistance = 4;
 
+    [Header("餐饮（第 10 周：餐位越多，餐费越高）")]
+    [Tooltip("每多几个餐位，单人餐费 +1 两。餐位来自桌椅的 diningSeats 之和")]
+    public int mealSeatsPerBonus = 3;
+    [Tooltip("翻台加成上限（两）。不封顶的话摆满椅子餐饮就会盖过房费，床位那条主线失效")]
+    public int mealSeatBonusMax = 4;
+    [Tooltip("备料加成上限（两）。橱柜/货架的 mealBonus 累加后按这个封顶")]
+    public int mealCabinetBonusMax = 3;
+
     [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]
     [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
     public bool waiterOnDutyAtStart = true;
