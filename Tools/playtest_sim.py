@@ -45,6 +45,17 @@ TAG_LODGING, TAG_QUIET, TAG_WEAPON, TAG_KITCHEN, TAG_DINING = 0, 1, 2, 3, 4
 
 FAIL_LEAVE_FLAT, FAIL_LEAVE_WITH_PENALTY, FAIL_CAUSE_TROUBLE = 0, 1, 2
 
+# 玩法家具购买优先级（模拟"理性玩家"：先买床垫底 → 解锁文人/侠客两条客流线 → 补床位 → 补餐饮线）
+# 床可以重复买：一张床每天只接一位客人，床数就是接客上限。
+WISHLIST = [
+    ("bed_01", 3), ("bed_01", 5),
+    ("screen_01", 6),                       # 文人线（屏风需离入口 ≥4 格）
+    ("bed_01", 3), ("bed_01", 5),
+    ("weapon_rack_01", 4),                  # 侠客线
+    ("stove_01", 6), ("table_01", 5), ("chair_01", 5),   # 餐饮线（灶台 + 桌椅）
+    ("bed_01", 3), ("bed_01", 5), ("bed_01", 3), ("bed_01", 5),
+]
+
 
 class UnityLoader(yaml.SafeLoader):
     """Unity 的 !u!<classId> 标签没有对应构造函数，这里当普通 map 处理。"""
@@ -75,6 +86,7 @@ def load_config():
         "expandStep": int(raw["expandStep"]),
         "guestsPerDayMin": int(raw["guestsPerDayMin"]),
         "guestsPerDayMax": int(raw["guestsPerDayMax"]),
+        "bedCapacityPerDay": int(raw.get("bedCapacityPerDay", 1)),
         "spawnIntervalMin": float(raw["spawnIntervalMin"]),
         "spawnIntervalMax": float(raw["spawnIntervalMax"]),
         "quietDistance": int(raw["quietDistance"]),
@@ -149,50 +161,65 @@ def income_of(guest, layout, cfg):
 
 
 # ── 单日 ──────────────────────────────────────────────────
+def bed_slots(layout, cfg):
+    """本日总铺位 = 床数 × 每床每日接待数（InnDirector.GetSnapshot → BedLedger.Configure）。"""
+    beds = sum(1 for f in layout if TAG_LODGING in f["tags"])
+    return beds * max(1, cfg["bedCapacityPerDay"])
+
+
 def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonus=0):
     # 扩建给的事客流加成：与 InnDirector.StartDay 的 expandBonus 同口径
     target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
 
+    slots_total = bed_slots(layout, cfg)
+    slots_used = 0
     served = lost = income = 0
     spawn_at = FIRST_GUEST_DELAY
-    finished = []
+    events = []
 
     for _ in range(target):
         guest = rng.choice(guests)
-        ok = matches(guest, layout)
         walk_done = spawn_at + WALK_SECONDS
-        # 满足：下一次检查（≤0.4s）就入住；不满足：耐心耗尽离场（走位时间不扣耐心）
-        end_at = walk_done + (CHECK_INTERVAL if ok else guest["patience"])
-        finished.append((end_at, guest, ok))
+        # 满足时：走位结束后的下一次检查（≤0.4s）就入住；不满足：耐心耗尽离场（走位不扣耐心）
+        events.append((walk_done + CHECK_INTERVAL, walk_done, guest))
         spawn_at += rng.uniform(cfg["spawnIntervalMin"], cfg["spawnIntervalMax"])
         spawn_at = max(spawn_at, FIRST_GUEST_DELAY)
 
+    # 按「判定时刻」先后分配铺位：先到先得，且当日内不释放（一张床每天只接一位）
+    events.sort(key=lambda e: e[0])
+
     lost_breakdown = {}
-    for end_at, guest, ok in sorted(finished, key=lambda x: x[0]):
-        if ok:
+    last_end = 0.0
+    for check_at, walk_done, guest in events:
+        tags_ok = matches(guest, layout)
+        if tags_ok and slots_used < slots_total:
+            slots_used += 1
             served += 1
             gain = income_of(guest, layout, cfg)
             income += gain
             silver += gain
             satisfaction = min(100.0, satisfaction + SERVE_SATISFACTION_GAIN)
-        else:
-            lost += 1
-            reason = describe_missing(guest, layout)
-            key = f'{guest["name"]}:{reason}'
-            lost_breakdown[key] = lost_breakdown.get(key, 0) + 1
+            last_end = max(last_end, check_at)
+            continue
 
-            if guest["failBehavior"] == FAIL_CAUSE_TROUBLE:
-                satisfaction = max(0.0, satisfaction - guest["failSatisfaction"] * 2.0)
-            elif guest["failBehavior"] == FAIL_LEAVE_WITH_PENALTY:
-                penalty = guest["failSilver"]
-                if penalty > 0 and silver >= penalty:
-                    silver -= penalty
-                else:
-                    satisfaction = max(0.0, satisfaction - guest["failSatisfaction"])
+        lost += 1
+        reason = describe_missing(guest, layout, bed_full=tags_ok and slots_used >= slots_total)
+        key = f'{guest["name"]}:{reason}'
+        lost_breakdown[key] = lost_breakdown.get(key, 0) + 1
+        last_end = max(last_end, walk_done + guest["patience"])
+
+        if guest["failBehavior"] == FAIL_CAUSE_TROUBLE:
+            satisfaction = max(0.0, satisfaction - guest["failSatisfaction"] * 2.0)
+        elif guest["failBehavior"] == FAIL_LEAVE_WITH_PENALTY:
+            penalty = guest["failSilver"]
+            if penalty > 0 and silver >= penalty:
+                silver -= penalty
             else:
                 satisfaction = max(0.0, satisfaction - guest["failSatisfaction"])
+        else:
+            satisfaction = max(0.0, satisfaction - guest["failSatisfaction"])
 
-    seconds = max(e[0] for e in finished) + 0.6 if finished else 0.0
+    seconds = last_end + 0.6 if events else 0.0
 
     return {
         "day": day,
@@ -203,13 +230,17 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
         "silverEnd": silver,
         "satisfaction": satisfaction,
         "seconds": seconds,
+        "bedsUsed": slots_used,
+        "bedsTotal": slots_total,
         "lostBreakdown": lost_breakdown,
     }
 
 
-def describe_missing(guest, layout):
+def describe_missing(guest, layout, bed_full=False):
     if not layout or not has_tag(layout, TAG_LODGING):
         return "没有床"
+    if bed_full:
+        return "床位已满"
     if guest["requiredTag"] == TAG_LODGING:
         return "需求已满足"
     name = {TAG_QUIET: "屏风", TAG_WEAPON: "兵器架", TAG_KITCHEN: "灶台", TAG_DINING: "桌椅"}.get(
@@ -242,7 +273,10 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         day_rows = []
 
         for day in range(1, days + 1):
-            buys, expand_times = plan(day, silver, {o["id"] for o in owned}, expand_count)
+            owned_counts = {}
+            for o in owned:
+                owned_counts[o["id"]] = owned_counts.get(o["id"], 0) + 1
+            buys, expand_times = plan(day, silver, owned_counts, expand_count)
             spent = 0
 
             for fid, distance in buys:
@@ -306,6 +340,8 @@ def aggregate(name, results):
                 "seconds": stat("seconds"),
                 "furniture": stat("furniture"),
                 "expands": stat("expands"),
+                "bedsUsed": stat("bedsUsed"),
+                "bedsTotal": stat("bedsTotal"),
                 "breakdown": dict(sorted(breakdown.items(), key=lambda kv: -kv[1])),
             }
         )
@@ -321,11 +357,12 @@ def print_round(r):
     print()
     print(f"## {r['name']}（{r['trials']} 次模拟，中位数区间 p10–p90）")
     print()
-    print("| 日 | 到店 | 入住 | 流失 | 收入 | 支出 | 日终银两 | 满意度 | 家具 | 扩建 | 当日耗时 |")
-    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    print("| 日 | 到店 | 入住 | 流失 | 床位 | 收入 | 支出 | 日终银两 | 满意度 | 家具 | 扩建 | 当日耗时 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
     for d in r["days"]:
         print(
             f"| {d['day']} | {fmt(d['guests'])} | {fmt(d['served'])} | {fmt(d['lost'])} | "
+            f"{d['bedsUsed'][0]:.0f}/{d['bedsTotal'][0]:.0f} | "
             f"{fmt(d['income'])} | {fmt(d['expense'])} | {fmt(d['silverEnd'])} | "
             f"{fmt(d['satisfaction'])} | {fmt(d['furniture'])} | {fmt(d['expands'])} | {fmt(d['seconds'])}s |"
         )
@@ -352,51 +389,55 @@ def main():
         f'{g["name"]}(×{g["mult"]}, 耐心{g["patience"]:.0f}s, 需{TAG_LODGING if g["requiredTag"] == TAG_LODGING else g["requiredTag"]})'
         for g in guests))
     gameplay = {k: v for k, v in furniture.items() if v["tags"]}
-    total_price = sum(v["price"] for v in gameplay.values())
-    total_cells = sum(v["cells"] for v in gameplay.values())
     print()
-    print(f"玩法家具 {len(gameplay)} 件 / 合计 {total_price} 两 / 占 {total_cells} 格"
-          f"（{cfg['gridX']}×{cfg['gridY']}= {cfg['gridX'] * cfg['gridY']} 格，占 "
-          f"{total_cells / (cfg['gridX'] * cfg['gridY']) * 100:.0f}%）")
+    print("单件各一的玩法家具（床可以重复买，见下方满配打法）：")
     for v in sorted(gameplay.values(), key=lambda x: x["price"]):
         print(f'  - {v["name"]}（{v["id"]}）{v["price"]} 两 / {v["cells"]} 格 / tags={v["tags"]}')
+
+    full_price = sum(furniture[fid]["price"] for fid, _ in WISHLIST)
+    full_cells = sum(furniture[fid]["cells"] for fid, _ in WISHLIST)
+    bed_count = sum(1 for fid, _ in WISHLIST if fid == "bed_01")
+    area = cfg["gridX"] * cfg["gridY"]
+    print()
+    print(f"满配打法（{bed_count} 张床 + 全套关键件）= {full_price} 两 / 占 {full_cells} 格"
+          f"（{cfg['gridX']}×{cfg['gridY']}={area} 格，{full_cells / area * 100:.0f}%）")
+    print(f"每张床每天只接 1 位客人 → 接客上限 = 床数；想要更多客人就得「买床 + 腾地」，这就是空间压力来源。")
+
+    def plan_from_wishlist(have):
+        consumed = {}
+        buys = []
+        for fid, dist in WISHLIST:
+            consumed[fid] = consumed.get(fid, 0) + 1
+            if consumed[fid] > have.get(fid, 0):
+                buys.append((fid, dist))
+        return buys
 
     # 第 1 轮：裸开，什么都不买
     r1 = simulate_round("第 1 轮 · 裸开（不买）", 3, lambda d, s, o, e: ([], 0), cfg, guests, furniture, trials)
 
-    # 第 2 轮：只买 2 张床
+    # 第 2 轮：只买 2 张床（床位上限 = 2，看"有床但不够"长什么样）
     def plan_beds(day, silver, owned, expands):
         return ([("bed_01", 3), ("bed_01", 5)] if day == 1 else [], 0)
 
     r2 = simulate_round("第 2 轮 · 只买 2 张床", 3, plan_beds, cfg, guests, furniture, trials)
 
-    # 第 3a 轮：补齐家具优先，不扩建
-    FURNITURE_ORDER = [
-        ("bed_01", 3),
-        ("screen_01", 6),        # 距入口 6 格，满足静修 ≥4
-        ("weapon_rack_01", 4),
-        ("table_01", 5),
-        ("chair_01", 5),
-        ("stove_01", 6),
-    ]
-
+    # 第 3a 轮：按愿望单补家具，不扩建（空间够不够放床）
     def plan_a(day, silver, owned, expands):
-        return ([(fid, dist) for fid, dist in FURNITURE_ORDER if fid not in owned], 0)
+        return (plan_from_wishlist(owned), 0)
 
-    r3a = simulate_round("第 3a 轮 · 补家具优先（不扩建）", 3, plan_a, cfg, guests, furniture, trials)
+    r3a = simulate_round("第 3a 轮 · 补家具优先（不扩建）", 4, plan_a, cfg, guests, furniture, trials)
 
     # 第 3b 轮：开局先扩建一次，剩下的钱再补家具（对照 3a：扩建到底值不值）
     def plan_b(day, silver, owned, expands):
-        # 扩建优先：第一天直接扩，之后按 3a 的顺序补家具
         if day == 1 and expands == 0:
             return ([("bed_01", 3)], 1)
-        return ([(fid, dist) for fid, dist in FURNITURE_ORDER if fid not in owned], 0)
+        return (plan_from_wishlist(owned), 0)
 
-    r3b = simulate_round("第 3b 轮 · 开局先扩建一次（床+扩建）", 3, plan_b, cfg, guests, furniture, trials)
+    r3b = simulate_round("第 3b 轮 · 开局先扩建一次（床+扩建）", 4, plan_b, cfg, guests, furniture, trials)
 
-    # 第 4 轮：5 天完整局 —— 家具买齐后把钱全部投进扩建，看扩建的正回报从第几天开始
+    # 第 4 轮：5 天完整局 —— 愿望单买齐后把钱全部投进扩建，看扩建的正回报从第几天开始
     def plan_full(day, silver, owned, expands):
-        buys = [(fid, dist) for fid, dist in FURNITURE_ORDER if fid not in owned]
+        buys = plan_from_wishlist(owned)
         if buys:
             return (buys, 0)
         return ([], 1)
@@ -411,45 +452,41 @@ def main():
     print()
     d1 = r1["days"][0]
     d3 = r3a["days"][2]
+    d4 = r3a["days"][3]
     print(f'- 信号 A（布置算数）：裸开入住 {d1["served"][0]:.1f} 人/日（流失 {d1["lost"][0]:.1f}）'
-          f' → 补齐家具后 {d3["served"][0]:.1f} 人/日（流失 {d3["lost"][0]:.1f}）。'
-          f'只买床 {r2["days"][0]["served"][0]:.1f} 人/日。三轮差异显著，布置确实决定结果。')
+          f' → 只买 2 张床 {r2["days"][0]["served"][0]:.1f} 人/日'
+          f' → 补齐家具第 3 天 {d3["served"][0]:.1f}、第 4 天 {d4["served"][0]:.1f} 人/日。'
+          f'三段差异显著，布置确实决定结果。')
 
     rate_cap = r4["days"][3]["income"][0]   # 家具买齐那天的实测日收入（比理论值保守）
-    print(f'- 信号 B（稀缺）：满配日收入实约 {rate_cap:.0f} 两，玩法家具总价 {total_price} 两，'
-          f'回本 {total_price / max(1.0, rate_cap):.2f} 天。')
-    print(f'  第 3a 轮第 1 天就能买下 {r3a["days"][0]["furniture"][0]:.0f}/6 件（起始 150 两），'
-          f'第 3 天 {r3a["days"][2]["furniture"][0]:.0f}/6 件、银两 {r3a["days"][2]["silverEnd"][0]:.0f}；'
-          f'第 4 天才补齐 —— 前三天始终处在"想买买不起"的状态。')
+    print(f'- 信号 B（稀缺）：满配（{bed_count} 床 + 全套）总价 {full_price} 两，'
+          f'实测满配日收入约 {rate_cap:.0f} 两 → 回本 {full_price / max(1.0, rate_cap):.2f} 天；'
+          f'起始 150 两只够 {r3a["days"][0]["furniture"][0]:.0f} 件，第 3 天余额 '
+          f'{r3a["days"][2]["silverEnd"][0]:.0f} 两，第 4 天才补齐 —— 前三天一直在"想买买不起"。')
 
     a3, b3 = r3a["days"][2], r3b["days"][2]
     print(f'- 扩建时机（3a vs 3b 第 3 天）：不扩建收入 {a3["income"][0]:.0f}、银两 {a3["silverEnd"][0]:.0f}；'
           f'开局先扩建收入 {b3["income"][0]:.0f}、银两 {b3["silverEnd"][0]:.0f}。'
-          f'家具没齐就扩建 = 少 1/3 客人能住的房间，纯亏。')
+          f'扩建吃掉了买床的钱 → 床位不够 → 客人接不了，开局扩建是纯亏。')
 
-    d4, d5 = r4["days"][3], r4["days"][4]
-    unit_income = d4["income"][0] / max(1.0, d4["guests"][0])
-    print(f'- 扩建回报（第 4 轮 5 天局）：家具第 4 天买齐（收入 {d4["income"][0]:.0f}，'
-          f'单客约 {unit_income:.1f} 两），第 5 天客流 {d5["guests"][0]:.0f} 位、'
-          f'已扩建 {d5["expands"][0]:.0f} 次、收入 {d5["income"][0]:.0f}、余额 {d5["silverEnd"][0]:.0f}。')
+    d5 = r4["days"][4]
+    unit_income = d4["income"][0] / max(1.0, d4["served"][0])
+    print(f'- 扩建回报（第 4 轮 5 天局）：第 4 天买齐后收入 {d4["income"][0]:.0f}（单客约 {unit_income:.1f} 两），'
+          f'第 5 天扩建 {d5["expands"][0]:.0f} 次、客流 {d5["guests"][0]:.0f} 位、收入 {d5["income"][0]:.0f}、余额 {d5["silverEnd"][0]:.0f}。')
     print(f'  每次扩建 +{cfg["expandGuestBonus"]} 客流 ≈ 日增 {unit_income * cfg["expandGuestBonus"]:.0f} 两，'
-          f'首扩 {expand_price(cfg, 0)} 两 → 约 {expand_price(cfg, 0) / max(1.0, unit_income * cfg["expandGuestBonus"]):.1f} 天回本；'
-          f'末扩 {expand_price(cfg, cfg["expandMaxTimes"] - 1)} 两 → '
-          f'约 {expand_price(cfg, cfg["expandMaxTimes"] - 1) / max(1.0, unit_income * cfg["expandGuestBonus"]):.1f} 天回本。'
-          f'所以扩建是「中期投资」，不该在开局抢家具的钱。')
+          f'首扩 {expand_price(cfg, 0)} 两 → 约 {expand_price(cfg, 0) / max(1.0, unit_income * cfg["expandGuestBonus"]):.1f} 天回本。'
+          f'但客流涨了还得有床接，所以扩建必须和"买床"一起做 —— 这就是"地"与"钱"同时紧的地方。')
 
     cells = cfg["gridX"] * cfg["gridY"]
-    print(f'- 空间：玩法家具共占 {total_cells} 格，{cfg["gridX"]}×{cfg["gridY"]} 有 {cells} 格'
-          f'（占 {total_cells / cells * 100:.0f}%），全部放下后还剩 {cells - total_cells} 格。')
-    print(f'  单件家具最大占地不超过 2 格，因此当前家具规模下空间仍不构成硬约束 ——'
-          f' 要让它成为约束，得让"每张床只能服务一位客人"或增加家具件数。')
+    print(f'- 空间（信号 C）：满配 {bed_count} 张床 × 2 格 + 关键件 = {full_cells} 格，'
+          f'{cfg["gridX"]}×{cfg["gridY"]} 只有 {cells} 格 → 占 {full_cells / cells * 100:.0f}%，'
+          f'剩 {cells - full_cells} 格。')
+    print(f'  实测第 4 轮第 4 天已经放下 {r3a["days"][3]["furniture"][0]:.0f} 件、床位 '
+          f'{r3a["days"][3]["bedsUsed"][0]:.0f}/{r3a["days"][3]["bedsTotal"][0]:.0f}，'
+          f'再想多接客必须先扩地 —— 空间第一次成为硬约束（改动前只占 9/25 格）。')
 
-    rest = a3["silverEnd"][0]
-    next_cost = expand_price(cfg, 0)
-    print(f'- 银两压力：3a 第 3 天余额 {rest:.0f} 两，下一次扩建 {next_cost} 两 →'
-          f' {"刚够扩一次，扩完就买不起下一件家具" if rest >= next_cost else "扩不起，钱先用在家具上"}。')
     print(f'- 单日 1× 时长约 {d3["seconds"][0] / 60:.1f} 分钟（{d3["seconds"][0]:.0f}s），'
-          f'与 demo_scope 的「5–8 分钟」预期一致。')
+          f'比 demo_scope 的「5–8 分钟」短，属于"小局快跑"：适合 3 天内反复换摆法对照。')
 
 
 if __name__ == "__main__":

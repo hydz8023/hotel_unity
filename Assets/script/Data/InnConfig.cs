@@ -9,7 +9,7 @@ public class InnConfig : ScriptableObject
 {
     [Header("经济")]
     [Tooltip("房费基准，实际房费 = 该值 × GuestData.roomFeeMultiplier")]
-    public int baseRoomFee = 10;
+    public int baseRoomFee = 15;
     [Tooltip("单客餐饮单价，需同时具备灶台与桌椅")]
     public int mealPrice = 8;
     [Tooltip("首次扩建的花费")]
@@ -28,11 +28,15 @@ public class InnConfig : ScriptableObject
     public int expandStep = 1;
 
     [Header("客人节奏")]
-    public int guestsPerDayMin = 8;
-    public int guestsPerDayMax = 12;
+    public int guestsPerDayMin = 5;
+    public int guestsPerDayMax = 7;
     [Tooltip("相邻两位客人到达的间隔区间（秒），用于错峰")]
     public float spawnIntervalMin = 20f;
     public float spawnIntervalMax = 35f;
+
+    [Header("接待能力")]
+    [Tooltip("一张床每天最多接待几位客人。1 = 一床一人（推荐）：这样\"能接几位\"由床的数量决定，空间与钱才真正稀缺")]
+    public int bedCapacityPerDay = 1;
 
     [Header("需求")]
     [Tooltip("静修要求家具距入口的最小格数，tuning 标 [PLACEHOLDER]")]

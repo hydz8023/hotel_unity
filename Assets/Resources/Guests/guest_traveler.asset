@@ -14,6 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   guestTypeId: traveler
   displayName: "\u666E\u901A\u65C5\u4EBA"
+  faction: 0
+  complaintLine: "\u8FDE\u5F20\u5E8A\u90FD\u6CA1\u6709\uFF0C\u96BE\u9053\u7761\u8857\u4E0A\u53BB\uFF1F"
   roomFeeMultiplier: 1
   wantsMeal: 1
   requiredTag: 0

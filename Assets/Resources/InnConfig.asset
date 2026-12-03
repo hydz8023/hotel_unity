@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 31fd1e116e0f477cae967223f1d63bda, type: 3}
   m_Name: InnConfig
   m_EditorClassIdentifier: 
-  baseRoomFee: 10
+  baseRoomFee: 15
   mealPrice: 8
   expandCost: 80
   expandCostGrowth: 40
@@ -20,8 +20,9 @@ MonoBehaviour:
   expandGuestBonus: 2
   gridSize: {x: 5, y: 5}
   expandStep: 1
-  guestsPerDayMin: 8
-  guestsPerDayMax: 12
+  guestsPerDayMin: 5
+  guestsPerDayMax: 7
   spawnIntervalMin: 20
   spawnIntervalMax: 35
   quietDistance: 4
+  bedCapacityPerDay: 1

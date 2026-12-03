@@ -146,18 +146,21 @@ public static class FurnitureGenerator
     {
         switch (id)
         {
-            // 价格口径：玩法家具 6 件合计 395 两，约等于 2 天满配收入（≈395 / 204 ≈ 1.9 天回本）。
-            // 结构上"关键件贵、基础件便宜"：床 45 保开局，屏风 / 兵器架 100 各换 1/3 客流，灶台 80 + 桌 35 换餐费。
+            // 价格口径（2026-12-03 按「一张床每天只接一位客人」重定）：床是接客上限，属于"量"的投入，
+            // 所以单价压低、靠数量累积；关键件（屏风/兵器架/灶台）保持中等价位，卡"解锁哪条客流线"。
+            // 满配 = 8 床 + 全套 ≈ 360 两，实测满配日收入 ≈156 两（≈2.3 天回本）。
+            // 改这里必须同步 Assets/Data/*.asset 的 price，否则跑一次本菜单会把价格写回默认值。
+            // 结构上"床管量、关键件管解锁"：床 25（一床一天一位客人，靠数量堆），屏风 / 兵器架 40 各换 1/3 客流，灶台 40 + 桌 20 换餐费。
             // 改这里必须同步 Assets/Data/*.asset 的 price 字段，否则跑一次本菜单会把价格写回默认值。
-            case "table_01":   return new Spec { displayName = "木桌", scale = new Vector3(1.0f, 0.5f, 1.0f), gridSize = new Vector2(1, 1), price = 35, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
-            case "chair_01":   return new Spec { displayName = "木椅", scale = new Vector3(0.6f, 0.45f, 0.6f), gridSize = new Vector2(1, 1), price = 35, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
+            case "table_01":   return new Spec { displayName = "木桌", scale = new Vector3(1.0f, 0.5f, 1.0f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
+            case "chair_01":   return new Spec { displayName = "木椅", scale = new Vector3(0.6f, 0.45f, 0.6f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining } };
             case "counter_01": return new Spec { displayName = "柜台", scale = new Vector3(2.0f, 1.0f, 0.8f), gridSize = new Vector2(2, 1), price = 260, category = FurnitureCategory.Counter };
-            case "screen_01":  return new Spec { displayName = "屏风", scale = new Vector3(2.0f, 1.6f, 0.15f), gridSize = new Vector2(2, 1), price = 100, category = FurnitureCategory.Screen, tags = new[] { FurnitureTag.Quiet } };
+            case "screen_01":  return new Spec { displayName = "屏风", scale = new Vector3(2.0f, 1.6f, 0.15f), gridSize = new Vector2(2, 1), price = 40, category = FurnitureCategory.Screen, tags = new[] { FurnitureTag.Quiet } };
             case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting };
             case "vase_01":    return new Spec { displayName = "花瓶", scale = new Vector3(0.4f, 0.7f, 0.4f), gridSize = new Vector2(1, 1), price = 55, category = FurnitureCategory.Decoration };
-            case "bed_01":     return new Spec { displayName = "木床", scale = new Vector3(1.0f, 0.45f, 2.0f), gridSize = new Vector2(1, 2), price = 45, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging } };
-            case "weapon_rack_01": return new Spec { displayName = "兵器架", scale = new Vector3(1.2f, 1.5f, 0.3f), gridSize = new Vector2(1, 1), price = 100, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
-            case "stove_01":   return new Spec { displayName = "灶台", scale = new Vector3(1.0f, 0.8f, 1.6f), gridSize = new Vector2(1, 2), price = 80, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen } };
+            case "bed_01":     return new Spec { displayName = "木床", scale = new Vector3(1.0f, 0.45f, 2.0f), gridSize = new Vector2(1, 2), price = 25, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging } };
+            case "weapon_rack_01": return new Spec { displayName = "兵器架", scale = new Vector3(1.2f, 1.5f, 0.3f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
+            case "stove_01":   return new Spec { displayName = "灶台", scale = new Vector3(1.0f, 0.8f, 1.6f), gridSize = new Vector2(1, 2), price = 40, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen } };
             default: throw new System.ArgumentException($"未知家具 id: {id}");
         }
     }

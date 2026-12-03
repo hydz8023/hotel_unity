@@ -16,7 +16,7 @@ MonoBehaviour:
   furnitureName: "\u5C4F\u98CE"
   prefab: {fileID: 1700135045053075106, guid: 5bc2eced7de821a4eb3f1c724fb68ad7, type: 3}
   gridSize: {x: 2, y: 1}
-  price: 100
+  price: 40
   category: 2
   icon: {fileID: 0}
   providesTags:

@@ -19,6 +19,12 @@ public class GuestData : ScriptableObject
     public string guestTypeId;
     public string displayName;
 
+    [Header("江湖")]
+    [Tooltip("所属势力。v0.3 阶段一只做展示（气泡 / HUD / 日结），不参与任何数值判定；好感度联动留到 v0.5")]
+    public GuestFaction faction = GuestFaction.None;
+    [Tooltip("缺需求时头顶冒的抱怨台词；留空则只显示缺失原因")]
+    public string complaintLine = "这地方住不得。";
+
     [Header("经济")]
     [Tooltip("房费 = 房费基准 × 该倍率")]
     public float roomFeeMultiplier = 1f;

@@ -69,6 +69,7 @@ public class EconomyCheckWindow : EditorWindow
                 : $"⚠ 未找到 {ConfigPath}，以下按 InnConfig 代码默认值计算（跑一次「客栈/生成客人数据」可生成资产）");
             sb.AppendLine($"基准房费 {config.baseRoomFee} / 餐饮单价 {config.mealPrice} / 客流 {config.guestsPerDayMin}–{config.guestsPerDayMax} 人每天（起始银两 150，见场景 PlayerWallet）");
             sb.AppendLine($"到达间隔 {config.spawnIntervalMin:0}–{config.spawnIntervalMax:0} 秒 · 基准网格 {config.gridSize.x}×{config.gridSize.y} · 扩建 {config.expandCost} 起，每次 +{config.expandCostGrowth}，上限 {config.expandMaxTimes} 次");
+            sb.AppendLine($"接待能力：每张床每天 {Mathf.Max(1, config.bedCapacityPerDay)} 位 → 接客上限 = 床数（有床不等于接得下）");
             if (config.expandGuestBonus > 0)
             {
                 sb.AppendLine($"  扩建有产出：每次 +{config.expandGuestBonus} 客流/日（上面按未扩建计算，实际会更高）");
@@ -108,7 +109,17 @@ public class EconomyCheckWindow : EditorWindow
                     sb.AppendLine($"  {f.furnitureId,-16} {f.price,4} 两  [{TagList(f.providesTags)}]  {f.gridSize.x}×{f.gridSize.y}");
                 }
 
-                sb.AppendLine($"  玩法家具 {playableCount} 件 = {furnitureTotal} 两（回本周期按这个算）");
+                // 床位是「可重复购买」的量投入：一晚接满 guestsPerDayMax 位需要若干张床，
+                // 上面只按"每种一件"计了 1 张床，这里补齐差额，否则会把满配成本低估一半以上。
+                int perBed = Mathf.Max(1, config.bedCapacityPerDay);
+                int bedsNeeded = Mathf.CeilToInt(config.guestsPerDayMax / (float)perBed);
+                int bedUnitPrice = PriceOf(furnitures, "bed_01", 25);
+                int extraBeds = Mathf.Max(0, bedsNeeded - 1);
+                furnitureTotal += extraBeds * bedUnitPrice;
+
+                sb.AppendLine($"  玩法家具 {playableCount} 件（每件一件）= {furnitureTotal - extraBeds * bedUnitPrice} 两");
+                sb.AppendLine($"  床位需求：一晚接满 {config.guestsPerDayMax} 位 → {bedsNeeded} 张床，补齐 {extraBeds} 张 × {bedUnitPrice} = {extraBeds * bedUnitPrice} 两");
+                sb.AppendLine($"  满配总价 {furnitureTotal} 两（回本周期按这个算）");
                 sb.AppendLine($"  纯装饰另计 {decorTotal} 两（玩家可以不买）");
             }
 
@@ -234,11 +245,12 @@ public class EconomyCheckWindow : EditorWindow
 
             // ── 起始银两能不能凑出关键组合 ──
             // 兜底值必须与 Assets/Data/*.asset 及 FurnitureGenerator.GetSpec 保持一致
-            int bedPrice = PriceOf(furnitures, "bed_01", 45);
-            int screenPrice = PriceOf(furnitures, "screen_01", 100);
-            int weaponPrice = PriceOf(furnitures, "weapon_rack_01", 100);
-            int stovePrice = PriceOf(furnitures, "stove_01", 80);
-            int tablePrice = PriceOf(furnitures, "table_01", 35);
+            // 兜底值必须与 Assets/Data/*.asset 及 FurnitureGenerator.GetSpec 保持一致
+            int bedPrice = PriceOf(furnitures, "bed_01", 25);
+            int screenPrice = PriceOf(furnitures, "screen_01", 40);
+            int weaponPrice = PriceOf(furnitures, "weapon_rack_01", 40);
+            int stovePrice = PriceOf(furnitures, "stove_01", 40);
+            int tablePrice = PriceOf(furnitures, "table_01", 20);
 
             int travelerKit = bedPrice;
             int scholarKit = bedPrice + screenPrice;

@@ -14,6 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   guestTypeId: scholar
   displayName: "\u6587\u4EBA"
+  faction: 1
+  complaintLine: "\u65E0\u5C4F\u98CE\u906E\u9694\uFF0C\u5982\u4F55\u9759\u5F97\u4E0B\u5FC3\u8BFB\u4E66\uFF1F"
   roomFeeMultiplier: 1.3
   wantsMeal: 1
   requiredTag: 1

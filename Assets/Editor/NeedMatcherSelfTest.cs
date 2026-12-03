@@ -63,6 +63,49 @@ public static class NeedMatcherSelfTest
         Check("屏风太近原因", NeedMatcher.DescribeMissing(scholar, L(bed, screenNear)),
             "屏风离入口太近（需≥4格）");
 
+        // 床数统计：接待能力的来源
+        Check("1 张床 → 1 个铺位基数", NeedMatcher.CountTag(L(bed), FurnitureTag.Lodging), 1);
+        Check("3 张床 → 3", NeedMatcher.CountTag(
+            L(bed, Info(4, FurnitureTag.Lodging), Info(9, FurnitureTag.Lodging)), FurnitureTag.Lodging), 3);
+        Check("装饰家具不计入床", NeedMatcher.CountTag(L(stove, table), FurnitureTag.Lodging), 0);
+        Check("空布置床数为 0", NeedMatcher.CountTag(L(), FurnitureTag.Lodging), 0);
+
+        // 床位账本：一张床每天只接一位客人
+        BedLedger ledger = new BedLedger();
+        ledger.Configure(3);
+        Check("3 铺位空闲", ledger.Used, 0);
+        Check("连续占 3 个都成功",
+            (ledger.TryOccupy() ? 1 : 0) + (ledger.TryOccupy() ? 1 : 0) + (ledger.TryOccupy() ? 1 : 0), 3);
+        Check("第 4 位被拒（床位已满）", ledger.TryOccupy(), false);
+        Check("满员标记", ledger.IsFull, true);
+        Check("满员时剩余 0", ledger.Free, 0);
+        ledger.Release();
+        Check("释放后可再占一位", ledger.TryOccupy(), true);
+        ledger.ResetUsage();
+        Check("次日铺位清零", ledger.Used, 0);
+        Check("新一天不改变容量", ledger.Capacity, 3);
+        ledger.Configure(0);
+        Check("没有床就接不了客", ledger.TryOccupy(), false);
+
+        // 日中撤床：容量变小，已占用按容量截断（不返还已接待的名额）
+        ledger.ResetUsage();
+        ledger.Configure(2);
+        ledger.TryOccupy();
+        ledger.TryOccupy();
+        ledger.Configure(1);
+        Check("撤床后已占用截断到容量", ledger.Used, 1);
+        Check("撤床后立即满员", ledger.IsFull, true);
+
+        // 势力展示映射（v0.3 江湖客人）：只做展示，但脏数据不许把气泡刷成空白或崩掉
+        Check("最大势力值在内", GuestFactionInfo.IsDefined(GuestFaction.Guild), true);
+        Check("越界势力被识别", GuestFactionInfo.IsDefined((GuestFaction)99), false);
+        Check("无门派不标势力", GuestFactionInfo.HasFaction(GuestFaction.None), false);
+        Check("正派要标势力", GuestFactionInfo.HasFaction(GuestFaction.Orthodox), true);
+        Check("正派显示名", GuestFactionInfo.DisplayName(GuestFaction.Orthodox), "正派");
+        Check("无门派显示名", GuestFactionInfo.DisplayName(GuestFaction.None), "无门无派");
+        Check("越界势力显示名兜底不抛异常", GuestFactionInfo.DisplayName((GuestFaction)99), "无门无派");
+        Check("四个势力显示名互不相同", CountDistinctFactionNames(), 4);
+
         UnityEngine.Object.DestroyImmediate(traveler);
         UnityEngine.Object.DestroyImmediate(scholar);
         UnityEngine.Object.DestroyImmediate(swordsman);
@@ -105,6 +148,18 @@ public static class NeedMatcherSelfTest
     private static List<PlacedFurnitureInfo> L(params PlacedFurnitureInfo[] items)
     {
         return new List<PlacedFurnitureInfo>(items);
+    }
+
+    /// <summary>四个势力（跳过 None）的显示名去重计数，用来兜住「复制粘贴改漏一处」的错。</summary>
+    private static int CountDistinctFactionNames()
+    {
+        HashSet<string> names = new HashSet<string>();
+        for (int i = 1; i < GuestFactionInfo.Count; i++)
+        {
+            names.Add(GuestFactionInfo.DisplayName((GuestFaction)i));
+        }
+
+        return names.Count;
     }
 
     private static void Check(string name, bool actual, bool expected)

@@ -2,7 +2,7 @@
 
 > 依据 [idear.md](idear.md) 策划案制定。采用**多版本、小步交付**：每个版本结束都有可运行、可演示的 build，避免 16 周内铺全所有系统。
 >
-> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)。
+> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）；**v0.2 经营闭环**（客人入住→收房费→日结、席位上限、扩建、playtest 埋点）与 **v0.3 第 5 周江湖客人**（势力字段 + 需求气泡）已完成。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)。
 
 ---
 
@@ -123,18 +123,23 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 
 ### 第 5 周：江湖客人
 
-- [ ] **侠客 / 文人**两种客人：不同房型偏好（先用简单规则，完整标签留 v0.4）
-- [ ] 需求气泡：安静 / 兵器架等（不匹配则满意度下降）
-- [ ] 客人带 `factionId` 字段（阶段一只做显示，无数值）
+- [x] **侠客 / 文人**两种客人：不同房型偏好（先用简单规则，完整标签留 v0.4）
+- [x] 需求气泡：安静 / 兵器架等（不匹配则满意度下降）
+- [x] 客人带 `factionId` 字段（阶段一只做显示，无数值）
+
+> **已完成（2026-12-03）**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction`；`GuestBubble` 世界空间气泡把「名字 · 势力 / 缺什么」直接顶在客人头上，绿=可入住、红=缺家具、橙=床位已满，离场时冒一句 `complaintLine` 抱怨。势力本阶段只做展示，好感度联动按排期留到 v0.5 第 14 周。详见 [demo_scope.md](demo_scope.md) Phase 5。
 
 **周里程碑**：侠客与文人会挑不同房间，差评有文案反馈。
 
 ### 第 6 周：风闻与小乞丐
 
-- [ ] **门口小乞丐 NPC**（点击交互）
-- [ ] **风闻簿** UI：指南类风闻（人岗、操作提示）（依赖 UI 第二阶段 Normal 层）
-- [ ] 5–10 条固定指南文案，对应当前已实现功能
-- [ ] 未读角标与已读标记
+- [x] **门口小乞丐 NPC**（点击交互）
+- [x] **风闻簿** UI：指南类风闻（人岗、操作提示）（依赖 UI 第二阶段 Normal 层）
+- [x] 5–10 条固定指南文案，对应当前已实现功能
+- [x] 未读角标与已读标记
+
+> **已完成（2026-12-03）**：`RumorCatalog`（10 条，每条只讲一条已实现规则）+ `RumorBook`（已读状态存 `PlayerPrefs`，跨局保留）+ `RumorBookPanel`（单条翻阅，打开即算读过）+ 场景新增 `RumorBeggar` 对象（运行时自建身体/碰撞体/头顶气泡，气泡上带「新到 N 条」角标，点击开簿）。
+> **与排期的一处偏差**：风闻簿没等 UI 第二阶段 Normal 层，先按 **Popup** 落地（暂停玩法）。理由是当前 `GetLayerTransform` 还没有独立 Normal 节点，而风闻是"读说明书"，暂停反而更专注；等 v0.4 商店/员工面板真需要常驻时再把 Normal 层拆出来迁过去。详见 [ui-system.md](ui-system.md)。
 
 **周里程碑**：新玩家通过乞儿能理解「没人时要自己端菜」等规则。
 

@@ -23,15 +23,21 @@ public static class GuestGenerator
 
         UpsertGuest("traveler", "普通旅人", 1.0f, 30f, FurnitureTag.Lodging, 0,
             "通衢：任意有床的房间",
-            GuestFailBehavior.BadReview, 8f, 0, true);
+            GuestFailBehavior.BadReview, 8f, 0, true,
+            GuestFaction.None,
+            "连张床都没有，难道睡街上去？");
 
         UpsertGuest("scholar", "文人", 1.3f, 20f, FurnitureTag.Quiet, Mathf.Max(1, config.quietDistance),
             "静修：屏风 + 远离入口",
-            GuestFailBehavior.LeaveWithPenalty, 10f, 10, true);
+            GuestFailBehavior.LeaveWithPenalty, 10f, 10, true,
+            GuestFaction.Orthodox,
+            "无屏风遮隔，如何静得下心读书？");
 
         UpsertGuest("swordsman", "侠客", 1.4f, 25f, FurnitureTag.Weapon, 0,
             "兵器：兵器架",
-            GuestFailBehavior.CauseTrouble, 12f, 0, true);
+            GuestFailBehavior.CauseTrouble, 12f, 0, true,
+            GuestFaction.Guild,
+            "连个兵器架都没有，还敢接镖师的生意？");
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -63,7 +69,9 @@ public static class GuestGenerator
         GuestFailBehavior failBehavior,
         float failSatisfactionPenalty,
         int failSilverPenalty,
-        bool wantsMeal)
+        bool wantsMeal,
+        GuestFaction faction,
+        string complaintLine)
     {
         string path = $"{GuestDir}/guest_{id}.asset";
         GuestData data = AssetDatabase.LoadAssetAtPath<GuestData>(path);
@@ -75,6 +83,8 @@ public static class GuestGenerator
 
         data.guestTypeId = id;
         data.displayName = displayName;
+        data.faction = faction;
+        data.complaintLine = complaintLine;
         data.roomFeeMultiplier = feeMultiplier;
         data.wantsMeal = wantsMeal;
         data.requiredTag = requiredTag;

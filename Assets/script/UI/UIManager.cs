@@ -20,6 +20,7 @@ public class UIManager : MonoBehaviour
     public GameObject dailyReportPrefab;
     public GameObject shopPrefab;
     public GameObject mainScreenPrefab;
+    public GameObject rumorBookPrefab;
 
     [Header("数据引用（商店等面板回退使用）")]
     public FurnitureDatabase furnitureDatabase;
@@ -408,6 +409,19 @@ public class UIManager : MonoBehaviour
             config.blockInputBelow = true;
             config.pauseGameplay = true;
             config.prefab = Instance?.shopPrefab;
+            return config;
+        }
+
+        // 风闻簿：先按 Popup 落地（暂停玩法）。
+        // TimeLine 原计划挂在 UI 第二阶段 Normal 层（边看边玩），但当前只有 Popup 一层可用，
+        // 而风闻是"读说明书"，暂停反而更专注；等 Normal 层真正独立出来再迁。
+        if (panelId == ResolvePanelId(typeof(RumorBookPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            config.prefab = Instance?.rumorBookPrefab;
             return config;
         }
 

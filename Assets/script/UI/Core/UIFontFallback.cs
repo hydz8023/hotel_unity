@@ -72,6 +72,16 @@ public static class UIFontFallback
         return font != null && font.HasCharacter(SampleChar);
     }
 
+    /// <summary>
+    /// 解析一个含中文字形的字体。面板走 <see cref="Apply"/> 即可；
+    /// 运行时手工创建 Text（如世界空间气泡）时用本方法显式取字体 —— AddComponent&lt;Text&gt; 不经过 Reset，
+    /// font 为 null 时什么都不渲染。
+    /// </summary>
+    public static Font Resolve()
+    {
+        return ResolveFont();
+    }
+
     private static Font ResolveFont()
     {
         // 只缓存「解析成功」的结果：失败时不落缓存，下次开面板会再试一次

@@ -3,6 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 开发期辅助：按键演示 HUD 刷新与日结面板开关。
 /// 挂到场景中任意对象即可；正式经营逻辑接入后可移除此组件。
+/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读
 /// </summary>
 public class UIDemoController : MonoBehaviour
 {
@@ -93,6 +94,13 @@ public class UIDemoController : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.F8) && InnDirector.Instance != null)
         {
             InnDirector.Instance.RestartSession();
+        }
+
+        // F9 清空风闻已读：调文案或验证「第一次听老乞丐说话」时不用去清注册表
+        if (Input.GetKeyDown(KeyCode.F9))
+        {
+            RumorBook.ResetRead();
+            UIToast.Show($"风闻已读已清空：{RumorBook.UnreadCount} 条未读");
         }
     }
 }

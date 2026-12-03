@@ -16,6 +16,14 @@ public class Guest : MonoBehaviour
 
     private const float CheckInterval = 0.4f;   // 等待中重新判定需求的间隔，让"玩家临时补家具"能救回客人
 
+    /// <summary>气泡状态色：满足=绿、缺件=红、床位满=橙。日结里也是同一套语义。</summary>
+    private static readonly Color BubbleOkColor = new Color(0.55f, 0.95f, 0.62f);
+    private static readonly Color BubbleMissingColor = new Color(1f, 0.55f, 0.45f);
+    private static readonly Color BubbleBedFullColor = new Color(1f, 0.78f, 0.38f);
+
+    /// <summary>同屏多位客人排队时轮流抬高气泡，否则全叠在门口同一点上。</summary>
+    private static int bubbleSlotCursor;
+
     private static readonly int ColorId = Shader.PropertyToID("_Color");
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
@@ -34,6 +42,7 @@ public class Guest : MonoBehaviour
     private State state;
     private Renderer[] renderers;
     private MaterialPropertyBlock propertyBlock;
+    private GuestBubble bubble;
     private bool notified;
 
     /// <summary>该客人的类型配置（纯数据）。</summary>
@@ -63,6 +72,7 @@ public class Guest : MonoBehaviour
         bobSeed = Random.Range(0f, Mathf.PI * 2f);
         transform.position = from;
         BuildVisual();
+        BuildBubble();
         state = State.Walking;
     }
 
@@ -100,6 +110,7 @@ public class Guest : MonoBehaviour
         {
             state = State.Waiting;
             nextCheckTime = 0f;
+            RefreshBubble();   // 站定了才冒气泡：走路时冒会跟客人一起飘，反而看不清
         }
     }
 
@@ -114,11 +125,20 @@ public class Guest : MonoBehaviour
         if (Time.time >= nextCheckTime)
         {
             nextCheckTime = Time.time + CheckInterval;
-            if (director != null && director.IsSatisfied(Data))
+            // 判定需求 + 抢铺位 + 结算收入一次完成：床位有限，不能"先看到再回头占"
+            if (director != null && director.TryServeGuest(this, out int income))
             {
-                Serve();
+                ServedIncome = income;
+                if (bubble != null)
+                {
+                    bubble.SetContent(BubbleHeadline(), $"入住 +{income}", BubbleOkColor);
+                }
+
+                BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
                 return;
             }
+
+            RefreshBubble();
         }
 
         if (remainingPatience <= 0f)
@@ -140,17 +160,6 @@ public class Guest : MonoBehaviour
         }
     }
 
-    private void Serve()
-    {
-        ServedIncome = director != null ? director.CalculateIncome(Data) : 0;
-        if (director != null)
-        {
-            director.OnGuestServed(this, ServedIncome);
-        }
-
-        BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 0.9f);
-    }
-
     private void Leave()
     {
         string reason = director != null ? director.DescribeMissing(Data) : "需求未满足";
@@ -159,7 +168,81 @@ public class Guest : MonoBehaviour
             director.OnGuestLeft(this, reason);
         }
 
-        BeginFinish(new Color(0.42f, 0.42f, 0.42f), -0.3f, 0.7f);
+        if (bubble != null)
+        {
+            // 抱怨台词优先：日结里的「文人:缺少屏风」是给复盘看的，这句是给玩家当场看的
+            string line = Data != null && !string.IsNullOrEmpty(Data.complaintLine)
+                ? Data.complaintLine
+                : reason;
+            bubble.ShowComplaint(line, BubbleMissingColor);
+        }
+
+        // 离场动画拉到 1.8s：0.7s 的上升+缩小里，玩家根本读不完一句抱怨
+        BeginFinish(new Color(0.42f, 0.42f, 0.42f), -0.3f, 1.8f);
+    }
+
+    /// <summary>
+    /// 把「这位客人还缺什么」写到头顶气泡上。判定走 InnDirector.DescribeMissing（唯一真源），
+    /// 本方法只负责挑文案和上色，不自己判断布置。
+    /// </summary>
+    private void RefreshBubble()
+    {
+        if (bubble == null || Data == null)
+        {
+            return;
+        }
+
+        if (director == null)
+        {
+            string hint = string.IsNullOrEmpty(Data.requirementHint) ? "需求未满足" : Data.requirementHint;
+            bubble.SetContent(BubbleHeadline(), hint, BubbleMissingColor);
+            return;
+        }
+
+        string missing = director.DescribeMissing(Data);
+
+        Color color;
+        if (missing == NeedMatcher.SatisfiedText)
+        {
+            color = BubbleOkColor;
+        }
+        else if (missing == InnDirector.BedFullReason)
+        {
+            // 布置已经够了，卡在床位：必须和「缺家具」分开色，
+            // 否则玩家会以为还得再买个屏风，实际该做的是加床。
+            color = BubbleBedFullColor;
+        }
+        else
+        {
+            color = BubbleMissingColor;
+        }
+
+        bubble.SetContent(BubbleHeadline(), missing, color);
+    }
+
+    /// <summary>「文人 · 正派」；无门无派就不加后缀。</summary>
+    private string BubbleHeadline()
+    {
+        if (Data == null)
+        {
+            return string.Empty;
+        }
+
+        return GuestFactionInfo.HasFaction(Data.faction)
+            ? $"{Data.displayName} · {GuestFactionInfo.DisplayName(Data.faction)}"
+            : Data.displayName;
+    }
+
+    /// <summary>建头顶气泡；多人同时排队时用不同高度错开，否则在门口叠成一坨。</summary>
+    private void BuildBubble()
+    {
+        int slot = bubbleSlotCursor % 3;
+        bubbleSlotCursor = slot + 1;   // 不直接自增，避免 int 溢出后取模变负数
+        bubble = GuestBubble.Create(transform, 1.55f + slot * 0.42f);
+
+        GuestFaction f = Data != null ? Data.faction : GuestFaction.None;
+        GuestFactionInfo.ColorOf(f, out float r, out float g, out float b);
+        bubble.SetHeadlineColor(new Color(r, g, b));
     }
 
     /// <summary>调试或打烊：直接离场，不产生任何惩罚。</summary>
@@ -210,6 +293,13 @@ public class Guest : MonoBehaviour
         if (director != null)
         {
             director.NotifyGuestFinished(this);
+        }
+
+        // 气泡是独立根对象，不会随客人一起销毁
+        if (bubble != null)
+        {
+            bubble.Dispose();
+            bubble = null;
         }
     }
 

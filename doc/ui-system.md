@@ -36,13 +36,13 @@ GameInputGate             ──►  玩法层查询 AllowsWorldInput
 Assets/script/UI/
 ├── Core/          UILayer, GameInputMode, UIPanelBase, UIPanelHandle
 ├── Data/          UIPanelConfig, UIPanelRegistry, InputModeVariable
-├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel
+├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel / RumorBookPanel
 │                  （每个均为 XxxPanelBase + XxxPanel）
 ├── UIManager.cs
 ├── GameInputGate.cs
 └── UIDemoController.cs   # F1 刷新 HUD / F2 日结 / B 商店 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开（开发期）
 
-Assets/Prefabs/UI/         HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel .prefab
+Assets/Prefabs/UI/         HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel / RumorBookPanel .prefab
 Assets/Editor/UI/          UIPanelCodeGenerator.cs（生成器）
 ```
 
@@ -118,6 +118,16 @@ sequenceDiagram
 - **日结面板的流失明细**：`DailyReportPanel` 除了收支/盈亏/满意度，还显示「今日到店 N · 入住 M · 流失 K」+ 按原因的逐行明细（来自 `InnDayReport.lostBreakdown`，`;` 分隔、面板内换成换行）。参数约定 `ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, lostBreakdown, guests, served, lost)`；只传前四个（旧调试调用）时该行隐藏，不会误显示「无人到店」。
 - Popup 关闭后自动 `RemoveFromPopupStack`；`TryCloseTopPopup` 供 Esc 优先关闭栈顶 Popup，`closeOnEscape=false` 的面板（如主界面）会拒绝关闭。
 
+### 不走面板体系的世界空间 UI：客人需求气泡
+
+`GuestBubble`（`Assets/script/GuestBubble.cs`）**刻意不进 `UIManager`**，理由有三：
+
+1. 它属于某个客人而非某个界面 —— 生命周期跟着 `Guest`（客人销毁时 `Dispose`），进面板缓存池反而会留一堆孤儿 Canvas。
+2. 位置由世界坐标决定（客人头顶 + billboard 朝相机），不走 `UILayer` 的屏幕空间锚点。
+3. 它不参与输入互斥：没有 `GraphicRaycaster`、挂在 Ignore Raycast 层，`InputMode=UIOnly` 时也不需要暂停 —— 它不接收点击。
+
+字号/尺寸常量写在 `GuestBubble` 顶部（`BubbleScale` / `BubbleWidth` / `BubbleHeight` / `NameFontSize` / `NeedFontSize`）。字体走 `UIFontFallback.Resolve()`（同一套内置 Noto CJK 逻辑，运行时 `AddComponent<Text>` 不经过 `Reset`，必须显式赋 `font`）。**后续若要加更多世界空间标签（如家具提示），先把这块抽成通用组件，不要再复制一份 Canvas 创建代码。**
+
 ---
 
 ## 面板实例化（Prefab 优先）
@@ -177,13 +187,13 @@ if (UIManager.Instance.HasOpenPopup()) { ... }
 - [x] `cacheOnClose`：关闭时 Hide 而非 Destroy
 - [x] `GameInputMode` + `InputModeVariable`(SO)：`pauseGameplay=true` 时切 `UIOnly`，玩法层经 `GameInputGate` 感知
 - [x] Esc：优先关闭顶层 Popup；无 Popup 时再取消拖拽/预览
-- [x] 面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`（均由 `Assets/Prefabs/UI/` 下预制体实例化）
+- [x] 面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`、`RumorBookPanel`（均由 `Assets/Prefabs/UI/` 下预制体实例化）
 - [x] `ShopPanel`：列出家具 → 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement`（落位成功后由预览扣款）
 - [x] `UIDemoController`：F1 刷新 HUD、F2 打开日结、B 打开商店（演示数据）
 
 ### 场景接入
 
-1. 在场景中创建空物体，挂载 `UIManager`（可选挂 `UIDemoController`），为 `mainScreenPrefab` / `hudPrefab` / `dailyReportPrefab` / `shopPrefab` / `inputMode` 赋值。
+1. 在场景中创建空物体，挂载 `UIManager`（可选挂 `UIDemoController`），为 `mainScreenPrefab` / `hudPrefab` / `dailyReportPrefab` / `shopPrefab` / `rumorBookPrefab` / `inputMode` 赋值。
 2. （可选）创建 `UIPanelRegistry` SO，填入各面板的 `UIPanelConfig` 与 Prefab。
 3. 运行后先显示主界面，点「开始经营」关闭主界面并打开 HUD；经营系统就绪后调用：
 
@@ -194,14 +204,15 @@ UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction);
 
 ### 面板 ID 与默认配置
 
-无 Registry 时由 `CreateBuiltinConfig` 生成（MainScreen / HUD / DailyReport / Shop）；`MainScreenPanel` 启动时优先显示，Esc 不可关闭。
+无 Registry 时由 `CreateBuiltinConfig` 生成（MainScreen / HUD / DailyReport / Shop / RumorBook）；`MainScreenPanel` 启动时优先显示，Esc 不可关闭。
 
 | panelId | Layer | pauseGameplay | cacheOnClose | blockInputBelow | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `MainScreen` | Popup | true | false | true | 启动主界面；点「开始经营」关闭并打开 HUD（Esc 不可关闭） |
-| `HUD` | HUD | false | true | false | 常驻信息（第 N 日、银两、满意度、当前客人需求、耐心条、客栈尺寸 + 扩建按钮、事件提示），与摆放并存 |
+| `HUD` | HUD | false | true | false | 常驻信息（第 N 日、银两、满意度、当前客人需求、耐心条、客栈尺寸 + 床位占用 + 扩建按钮、事件提示），与摆放并存 |
 | `DailyReport` | Popup | true | true | true | 日结弹窗，挡输入；含当日收支、盈亏、满意度与**流失归因** |
 | `Shop` | Popup | true | true | true | 家具商店，挡输入；购买后关闭再进入放置预览 |
+| `RumorBook` | Popup | true | true | true | 风闻簿，挡输入；门口小乞丐点击打开，单条翻阅、打开即算读过 |
 
 ---
 
@@ -225,7 +236,9 @@ UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction);
 | panelId | Layer | 首现版本 |
 | :--- | :--- | :--- |
 | `ManualService` | Popup | v0.2 |
-| `RumorBook` | Normal | v0.3 |
+| `RumorBook` | ~~Normal~~ → **Popup（已落地）** | v0.3 |
+
+> `RumorBook` 原本计划挂 Normal 层（边看边玩），实际先按 Popup 落地：`GetLayerTransform` 目前把 Normal 一并回退到 `popupLayer`，而风闻是"读说明书"，暂停看更专注。**Normal 层的独立节点留给 v0.4 的商店/员工面板**（那时需要"边摆边看报价"才值得拆），届时把 `RumorBook` 一起迁过去即可，面板代码不用改。
 
 ---
 
@@ -256,7 +269,7 @@ UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction);
 ## 现状与注意事项（2026-12-02 实测）
 
 - **目录**：已统一为 `Assets/script/UI/`，不存在 `Assets/Script/UI/` 重复目录。
-- **生成器模式**：`HUDPanel` / `DailyReportPanel` / `ShopPanel` / `MainScreenPanel` 均为 Base + 业务类；生命周期统一 `OnShow` / `OnRefresh` / `OnClose`，不存在 `OnOpen` 分歧。
+- **生成器模式**：`HUDPanel` / `DailyReportPanel` / `ShopPanel` / `MainScreenPanel` / `RumorBookPanel` 均为 Base + 业务类；生命周期统一 `OnShow` / `OnRefresh` / `OnClose`，不存在 `OnOpen` 分歧。
 - **单例解耦**：玩法层经 `InputModeVariable`(SO) + `GameInputGate` 查询输入模式；`UIManager.Instance` 仍存在，但仅 UI 内部（`RequestClose`、面板取 `furnitureDatabase` / `furniturePlacer`）使用。
 - **MainScreenPanel**：已接入。`CreateBuiltinConfig` 有 Popup 分支（`pauseGameplay=true`、`cacheOnClose=false`、`closeOnEscape=false`），业务类实现「开始经营」→ `UIManager.EnterGame()`。Prefab 已补齐背景/标题/按钮并绑定脚本（此前是空壳且 Canvas scale=0）。
 - **层级**：仅 HUD / Popup 两层实际创建，其余层回退到 `popupLayer`。

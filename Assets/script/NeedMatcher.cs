@@ -42,6 +42,31 @@ public readonly struct PlacedFurnitureInfo
 /// </summary>
 public static class NeedMatcher
 {
+    /// <summary>「需求已被布置满足」的统一文案：HUD 与日结用它区分「缺家具」和「床位不够」。</summary>
+    public const string SatisfiedText = "需求已满足";
+
+    /// <summary>
+    /// 统计带某标签的家具件数。床位数 = CountTag(placed, Lodging)，是接待能力的来源。
+    /// </summary>
+    public static int CountTag(IReadOnlyList<PlacedFurnitureInfo> placed, FurnitureTag tag)
+    {
+        if (placed == null)
+        {
+            return 0;
+        }
+
+        int count = 0;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            if (placed[i].HasTag(tag))
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     /// <summary>
     /// 需求是否被当前布置满足。
     /// 规则：所有客人都需要床（Lodging）；requiredTag 为 Lodging 时到此为止（通衢）；
@@ -114,7 +139,7 @@ public static class NeedMatcher
 
         if (guest.requiredTag == FurnitureTag.Lodging)
         {
-            return "需求已满足";
+            return SatisfiedText;
         }
 
         string tagName = TagDisplayName(guest.requiredTag);

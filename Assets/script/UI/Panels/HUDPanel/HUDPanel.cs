@@ -208,9 +208,10 @@ public class HUDPanel : HUDPanelBase
         Vector2Int size = expansion.CurrentSize;
         if (gridText != null)
         {
-            gridText.text = expansion.IsMaxed
+            string sizeText = expansion.IsMaxed
                 ? $"客栈 {size.x}×{size.y}｜已满级"
                 : $"客栈 {size.x}×{size.y}";
+            gridText.text = sizeText + BedSuffix();
         }
 
         if (expandButton != null)
@@ -222,6 +223,13 @@ public class HUDPanel : HUDPanelBase
         {
             expandLabel.text = expansion.IsMaxed ? "已满级" : $"扩建 {expansion.NextCost} 两";
         }
+    }
+
+    /// <summary>「｜床位 2/5」：接客上限直接摆给玩家看，只有床位满了才知道该买床（或扩地放床）。</summary>
+    private static string BedSuffix()
+    {
+        InnDirector director = InnDirector.Instance;
+        return director != null ? $"｜床位 {director.BedsUsed}/{director.BedsTotal}" : string.Empty;
     }
 
     /// <summary>外部提示（UIToast）优先于导演提示，互不覆盖。</summary>

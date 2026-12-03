@@ -144,11 +144,24 @@ public class DataIntegrityWindow : EditorWindow
             GuestData g = guests[i];
             string need = g.requiredTag.ToString();
             bool reachable = providers.TryGetValue(g.requiredTag, out List<string> who) && who.Count > 0;
+            string faction = GuestFactionInfo.HasFaction(g.faction)
+                ? GuestFactionInfo.DisplayName(g.faction)
+                : "无门无派";
 
-            sb.AppendLine($"  {g.displayName,-6} 倍率 {g.roomFeeMultiplier:0.0}  耐心 {g.patienceSeconds:0}s  " +
+            sb.AppendLine($"  {g.displayName,-6} [{faction}] 倍率 {g.roomFeeMultiplier:0.0}  耐心 {g.patienceSeconds:0}s  " +
                           $"需求 {need}" +
                           (g.requiredTag == FurnitureTag.Lodging ? "（仅需床）" : $"（且距入口≥{g.minDistanceToEntry}格）") +
                           $"  失败 {g.failBehavior}");
+
+            if (!GuestFactionInfo.IsDefined(g.faction))
+            {
+                errors.Add($"{g.displayName}：faction={(int)g.faction} 不是合法势力值（手改资产塞了越界整数）");
+            }
+
+            if (string.IsNullOrWhiteSpace(g.complaintLine))
+            {
+                warnings.Add($"{g.displayName}：complaintLine 为空，缺需求时气泡只会显示原因，少了江湖味");
+            }
 
             if (g.patienceSeconds <= 1f)
             {

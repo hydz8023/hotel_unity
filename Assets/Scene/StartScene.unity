@@ -633,6 +633,7 @@ MonoBehaviour:
   dailyReportPrefab: {fileID: 3694892789729036070, guid: 0dc2675b1654de64cabfab80a54be063, type: 3}
   shopPrefab: {fileID: 160835678309570790, guid: f9ed6ea652eedcb4286b939a0bbf0d86, type: 3}
   mainScreenPrefab: {fileID: 4095580365784459904, guid: 7878a5d12703c3f43974ead61d7e7fa2, type: 3}
+  rumorBookPrefab: {fileID: 244748703828869194, guid: 9a649a8b6b254aaca6e979dbec00d8f9, type: 3}
   furnitureDatabase: {fileID: 11400000, guid: 9f873cf896733a247aaba1d14a6487e2, type: 2}
   furniturePlacer: {fileID: 736915002}
   uiCanvas: {fileID: 0}
@@ -805,6 +806,53 @@ MonoBehaviour:
   gridSystem: {fileID: 1794730179}
   furniturePlacer: {fileID: 736915002}
   config: {fileID: 0}
+--- !u!1 &1845123490
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1845123491}
+  - component: {fileID: 1845123492}
+  m_Layer: 0
+  m_Name: RumorBeggar
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1845123491
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123490}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1845123492
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1845123490}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b39c03396b7f4d0f94a23dd651f429a0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  gridSystem: {fileID: 0}
+  offsetFromEntry: {x: -1.9, y: 0, z: -0.4}
+  bubbleHeight: 1.35
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -819,3 +867,4 @@ SceneRoots:
   - {fileID: 2103734837}
   - {fileID: 1845123457}
   - {fileID: 1845123477}
+  - {fileID: 1845123491}

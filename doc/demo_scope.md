@@ -81,14 +81,18 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 
 | 数值 | 当前值 | rationale |
 | :--- | :--- | :--- |
-| 起始银两 | 150 | 刚好够「床 45 + 一件关键件 100」，第 1 天就必须选先买哪条客流线 |
+| 起始银两 | 150 | 够「3 张床 75 + 屏风 40」，第 1 天就必须选先买哪条客流线 |
 | 网格大小 | 基准 **5×5**，每次扩建 X/Z 各 +1，最多 4 次到 9×9 | 场地小 + 扩建要钱，逼"先摆还是先扩" |
-| 玩法家具总价 | **395 两**（床 45 / 桌 35 / 椅 35 / 灶台 80 / 屏风 100 / 兵器架 100） | 满配日收入实测 ≈178 两 → 约 2.2 天回本，第 4 天才买齐 |
-| 扩建 | 80 起、每次 +40，**每次客流 +2** | 只给格子时扩建是纯负收益；加客流后首扩约 2.3 天回本 |
+| 接待能力 | **一张床每天只接一位客人**（`bedCapacityPerDay = 1`） | 接客上限 = 床数，这是"地"变成代价的唯一来源 |
+| 单件家具 | 床 25 / 桌 20 / 椅 20 / 灶台 40 / 屏风 40 / 兵器架 40 | 床是"量"的投入（单价低、靠数量堆），关键件负责解锁哪条客流线 |
+| 满配成本 | **8 床 + 全套 ≈ 360 两 / 23 格**（5×5 占 92%） | 满配日收入实测 ≈158 两 → 约 2.3 天回本，第 4 天才买齐 |
+| 每日客流 | **5–7 位** | 略高于能负担的床位数，故意留 1–2 位接不下 |
+| 房费 / 餐饮 | 房费基准 15、餐饮 8 | 床有限，单人单价必须撑起 2 天回本 |
+| 扩建 | 80 起、每次 +40，**每次客流 +2** | 只给格子时扩建是纯负收益；加客流后首扩约 1.5 天回本 |
 | 客人耐心 | 没有对应标签房就走、扣钱 | 把"没布置对"直接变成丢收入 |
-| 单局长度 | 1 个"天" ≈ 4–5 分钟，连跑 2–3 天看曲线 | 够短能快速重开试不同摆法 |
+| 单局长度 | 1 个"天" ≈ 3 分钟（1×），连跑 2–3 天看曲线 | 够短能快速重开试不同摆法 |
 
-> 上表数值由 `Tools/playtest_sim.py` 复核（500 次采样），结论见 [playtest_sim.md](playtest_sim.md)。**空间压力（信号 C）仍未达标**：6 件玩法家具只占 9/25 格，下一轮要加"每床每天只服务一位客人"或提高需求件数。
+> 上表数值由 `Tools/playtest_sim.py` 复核（500 次采样），结论见 [playtest_sim.md](playtest_sim.md)。加入床位上限后 **A/B/C/D 四个信号首次全部通过**：满配占 23/25 格（92%），第 4 天才买齐，扩建首扩 1.5 天回本但必须与买床同步。
 
 ---
 
@@ -160,13 +164,13 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 ### 8.4 一次"接待→收钱"的执行链路
 
-1. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 从入口外侧走进来，到位后开始耐心倒计时。
-2. `Guest` 每 0.4s 问 `InnDirector.IsSatisfied(guest)` → `InnDirector` 收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），调 `NeedMatcher.Matches`。
-3. 满足：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `PlayerWallet.Instance.Add(收入)`（触发 `OnSilverChanged` → HUD 实时刷新）+ 满意度 +3；客人变绿上浮消失。
-4. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
+1. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 从入口外侧走进来，到位后开始耐心倒计时，头顶冒出需求气泡（「文人 · 正派 / 缺屏风」）。
+2. `Guest` 每 0.4s 调 `InnDirector.TryServeGuest(guest, out income)` —— **判需求 + 抢铺位 + 结算**在一次调用里完成：内部收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），先过 `NeedMatcher.Matches`，再向 `BedLedger` 要一个铺位（一张床每天只接一位客人）。
+3. 两关都过：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `PlayerWallet.Instance.Add(收入)`（触发 `OnSilverChanged` → HUD 实时刷新）+ 满意度 +3；气泡变绿显示「入住 +N」，客人上浮消失。只差床位时气泡变橙显示「床位已满」，玩家当场就知道该加床而不是再买屏风。
+4. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；客人冒一句 `GuestData.complaintLine` 的抱怨再走，HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
 5. 日终（当日客人全部结束）：`InnDirector` 汇总 → `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction)`；关闭报表（Esc 或按钮）→ `OnPanelClosed` 回调 → 次日。Popup 打开时 `InputMode=UIOnly` 写入 `InputModeVariable`，世界输入经 `GameInputGate` 暂停（已有机制）。
 
-> 第 2 步让"摆错/没摆"直接变成"收不到钱"，落地第 1.3 节第二条；第 3 步让银两流动可见，落地第三条。
+> 第 2 步让"摆错/没摆"直接变成"收不到钱"，落地第 1.3 节第二条；第 3 步让银两流动可见，落地第三条；**气泡**让"哪个客人要什么、我缺哪一件"不用读 HUD 也能看出来 —— 这是第 4 节「前 3 分钟看懂取舍」的前提。
 
 ### 8.5 实现顺序（带可验证里程碑）
 
@@ -174,7 +178,11 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - **Phase 1 — 数据 + 标签匹配（纯逻辑）（已完成）**：`FurnitureTag`、`FurnitureData.providesTags`、`GuestData`、`InnConfig`、`NeedMatcher` 已落地，Editor 菜单自检 17 条断言覆盖文人静修距离边界。里程碑已达成：判定逻辑与场景解耦，可独立验证。
 - **Phase 2 — 客人 + 日循环（已完成）**：`Guest` / `InnDirector` 接入 HUD / `DailyReport`；收入写 `PlayerWallet.Add`、`entryCell` 距离判定生效。里程碑已达成：跑通一天，文人因无屏风离场扣钱可见。调试快捷键：`F3` 立刻打烊出报表、`F4` 立刻来客。
 - **Phase 3 — 经济闭合（已完成）**：购买扣款由 `PlacementPreview` 在 `AddFurniture` 返回 true 后 `TrySpend` 完成，`ShopPanel` 只校验余额；扩建按钮（`InnExpansion`）与余额不足反馈（`UIToast` + 商店「还差 N」）已落地。网格尺寸随布局存档（`InnLayoutData.gridWidth/gridHeight`，版本升到 2），扩建后重开仍在。里程碑已达成：前 3 分钟被迫"先摆还是先扩"；信号 A/B/C 开始可观测。调试快捷键：`F5` 直接扩建一次。
-- **Phase 4 — Playtest（工具已就绪，模型仿真已出结论，待实测手感）**：新增 `InnPlaytestLog`（每日自动落 `playtest_log.csv`，含到店/入住/流失、收支、`layoutSignature`、丢客归因、当日耗时）、`InnDirector.RestartSession()`（`F8` 不退出运行换摆法重开）、时间倍速（`F6` 1×/2×/4×）、菜单 **Tools/客栈/经济速率体检**（跑之前先算「日收入 vs 家具总价」量级）。操作步骤与判定表见 [playtest.md](playtest.md)；**数值仿真结论见 [playtest_sim.md](playtest_sim.md)**：按「涨价 + 挤空间 + 扩地产出」调整后，A（布置算数）/B（钱稀缺）/D（扩建有意义）通过，C（空间代价）仍未通过。
+- **Phase 4 — Playtest（工具已就绪，模型仿真已出结论，待实测手感）**：新增 `InnPlaytestLog`（每日自动落 `playtest_log.csv`，含到店/入住/流失、收支、`layoutSignature`、丢客归因、当日耗时）、`InnDirector.RestartSession()`（`F8` 不退出运行换摆法重开）、时间倍速（`F6` 1×/2×/4×）、菜单 **Tools/客栈/经济速率体检**（跑之前先算「日收入 vs 家具总价」量级）。操作步骤与判定表见 [playtest.md](playtest.md)；**数值仿真结论见 [playtest_sim.md](playtest_sim.md)**：加入床位上限并重新配平后，A（布置算数）/B（钱稀缺）/C（空间代价）/D（扩建有意义）**首次全部通过**。
+- **Phase 5 — 江湖客人（已完成，对应 TimeLine v0.3 第 5 周）**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction` 与 `complaintLine`；`GuestBubble` 让每位等待中的客人头顶直接显示「名字 · 势力 / 缺什么」，三种状态分别上色（绿=可入住、红=缺家具、橙=床位已满），缺需求离场时改成一句江湖味的抱怨。势力在本阶段**只做展示**，好感度联动留到 v0.5。里程碑已达成：不用读 HUD 也能看出「谁在等、我缺哪一件、该加床还是加家具」。
+- **Phase 6 — 风闻与小乞丐（已完成，对应 TimeLine v0.3 第 6 周）**：`RumorCatalog`（10 条指南文案，每条只讲一条**已实现**规则，并说清"所以该怎么摆/怎么花"）+ `RumorBook`（已读状态存 `PlayerPrefs`，跨局保留，F8 重开不清）+ `RumorBookPanel`（单条翻阅、打开即算读过、首尾置灰）+ `RumorBeggar`（场景新增对象，运行时自建身体/碰撞体/头顶气泡，气泡上带「新到 N 条」角标，点击开簿）。里程碑已达成：新玩家不用问人，点门口那小乞丐就能知道「一张床只接一位客」「文人屏风要离门四格」这类硬规则。
+
+> **v0.3 第 7–8 周（1 家被动对手抢客流 / 3–5 个基础任务 / 氛围整合）尚未开始**，按 [TimeLine.md](TimeLine.md) 排期推进。
 
 ### 8.6 文件清单（预估）
 
@@ -184,6 +192,25 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `Assets/script/NeedMatcher.cs`（纯逻辑 + `PlacedFurnitureInfo`）
 - `Assets/script/Data/InnConfig.cs`（SO，集中数值）
 - `Assets/Editor/NeedMatcherSelfTest.cs`（菜单自检，替代未引入的 Test Framework）
+
+**新增（床位上限，2026-12-03）**
+- `Assets/script/BedLedger.cs`（纯 C# 铺位账本，`Capacity = 床数 × bedCapacityPerDay`）
+- `InnConfig.bedCapacityPerDay`（默认 1）、`InnDirector.TryServeGuest`（判需求 + 抢铺位 + 结算一次完成）、`InnDayReport.bedsUsed/bedsTotal`（CSV 同步两列）
+
+**新增（Phase 5 江湖客人，2026-12-03）**
+- `Assets/script/GuestFaction.cs`（势力枚举 + `GuestFactionInfo` 显示名/配色的唯一出处，纯静态、可断言）
+- `Assets/script/GuestBubble.cs`（World Space Canvas 气泡，独立根对象跟随客人 + billboard 朝相机；尺寸/字号是文件顶部常量）
+- `GuestData.faction` / `complaintLine`（势力只展示；抱怨台词在缺需求离场时冒出来）
+
+**新增（Phase 6 风闻与小乞丐，2026-12-03）**
+- `Assets/script/RumorCatalog.cs`（10 条风闻文案 + `Get` / `IndexOf`；`id` 写进 PlayerPrefs，**发布后不要改**）
+- `Assets/script/RumorBook.cs`（已读状态；`CountUnread(集合)` 是纯函数版，供自检脱离存档验算法）
+- `Assets/script/RumorBeggar.cs`（门口 NPC：运行时自建身体 / BoxCollider / 头顶气泡；`offsetFromEntry` 默认朝网格外，避免占可摆家具的格子挡射线）
+- `Assets/script/UI/Panels/RumorBookPanel/`（Base + 业务类，`btn_`/`txt_` 命名与前缀规则一致，之后可用生成器刷新）
+- `Assets/Prefabs/UI/RumorBookPanel.prefab`（760×520，标题 / 页码 / 正文 / 未读提示 / 上一条 / 下一条 / 合上）
+- `Assets/Editor/RumorBookSelfTest.cs`（菜单 **Tools/客栈/自检 风闻簿**，16 条断言：条数区间、id 唯一与分隔符、越界兜底、未读计数含脏 id）
+- `UIManager.rumorBookPrefab` + `CreateBuiltinConfig` 的 `RumorBook` 分支（Popup，暂停玩法）
+- `StartScene.unity`：新增 `RumorBeggar` 对象（`gridSystem` 留空 → 运行时查找）
 
 **新增（Phase 2 已完成）**
 - `Assets/script/Guest.cs`（MonoBehaviour，客人状态机 + 占位小人）
@@ -249,9 +276,9 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 ### 8.8 开放问题与决策点
 
 - **银两真源（已决议）**：以代码实际为准 —— `PlayerWallet` 单例是唯一真源，`TrySpend` / `Add` / `OnSilverChanged` 是唯一出入口。`Guest` / `InnDirector` 可持 `PlayerWallet.Instance`（运行时状态单例，非 UI 反向依赖）。
-- **起始银两（已对齐）**：`PlayerWallet.initialSilver` 为 150；按 2026-12-02 的仿真，150 刚好够「床 45 + 一件关键件 100」，第 1 天就必须选一条客流线，暂不再调。
+- **起始银两（已对齐）**：`PlayerWallet.initialSilver` 为 150；按 2026-12-03 的仿真（含床位上限），150 够「3 张床 75 + 屏风 40」，第 1 天就必须选一条客流线，暂不再调。
 - **扣款时机（已决议并落地）**：改为落位成功后扣。`ShopPanel.OnBuyClicked` 只校验 `wallet.Silver`，`PlacementPreview.PlaceFurniture` 在 `FurniturePlacer.AddFurniture` 返回 true 后 `TrySpend`；Esc 取消或落位失败均不扣款，无需退款路径。`AddFurniture` 已由 void 改为返回 bool。
 - **静修"距大堂"（已按此实现）**：demo 是单网格房间，无独立大堂。`GridSystem.entryCell` 设为左下角 `(0,0)`，曼哈顿距离 ≥ `GuestData.minDistanceToEntry` 即满足；N 由 `InnConfig.quietDistance`（当前 4）经生成器写入文人数据。5×5 场地下 Manhattan ≥4 的格子有 10 个，屏风 2×1 仍有多个落点，不构成死局。
-- **床的并发上限（下一轮的重点）**：demo 的"稀缺"本该靠有限床位。当前实现是"存在床即满足"，一张床能接当天所有客人 —— 这正是信号 C（空间即代价）调完 5×5 后仍不过的根因：6 件家具只占 9/25 格。改法是"每张床每天只服务一位客人"（入住占用、离场释放），想接 10 人就要 10 张床 × 2 格 = 20 格，5×5 装不下必须扩建，一次同时解决 B/C/D。详见 [playtest_sim.md](playtest_sim.md) 第 5 节。
+- **床的并发上限（已落地）**：改成"一张床每天只服务一位客人"。`BedLedger` 记 `容量 = 床数 × bedCapacityPerDay`，`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成一次原子操作（否则两位客人会同时看到最后一张空床），铺位在新的一天清零。想多接客就要多买床，床占 2 格 → 5×5 很快放不下 → 必须扩建，一次把 B/C/D 都堵上。数值与结论见 [playtest_sim.md](playtest_sim.md) 第 1、4 节。
 - **扩建实现（已落地）**：用最简方案 —— `GridSystem.Expand` 增大 `gridSize` 并保留已占用格，同时平移 `gridOrigin` 让左下角世界坐标不变，因此已放家具、入口格、客人路径都不需要迁移。价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格），全部走 `InnConfig`；**每次扩建当日客流 +2**（`expandGuestBonus`）；网格尺寸进存档，扩建后重开仍保留。读档时若存档尺寸不在「基准 + n×步长」范围内（例如调过基准尺寸的旧档），忽略该字段并告警，避免扩建次数反推偏大。
 - **单例解耦（P1）**：玩法层对 `UIManager.Instance` 的依赖已由 `InputModeVariable`(SO) 解耦；`PlayerWallet.Instance` 是主动保留的运行时状态单例。`InnDirector` 与玩法层通信仍建议走事件/SO，避免单例依赖扩散。
