@@ -10,6 +10,16 @@ public class PlacementPreview : MonoBehaviour
     [SerializeField] private GridSystem gridSystem;
     [SerializeField] private FurniturePlacer furniturePlacer;
     private bool isPlacing = false;
+    private bool freePlacement = false;   // 委托奖励：免费落位，不扣银两
+
+    /// <summary>落位成功（此时家具已经在场景里、钱也扣完）。委托奖励靠它清掉"待领"状态。</summary>
+    public event System.Action<FurnitureData> Placed;
+
+    /// <summary>玩家按 Esc 取消。奖励类家具不能就此丢掉，调用方应把奖励塞回队列。</summary>
+    public event System.Action<FurnitureData> Cancelled;
+
+    /// <summary>当前是否正在放置预览（委托板领奖前要检查，避免打断玩家手上的操作）。</summary>
+    public bool IsPlacing => isPlacing;
     
     void Start()
     {
@@ -67,7 +77,28 @@ public class PlacementPreview : MonoBehaviour
     
     public void StartPlacement(FurnitureData furniture)
     {
+        StartPlacement(furniture, false);
+    }
+
+    /// <summary>
+    /// 开始放置。free = true 时落位不扣银两（委托奖励的免费家具）。
+    /// 已经在放置中就先取消手上的，避免预览物体泄漏、pendingFurniture 被覆盖。
+    /// </summary>
+    public void StartPlacement(FurnitureData furniture, bool free)
+    {
+        if (furniture == null || furniture.prefab == null)
+        {
+            Debug.LogWarning("[PlacementPreview] 家具数据或预制体为空，无法进入放置");
+            return;
+        }
+
+        if (isPlacing)
+        {
+            CancelPlacement();
+        }
+
         pendingFurniture = furniture;
+        freePlacement = free;
         previewObject = Instantiate(furniture.prefab);
         
         // 设置半透明材质
@@ -100,7 +131,7 @@ public class PlacementPreview : MonoBehaviour
             return;
         }
 
-        int price = pendingFurniture.price;
+        int price = freePlacement ? 0 : pendingFurniture.price;
         PlayerWallet wallet = PlayerWallet.Instance;
 
         // 银两只在落位成功后扣：Esc 取消或落位失败都不产生支出。
@@ -121,19 +152,39 @@ public class PlacementPreview : MonoBehaviour
             wallet.TrySpend(price);
         }
 
+        FurnitureData placed = pendingFurniture;
+        bool wasFree = freePlacement;
+
         Destroy(previewObject);
+        previewObject = null;
         isPlacing = false;
+        freePlacement = false;
         pendingFurniture = null;
+
+        if (wasFree)
+        {
+            Debug.Log($"[PlacementPreview] 委托奖励已落位（未扣款）：{placed.furnitureId}");
+        }
+
+        Placed?.Invoke(placed);
     }
     
     void CancelPlacement()
     {
+        FurnitureData cancelled = pendingFurniture;
         if (previewObject != null)
         {
             Destroy(previewObject);
         }
+        previewObject = null;
         isPlacing = false;
+        freePlacement = false;
         pendingFurniture = null;
+
+        if (cancelled != null)
+        {
+            Cancelled?.Invoke(cancelled);
+        }
     }
     
     void SetPreviewMaterial(bool isValid)

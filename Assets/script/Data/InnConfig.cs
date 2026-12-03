@@ -28,11 +28,25 @@ public class InnConfig : ScriptableObject
     public int expandStep = 1;
 
     [Header("客人节奏")]
-    public int guestsPerDayMin = 5;
-    public int guestsPerDayMax = 7;
+    [Tooltip("本镇每日客流下限。注意这是\"全镇\"的口径：对街会先分走一部分，玩家实际到店通常少 1 位")]
+    public int guestsPerDayMin = 6;
+    [Tooltip("本镇每日客流上限（同上，分账前）")]
+    public int guestsPerDayMax = 8;
     [Tooltip("相邻两位客人到达的间隔区间（秒），用于错峰")]
     public float spawnIntervalMin = 20f;
     public float spawnIntervalMax = 35f;
+
+    [Header("对街对手（阶段一：只争白日客流，没有夜间动作）")]
+    [Tooltip("对手客栈的名字，出现在日结、委托面板与 HUD 提示里")]
+    public string rivalName = "悦来客栈";
+    [Tooltip("对手开局声誉。比玩家高就会分走更多客人（玩家起始 50）")]
+    public float rivalReputation = 70f;
+    [Tooltip("对手每天自然上涨的声誉。玩家不经营就会被慢慢甩开")]
+    public float rivalDailyGrowth = 1.2f;
+    [Tooltip("双方声誉相等时对手也要分走的基准份额（0.06 = 6%）。老店起手就有底子")]
+    public float rivalStealBase = 0.06f;
+    [Tooltip("声誉每差 1 点带来的份额变化（0.004 = 0.4%）。差 20 点约多分走 8%")]
+    public float rivalStealPerPoint = 0.004f;
 
     [Header("接待能力")]
     [Tooltip("一张床每天最多接待几位客人。1 = 一床一人（推荐）：这样\"能接几位\"由床的数量决定，空间与钱才真正稀缺")]

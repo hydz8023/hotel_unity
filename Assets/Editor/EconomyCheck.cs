@@ -67,9 +67,22 @@ public class EconomyCheckWindow : EditorWindow
             sb.AppendLine(configFromAsset
                 ? $"配置来源：{ConfigPath}"
                 : $"⚠ 未找到 {ConfigPath}，以下按 InnConfig 代码默认值计算（跑一次「客栈/生成客人数据」可生成资产）");
-            sb.AppendLine($"基准房费 {config.baseRoomFee} / 餐饮单价 {config.mealPrice} / 客流 {config.guestsPerDayMin}–{config.guestsPerDayMax} 人每天（起始银两 150，见场景 PlayerWallet）");
+            sb.AppendLine($"基准房费 {config.baseRoomFee} / 餐饮单价 {config.mealPrice} / 本镇客流 {config.guestsPerDayMin}–{config.guestsPerDayMax} 人每天（起始银两 150，见场景 PlayerWallet）");
             sb.AppendLine($"到达间隔 {config.spawnIntervalMin:0}–{config.spawnIntervalMax:0} 秒 · 基准网格 {config.gridSize.x}×{config.gridSize.y} · 扩建 {config.expandCost} 起，每次 +{config.expandCostGrowth}，上限 {config.expandMaxTimes} 次");
             sb.AppendLine($"接待能力：每张床每天 {Mathf.Max(1, config.bedCapacityPerDay)} 位 → 接客上限 = 床数（有床不等于接得下）");
+
+            // 对街分流：与 InnRival.StealRate 同一公式，按「开局声誉」估算玩家实际到手客流
+            InnRival rival = new InnRival(config.rivalName, config.rivalReputation,
+                config.rivalDailyGrowth, config.rivalStealBase, config.rivalStealPerPoint);
+            float stealRate = rival.StealRate(InnReputation.Initial);
+            int stolenMin = Mathf.RoundToInt(config.guestsPerDayMin * stealRate);
+            int stolenMax = Mathf.RoundToInt(config.guestsPerDayMax * stealRate);
+            int effMin = Mathf.Max(1, config.guestsPerDayMin - stolenMin);
+            int effMax = Mathf.Max(1, config.guestsPerDayMax - stolenMax);
+            sb.AppendLine($"对街对手：「{rival.Name}」声誉 {config.rivalReputation:0}（每天 +{config.rivalDailyGrowth:0.0}），" +
+                          $"开局按声誉 {InnReputation.Initial:0} 算分走 {stealRate * 100f:0.#}%");
+            sb.AppendLine($"  → 本镇 {config.guestsPerDayMin}–{config.guestsPerDayMax} 位里，玩家实际到手约 {effMin}–{effMax} 位" +
+                          $"（声誉涨上去会少分、掉下来会多分；对街每天都在涨）");
             if (config.expandGuestBonus > 0)
             {
                 sb.AppendLine($"  扩建有产出：每次 +{config.expandGuestBonus} 客流/日（上面按未扩建计算，实际会更高）");
@@ -171,18 +184,23 @@ public class EconomyCheckWindow : EditorWindow
             sb.AppendLine();
 
             // ── 日收入估算 ──
-            float dayMin = avgGuestIncome * config.guestsPerDayMin;
-            float dayMax = avgGuestIncome * config.guestsPerDayMax;
+            // 用「玩家实际到手客流」而不是本镇客流：被对街分走的那几位不会进生成队列，
+            // 用镇级数字会把日收入高估一成以上，判定跟着失真。
+            float dayMin = avgGuestIncome * effMin;
+            float dayMax = avgGuestIncome * effMax;
             float dayAvg = (dayMin + dayMax) * 0.5f;
 
             // dayAvg 是「一开始就全套家具、且零流失」的上限。真实前几天只买得起一部分家具，
             // 按 500 次仿真的实测（Tools/playtest_sim.py）折算系数约 0.55，用于后面判断「几天买齐」。
             float effectiveDayAvg = dayAvg * 0.55f;
 
-            sb.AppendLine("--- 日毛收入（全部客人都被满足的理论上限）---");
-            sb.AppendLine($"  {config.guestsPerDayMin} 人 = {dayMin:0} 两 ｜ {config.guestsPerDayMax} 人 = {dayMax:0} 两 ｜ 平均 {dayAvg:0} 两");
+            sb.AppendLine("--- 日毛收入（全部客人都被满足的理论上限，已扣对街分流）---");
+            sb.AppendLine($"  {effMin} 人 = {dayMin:0} 两 ｜ {effMax} 人 = {dayMax:0} 两 ｜ 平均 {dayAvg:0} 两");
             sb.AppendLine($"  实际前几天只买得起部分家具，按仿真实测日均约 {effectiveDayAvg:0} 两（满配的 55%）");
-            sb.AppendLine($"  一天理论耗时 ≈ {(config.guestsPerDayMin - 1) * config.spawnIntervalMin / 60f:0.0}–{(config.guestsPerDayMax - 1) * config.spawnIntervalMax / 60f:0.0} 分钟（按到达间隔下限/上限）");
+            sb.AppendLine($"  一天理论耗时 ≈ {(effMin - 1) * config.spawnIntervalMin / 60f:0.0}–{(effMax - 1) * config.spawnIntervalMax / 60f:0.0} 分钟（按到达间隔下限/上限）");
+            sb.AppendLine();
+            sb.AppendLine("--- 委托奖励（一次性，不计入上面的日速率）---");
+            sb.AppendLine($"  {InnQuestCatalog.BuildAll().Count} 条委托合计：{QuestRewardSummary()}（家具奖励按单件计，不算进货价）");
             sb.AppendLine();
 
             // ── 判定 ──
@@ -334,5 +352,27 @@ public class EconomyCheckWindow : EditorWindow
         }
 
         return string.Join("/", names);
+    }
+
+    /// <summary>委托奖励合计：银两总额 + 声誉 + 几件家具。一次性收入，判断钱流速率时要单独看。</summary>
+    private static string QuestRewardSummary()
+    {
+        List<InnQuest> quests = InnQuestCatalog.BuildAll();
+        int silver = 0;
+        float reputation = 0f;
+        int furniture = 0;
+        for (int i = 0; i < quests.Count; i++)
+        {
+            silver += quests[i].rewardSilver;
+            reputation += quests[i].rewardReputation;
+            if (quests[i].GrantsFurniture)
+            {
+                furniture++;
+            }
+        }
+
+        string rep = reputation > 0.05f ? $"、声誉 +{reputation:0.#}" : string.Empty;
+        string furn = furniture > 0 ? $"、{furniture} 件家具" : string.Empty;
+        return $"{silver} 两{rep}{furn}";
     }
 }

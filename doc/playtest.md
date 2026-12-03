@@ -11,7 +11,7 @@
 
 1. Unity 打开 `Assets/Scene/StartScene.unity`（外部改过场景，务必重新加载）。首次打开会导入内置中文字体 `Assets/Resources/Fonts/NotoSansCJKsc-Regular.otf`（约 16 MB，导入要等几秒）。
    - **网格基准已从 8×8 改成 5×5**。若本地有旧存档（`persistentDataPath/inn_layout.json` 里 `gridWidth=8`），启动时会打一条警告并忽略存档尺寸 —— 想彻底干净就跑 `F8` 重开一局（银两归位、家具清空、网格回到 5×5）。
-   - **旧 CSV 里没有 `bedsUsed/bedsTotal` 两列**，列数对不上会串列，跑之前把老的 `playtest_log.csv` 删掉或改名。
+   - **CSV 这轮又多了 5 列**（`townFlow/rivalStolen/reputation/rivalRep/questsDone`）。旧文件列数对不上会串列，跑之前把老的 `playtest_log.csv` 删掉或改名。
 2. 菜单 **客栈/生成基础家具**、**客栈/生成客人数据** 各跑一次（没跑过的话会用内置默认值，也能玩，但改不了数）。
 3. 菜单 **Tools/客栈/经济速率体检** 看一眼量级。它会直接告诉你「日收入 vs 家具总价」是偏多还是卡死，**先排除显而易见的失衡再进游戏**。
 4. 菜单 **Tools/客栈/自检 数据完整性** 与 **Tools/客栈/自检 占用表** 各跑一次，确认都是绿色（前者验家具标签读到了，后者验摆放/占用口径没坏）。
@@ -33,13 +33,15 @@
 | `F8` | **重开一局**：清空家具、银两归位 150、回到第 1 天 |
 | `R` | 拖拽中旋转家具（90°） |
 | `Delete` / `Backspace` | 拖拽中删除家具（不退款） |
+| `L` | 开关委托面板（Popup，暂停玩法；再按一次合上） |
+| `G` | 领取委托奖励的家具（进入免费放置；`Esc` 取消会存回去） |
 | `Esc` | 取消拖拽 / 关栈顶弹窗 |
 
 > `F6` 只改 `Time.timeScale`，不动任何数值，所以倍速下的结果与 1× 等价。**只在观察节奏时用，别在记录耗时时用。**
 
 ## 3. 当场就能看到的结论
 
-日结面板除了收支/盈亏/满意度，还会显示 **今日到店 / 入住 / 流失** 和逐条流失原因，例如：
+日结面板除了收支/盈亏/满意度，还会显示 **今日到店 / 入住 / 流失**、逐条流失原因，以及底部一段对街形势（`对街 悦来客栈：声誉 52 vs 76　今日分走 1/7 位` + 委托进度）。例如：
 
 ```
 今日到店 6 · 入住 4 · 流失 2
@@ -79,6 +81,10 @@ Windows: %USERPROFILE%\AppData\LocalLow\<公司名>\<产品名>\playtest_log.csv
 | `lostBreakdown` | 丢客归因，如 `文人:缺少屏风x2` | 信号 A / C |
 | `seconds` | 这一天实际耗时（秒） | 单局长度（当前约 160–200s ≈ 3 分钟） |
 | `bedsUsed` / `bedsTotal` | 当天用掉的铺位 / 总铺位 | 信号 C：`bedsUsed == bedsTotal` 且还有流失 → 就是床不够，该买床或扩地 |
+| `townFlow` | 本镇客流（对街分账之前） | 对照 `guests`：差额就是被对街拿走的人数 |
+| `rivalStolen` | 被对街分走的客人数 | 第 7 周的观察项：开局应在 0–1 之间（约一成） |
+| `reputation` / `rivalRep` | 当日结束时玩家 / 对街声誉 | 声誉涨不上去 → 份额一直被压着；掉到 30 以下说明流失太多 |
+| `questsDone` | 当日结束时已完成委托数 | 看 5 条委托是不是 4 天内能推完 |
 
 ## 5. 三轮跑法（每轮只验一个假设）
 
@@ -104,11 +110,12 @@ Windows: %USERPROFILE%\AppData\LocalLow\<公司名>\<产品名>\playtest_log.csv
 | :--- | :--- | :--- | :--- |
 | **A 布置无后果** | `served` / `lost` / `layoutSignature` | 不同 `layoutSignature` 下 `served/lost` 比例几乎不变 | 提高标签稀缺度：加 `quietDistance`、减少 `guestsPerDay`、或让客人的 `requiredTag` 组合互斥 |
 | **B 不稀缺** | `silverEnd` / `expense` | 第 2 天就把满配买齐（当前预期是第 4 天）；或 3 天连一张床都攒不够 | 前者涨价（`Assets/Data/*.asset` + `FurnitureGenerator.GetSpec` 一起改）；后者降价或提高 `baseRoomFee` |
-| **C 地不值钱** | `bedsUsed` / `bedsTotal` / `furnitureCount` | 全程 `bedsTotal` 都 ≤ 4、且 5×5 还空一半 | 提高到 5–7 客流，或让床更便宜（更多人有意愿买床），把场地逼到 90% 以上 |
+| **C 地不值钱** | `bedsUsed` / `bedsTotal` / `furnitureCount` | 全程 `bedsTotal` 都 ≤ 4、且 5×5 还空一半 | 提高本镇客流（`guestsPerDayMin/Max`），或让床更便宜（更多人有意愿买床），把场地逼到 90% 以上 |
+| **对街无感** | `townFlow` − `guests` / `rivalStolen` / 主观 | 玩家从没注意到「今天少来了一位」；或反过来，份额常年 30% 以上让人觉得被针对 | 前者看开局 toast 与日结那行是不是被忽略（加显眼度）；后者调 `rivalStealBase` / `rivalReputation`，别直接砍客流 |
 | **C 循环不清** | `served` + 主观 | 自己玩的时候不知道下一步干嘛 | 加强 HUD 提示（`GuestData.requirementHint`）、日结里直接写「今天为什么亏」 |
 | **D 反向** | 主观 | 不摆家具、纯点 B 买最贵的，也觉得爽 | 核心定位问题，停下来重新想主轴，别加功能 |
 
-**目标量级**（`经济速率体检` 会直接给结论）：满配日收入 ≈ 158 两，满配总价 ≈ 360 两（8 床 + 全套），**回本 2.3 天 / 实测第 4 天才齐**；每天净收入 ≈ 1–2 张床（60–90 两）。满配占 23/25 格（92%）。
+**目标量级**（`经济速率体检` 会直接给结论）：满配日收入 ≈ 153 两，满配总价 ≈ 360 两（8 床 + 全套），**回本 2.4 天 / 实测第 4 天才齐**；每天净收入 ≈ 1–2 张床（60–90 两）。满配占 23/25 格（92%）。本镇客流 6–8 位、对街分走 0–1 位、玩家到手 6–7 位。
 
 ## 7. 调参入口
 
@@ -117,7 +124,9 @@ Windows: %USERPROFILE%\AppData\LocalLow\<公司名>\<产品名>\playtest_log.csv
 | 字段 | 影响 | 何时动 |
 | :--- | :--- | :--- |
 | `baseRoomFee` / `mealPrice` | 全局收入水位 | 信号 B |
-| `guestsPerDayMin/Max` | 一天的压力 | 信号 B / C（太少会闲） |
+| `guestsPerDayMin/Max` | 一天的压力（**本镇口径**，对街会先分走一部分） | 信号 B / C（太少会闲） |
+| `rivalName` / `rivalReputation` / `rivalDailyGrowth` | 对街的名字、开局声誉、每天成长 | 对街太强（份额常年 30%+）就降 `rivalReputation` 或 `rivalDailyGrowth` |
+| `rivalStealBase` / `rivalStealPerPoint` | 基准份额 / 每点声誉差的斜率 | 想整体减轻压力调这两条，而不是砍客流 |
 | `spawnIntervalMin/Max` | 单局时长 | 一天 > 10 分钟就调小 |
 | `expandCost` / `expandCostGrowth` / `expandMaxTimes` | 扩建的代价与空间上限 | 信号 B |
 | `quietDistance` | 静修门槛 | 文人太容易/太难满足 |

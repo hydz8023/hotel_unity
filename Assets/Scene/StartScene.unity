@@ -634,6 +634,7 @@ MonoBehaviour:
   shopPrefab: {fileID: 160835678309570790, guid: f9ed6ea652eedcb4286b939a0bbf0d86, type: 3}
   mainScreenPrefab: {fileID: 4095580365784459904, guid: 7878a5d12703c3f43974ead61d7e7fa2, type: 3}
   rumorBookPrefab: {fileID: 244748703828869194, guid: 9a649a8b6b254aaca6e979dbec00d8f9, type: 3}
+  questPrefab: {fileID: 665234002987372764, guid: 3af8e642bf2b487f956cac9d754f2428, type: 3}
   furnitureDatabase: {fileID: 11400000, guid: 9f873cf896733a247aaba1d14a6487e2, type: 2}
   furniturePlacer: {fileID: 736915002}
   uiCanvas: {fileID: 0}

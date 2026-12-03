@@ -57,7 +57,7 @@ public static class RumorCatalog
         new RumorEntry(
             "report",
             "每日打烊看账",
-            "打烊后有日结：到店几位、入住几位、走了几位、为何而走，都写在上面。\n缺屏风还是缺床，一眼看得出。"),
+            "打烊后有日结：到店几位、入住几位、走了几位、为何而走，都写在上面。\n缺屏风还是缺床，一眼看得出。\n底下还写着对街悦来客栈分走几位——你声誉低了，他分得更多。"),
 
         new RumorEntry(
             "silver",
@@ -72,7 +72,7 @@ public static class RumorCatalog
         new RumorEntry(
             "keys",
             "试手用的按键",
-            "F6 调快时辰，F8 重开一局，B 打开家具铺子，F3 立刻打烊。\n都是给试玩用的，不必当真。"),
+            "F6 调快时辰，F8 重开一局，B 打开家具铺子，F3 立刻打烊。\nL 看委托，G 领委托赏的家具。都是给试玩用的，不必当真。"),
 
         new RumorEntry(
             "beggar",

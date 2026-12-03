@@ -41,6 +41,11 @@ WALK_SECONDS = 1.2           # Guest.walkDuration
 CHECK_INTERVAL = 0.4         # Guest.CheckInterval
 INITIAL_SATISFACTION = 60.0  # InnDirector.initialSatisfaction
 SERVE_SATISFACTION_GAIN = 3.0
+INITIAL_REPUTATION = 50.0     # InnReputation.Initial
+REP_GAIN_PER_SERVE = 1.5      # InnReputation.GainPerServed
+REP_LOSS_BAD_REVIEW = 3.0     # InnReputation.LossPerBadReview
+REP_LOSS_TROUBLE = 5.0        # InnReputation.LossPerTrouble
+STEAL_RATE_MIN, STEAL_RATE_MAX = 0.02, 0.40   # InnRival.MinStealRate / MaxStealRate
 TAG_LODGING, TAG_QUIET, TAG_WEAPON, TAG_KITCHEN, TAG_DINING = 0, 1, 2, 3, 4
 
 FAIL_LEAVE_FLAT, FAIL_LEAVE_WITH_PENALTY, FAIL_CAUSE_TROUBLE = 0, 1, 2
@@ -90,6 +95,10 @@ def load_config():
         "spawnIntervalMin": float(raw["spawnIntervalMin"]),
         "spawnIntervalMax": float(raw["spawnIntervalMax"]),
         "quietDistance": int(raw["quietDistance"]),
+        "rivalReputation": float(raw.get("rivalReputation", 70)),
+        "rivalDailyGrowth": float(raw.get("rivalDailyGrowth", 1.2)),
+        "rivalStealBase": float(raw.get("rivalStealBase", 0.06)),
+        "rivalStealPerPoint": float(raw.get("rivalStealPerPoint", 0.004)),
     }
 
 
@@ -167,13 +176,18 @@ def bed_slots(layout, cfg):
     return beds * max(1, cfg["bedCapacityPerDay"])
 
 
-def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonus=0):
-    # 扩建给的事客流加成：与 InnDirector.StartDay 的 expandBonus 同口径
-    target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
+def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonus=0, target=None,
+                 town_flow=None, rival_stolen=0):
+    # target 由调用方算好（本镇客流先被对街分走一部分）；不传则按旧口径自己摇
+    if target is None:
+        target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
+    if town_flow is None:
+        town_flow = target + rival_stolen
 
     slots_total = bed_slots(layout, cfg)
     slots_used = 0
     served = lost = income = 0
+    rep_delta = 0.0
     spawn_at = FIRST_GUEST_DELAY
     events = []
 
@@ -199,6 +213,7 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
             income += gain
             silver += gain
             satisfaction = min(100.0, satisfaction + SERVE_SATISFACTION_GAIN)
+            rep_delta += REP_GAIN_PER_SERVE
             last_end = max(last_end, check_at)
             continue
 
@@ -210,14 +225,17 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
 
         if guest["failBehavior"] == FAIL_CAUSE_TROUBLE:
             satisfaction = max(0.0, satisfaction - guest["failSatisfaction"] * 2.0)
+            rep_delta -= REP_LOSS_TROUBLE
         elif guest["failBehavior"] == FAIL_LEAVE_WITH_PENALTY:
             penalty = guest["failSilver"]
             if penalty > 0 and silver >= penalty:
                 silver -= penalty
             else:
                 satisfaction = max(0.0, satisfaction - guest["failSatisfaction"])
+            rep_delta -= REP_LOSS_BAD_REVIEW
         else:
             satisfaction = max(0.0, satisfaction - guest["failSatisfaction"])
+            rep_delta -= REP_LOSS_BAD_REVIEW
 
     seconds = last_end + 0.6 if events else 0.0
 
@@ -233,6 +251,9 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
         "bedsUsed": slots_used,
         "bedsTotal": slots_total,
         "lostBreakdown": lost_breakdown,
+        "repDelta": rep_delta,
+        "townFlow": town_flow,
+        "rivalStolen": rival_stolen,
     }
 
 
@@ -268,6 +289,9 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         rng = random.Random(seed + t)
         silver = 150
         satisfaction = INITIAL_SATISFACTION
+        reputation = INITIAL_REPUTATION
+        rival_rep = cfg["rivalReputation"]
+        rival_carry = 0.0
         owned = []          # [{'id','tags','distance'}]
         expand_count = 0
         day_rows = []
@@ -294,9 +318,23 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                     expand_count += 1
 
             bonus = expand_count * cfg["expandGuestBonus"]
-            row = simulate_day(day, owned, silver, satisfaction, cfg, guests, rng, bonus)
+            town_flow = rng.randint(cfg["guestsPerDayMin"] + bonus, cfg["guestsPerDayMax"] + bonus)
+            # 与 InnRival.TakeGuests 同口径：份额按声誉差算，小数部分跨天累积
+            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
+            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
+            want = town_flow * steal_rate + rival_carry
+            stolen = int(want)
+            stolen = min(stolen, max(0, town_flow - 1))
+            rival_carry = max(0.0, min(1.0, want - stolen))
+
+            row = simulate_day(day, owned, silver, satisfaction, cfg, guests, rng, bonus,
+                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
+            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            rival_rep += cfg["rivalDailyGrowth"]
+            row["reputation"] = reputation
+            row["rivalRep"] = rival_rep
             row["expense"] = spent
             row["furniture"] = len(owned)
             row["expands"] = expand_count
@@ -342,6 +380,10 @@ def aggregate(name, results):
                 "expands": stat("expands"),
                 "bedsUsed": stat("bedsUsed"),
                 "bedsTotal": stat("bedsTotal"),
+                "townFlow": stat("townFlow"),
+                "rivalStolen": stat("rivalStolen"),
+                "reputation": stat("reputation"),
+                "rivalRep": stat("rivalRep"),
                 "breakdown": dict(sorted(breakdown.items(), key=lambda kv: -kv[1])),
             }
         )
@@ -357,14 +399,16 @@ def print_round(r):
     print()
     print(f"## {r['name']}（{r['trials']} 次模拟，中位数区间 p10–p90）")
     print()
-    print("| 日 | 到店 | 入住 | 流失 | 床位 | 收入 | 支出 | 日终银两 | 满意度 | 家具 | 扩建 | 当日耗时 |")
-    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    print("| 日 | 本镇 | 分走 | 到店 | 入住 | 流失 | 床位 | 收入 | 支出 | 日终银两 | 满意度 | 声誉 | 家具 | 扩建 | 当日耗时 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
     for d in r["days"]:
         print(
-            f"| {d['day']} | {fmt(d['guests'])} | {fmt(d['served'])} | {fmt(d['lost'])} | "
+            f"| {d['day']} | {fmt(d['townFlow'])} | {fmt(d['rivalStolen'])} | {fmt(d['guests'])} | "
+            f"{fmt(d['served'])} | {fmt(d['lost'])} | "
             f"{d['bedsUsed'][0]:.0f}/{d['bedsTotal'][0]:.0f} | "
             f"{fmt(d['income'])} | {fmt(d['expense'])} | {fmt(d['silverEnd'])} | "
-            f"{fmt(d['satisfaction'])} | {fmt(d['furniture'])} | {fmt(d['expands'])} | {fmt(d['seconds'])}s |"
+            f"{fmt(d['satisfaction'])} | {fmt(d['reputation'])} | {fmt(d['furniture'])} | "
+            f"{fmt(d['expands'])} | {fmt(d['seconds'])}s |"
         )
     for d in r["days"]:
         if d["breakdown"]:
@@ -381,9 +425,13 @@ def main():
 
     print("# Playtest 模型仿真（非引擎实跑）")
     print()
-    print(f"配置：房费基准 {cfg['baseRoomFee']}、餐饮 {cfg['mealPrice']}、客流 "
+    print(f"配置：房费基准 {cfg['baseRoomFee']}、餐饮 {cfg['mealPrice']}、本镇客流 "
           f"{cfg['guestsPerDayMin']}–{cfg['guestsPerDayMax']}、到达间隔 "
           f"{cfg['spawnIntervalMin']:.0f}–{cfg['spawnIntervalMax']:.0f}s、静修距离 ≥{cfg['quietDistance']} 格")
+    print(f"对街：声誉 {cfg['rivalReputation']:.0f}（每天 +{cfg['rivalDailyGrowth']:.1f}）、"
+          f"基准份额 {cfg['rivalStealBase'] * 100:.0f}%、每点声誉差 {cfg['rivalStealPerPoint'] * 100:.1f}%"
+          f" → 玩家开局声誉 {INITIAL_REPUTATION:.0f} 时约被分走 "
+          f"{(cfg['rivalStealBase'] + (cfg['rivalReputation'] - INITIAL_REPUTATION) * cfg['rivalStealPerPoint']) * 100:.0f}%")
     print()
     print("客人：" + "、".join(
         f'{g["name"]}(×{g["mult"]}, 耐心{g["patience"]:.0f}s, 需{TAG_LODGING if g["requiredTag"] == TAG_LODGING else g["requiredTag"]})'
@@ -487,6 +535,19 @@ def main():
 
     print(f'- 单日 1× 时长约 {d3["seconds"][0] / 60:.1f} 分钟（{d3["seconds"][0]:.0f}s），'
           f'比 demo_scope 的「5–8 分钟」短，属于"小局快跑"：适合 3 天内反复换摆法对照。')
+
+    r1d1 = r1["days"][0]
+    d5r = r4["days"][4]
+    d5_share = d5r["rivalStolen"][0] / max(1.0, d5r["townFlow"][0]) * 100
+    r1_share = r1d1["rivalStolen"][0] / max(1.0, r1d1["townFlow"][0]) * 100
+    print(f'- 对街分流（第 7 周）：本镇客流 {d5r["townFlow"][0]:.0f} 位/日，对街分走 {d5r["rivalStolen"][0]:.0f} 位'
+          f'（{d5_share:.0f}%），玩家到手 {d5r["guests"][0]:.0f} 位；此时声誉 {d5r["reputation"][0]:.0f} vs '
+          f'对街 {d5r["rivalRep"][0]:.0f}。')
+    print(f'  裸开第一天：开局声誉 {INITIAL_REPUTATION:.0f} → 对街分走 {r1d1["rivalStolen"][0]:.0f} 位'
+          f'（{r1_share:.0f}%），日终声誉跌到 {r1d1["reputation"][0]:.0f}，次日份额会明显变大 —— '
+          f'与「好好接客能把份额抢回来」形成对照。')
+    print(f'  声誉结算：接待 +{REP_GAIN_PER_SERVE:g} / 差评 -{REP_LOSS_BAD_REVIEW:g} / 闹事 -{REP_LOSS_TROUBLE:g}；'
+          f'床位不够也算差评（客人到店却接不下），所以「先买床」同时也是「保声誉」。')
 
 
 if __name__ == "__main__":

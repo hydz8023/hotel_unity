@@ -57,6 +57,15 @@ public class DataIntegrityWindow : EditorWindow
 
         // ── 家具标签 ──
         List<FurnitureData> furnitures = LoadAll<FurnitureData>();
+        HashSet<string> furnitureIds = new HashSet<string>();
+        for (int i = 0; i < furnitures.Count; i++)
+        {
+            if (!string.IsNullOrEmpty(furnitures[i].furnitureId))
+            {
+                furnitureIds.Add(furnitures[i].furnitureId);
+            }
+        }
+
         sb.AppendLine($"--- 家具（{furnitures.Count} 件）---");
         if (furnitures.Count == 0)
         {
@@ -204,8 +213,85 @@ public class DataIntegrityWindow : EditorWindow
             {
                 errors.Add("spawnIntervalMin > spawnIntervalMax，到达间隔不可控");
             }
+
+            sb.AppendLine($"  对街「{config.rivalName}」声誉 {config.rivalReputation:0} / 日涨 {config.rivalDailyGrowth:0.0}" +
+                          $" / 基准份额 {config.rivalStealBase * 100f:0.#}% / 每点声誉差 {config.rivalStealPerPoint * 100f:0.##}%");
+
+            if (config.rivalReputation < 0f || config.rivalReputation > 100f)
+            {
+                errors.Add($"rivalReputation={config.rivalReputation} 超出 0–100，分流公式会被 clamp 吃掉设定");
+            }
+
+            if (config.rivalStealBase < 0f || config.rivalStealBase > 0.9f)
+            {
+                errors.Add($"rivalStealBase={config.rivalStealBase} 不合理（应为 0–0.9 的比例）");
+            }
+
+            if (config.rivalDailyGrowth < 0f)
+            {
+                errors.Add("rivalDailyGrowth < 0，对街会比开局更弱，声誉机制会反过来");
+            }
+
+            if (config.guestsPerDayMin <= InnRival.MinStealRate * 10f)
+            {
+                warnings.Add("本镇客流很低，对街分走 1 位后玩家可能只剩 1–2 位客人，节奏会很拖");
+            }
         }
 
+        sb.AppendLine();
+
+        // ── 委托 ──
+        sb.AppendLine("--- 委托 ---");
+        List<InnQuest> quests = InnQuestCatalog.BuildAll();
+        sb.AppendLine($"  共 {quests.Count} 条（TimeLine v0.3 第 7 周要求 3–5 条）");
+        if (quests.Count < 3 || quests.Count > 5)
+        {
+            warnings.Add($"委托数 {quests.Count} 不在 3–5 条范围内（排期口径是 3–5 条）");
+        }
+
+        HashSet<string> questIds = new HashSet<string>();
+        int silverTotal = 0;
+        for (int i = 0; i < quests.Count; i++)
+        {
+            InnQuest q = quests[i];
+            sb.AppendLine($"  {q.id,-16} {q.title}　{q.description}　奖 {q.RewardText}");
+            silverTotal += q.rewardSilver;
+
+            if (!questIds.Add(q.id))
+            {
+                errors.Add($"委托 id 重复：{q.id}");
+            }
+
+            if (q.target <= 0)
+            {
+                errors.Add($"委托 {q.id} 的目标值 {q.target} ≤ 0，永远无法完成");
+            }
+
+            if (q.goal == InnQuestGoal.ServeGuestType)
+            {
+                bool found = false;
+                for (int g = 0; g < guests.Count; g++)
+                {
+                    if (guests[g].guestTypeId == q.guestTypeId)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found && guests.Count > 0)
+                {
+                    errors.Add($"委托 {q.id} 要求接待 {q.guestTypeId}，但没有任何这种客人，永远完不成");
+                }
+            }
+
+            if (q.GrantsFurniture && furnitureIds.Count > 0 && !furnitureIds.Contains(q.rewardFurnitureId))
+            {
+                errors.Add($"委托 {q.id} 奖励家具 {q.rewardFurnitureId} 不在家具数据库里，领奖时会作废");
+            }
+        }
+
+        sb.AppendLine($"  银两奖励合计 {silverTotal} 两（一次性，不应接近一日收入，否则「钱稀缺」会被抹平）");
         sb.AppendLine();
 
         // ── 结论 ──

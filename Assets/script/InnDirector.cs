@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 
 /// <summary>
@@ -18,6 +19,9 @@ public struct InnHudState
     public string toast;
     public int bedsUsed;      // 今日已占铺位（一张床每天只接一位客人）
     public int bedsTotal;     // 今日总铺位 = 床数 × InnConfig.bedCapacityPerDay
+    public int reputation;    // 当前声誉（长期口碑，决定本镇客流分配）
+    public int stolenToday;   // 今日被对街分走的客人数
+    public int townFlow;      // 今日本镇总客流（分走之前）
 }
 
 /// <summary>
@@ -41,6 +45,12 @@ public struct InnDayReport
     public float seconds;            // 这一天实际耗时
     public int bedsUsed;             // 当天用掉的铺位（= 入住的床位数）
     public int bedsTotal;            // 当天总铺位 = 床数 × 每床每日接待数
+    public int townFlow;             // 当日本镇总客流（对街分走之前）
+    public int rivalStolen;          // 被对街分走的客人数
+    public int reputation;           // 当天结束时的声誉
+    public int rivalReputation;      // 当天结束时对街的声誉
+    public int questsDone;           // 当天结束时已完成的委托数
+    public int questsTotal;          // 委托总数
 }
 
 /// <summary>
@@ -83,6 +93,11 @@ public class InnDirector : MonoBehaviour
     private readonly BedLedger beds = new BedLedger();
     private static readonly FurnitureTag[] EmptyTags = new FurnitureTag[0];
 
+    private InnReputation reputation = new InnReputation();
+    private InnRival rival;
+    private int townFlowToday;
+    private int stolenToday;
+
     private int day = 1;
     private int dayIncome;
     private int dayExpense;
@@ -104,7 +119,37 @@ public class InnDirector : MonoBehaviour
     /// <summary>一天结束（日结落定）时触发，供 playtest 埋点使用。日结面板关闭前就已发出。</summary>
     public event System.Action<InnDayReport> OnDaySettled;
 
+    /// <summary>一位客人入住并结算收入后触发，供委托板推进进度（此时银两与满意度都已到账）。</summary>
+    public event System.Action<GuestData> GuestServed;
+
     public int Day => day;
+
+    /// <summary>会话号：RestartSession 会自增，委托板据此判断要不要清空进度。</summary>
+    public int SessionId => sessionId;
+
+    /// <summary>当前声誉（长期口碑）。</summary>
+    public float ReputationValue => reputation.Value;
+
+    public int ReputationRounded => reputation.Rounded;
+
+    public string ReputationTier => InnReputation.Tier(reputation.Value);
+
+    /// <summary>对街客栈的名字（没有对手时为空）。</summary>
+    public string RivalName => rival != null ? rival.Name : string.Empty;
+
+    public float RivalReputation => rival != null ? rival.Reputation : 0f;
+
+    /// <summary>今日被对街分走的客人数。</summary>
+    public int StolenToday => stolenToday;
+
+    /// <summary>今日本镇总客流（对街分走之前的口径）。</summary>
+    public int TownFlowToday => townFlowToday;
+
+    /// <summary>委托奖励用：直接加声誉（银两走 PlayerWallet，不在这里）。</summary>
+    public void AddReputation(float delta)
+    {
+        reputation.Add(delta);
+    }
 
     public bool IsDayRunning => dayRunning;
 
@@ -153,6 +198,24 @@ public class InnDirector : MonoBehaviour
         }
 
         satisfaction = initialSatisfaction;
+        reputation = new InnReputation();
+        rival = CreateRival(config);
+    }
+
+    /// <summary>按配置建对街对手（阶段一只争白日客流）。</summary>
+    private static InnRival CreateRival(InnConfig source)
+    {
+        if (source == null)
+        {
+            return new InnRival("悦来客栈", 70f, 1.2f, 0.06f, 0.004f);
+        }
+
+        return new InnRival(
+            source.rivalName,
+            source.rivalReputation,
+            source.rivalDailyGrowth,
+            source.rivalStealBase,
+            source.rivalStealPerPoint);
     }
 
     private IEnumerator Start()
@@ -253,7 +316,15 @@ public class InnDirector : MonoBehaviour
 
         int guestMin = config.guestsPerDayMin + expandBonus;
         int guestMax = config.guestsPerDayMax + expandBonus;
-        targetGuestsToday = Random.Range(guestMin, guestMax + 1);
+        townFlowToday = Random.Range(guestMin, guestMax + 1);
+
+        // 本镇客流先按声誉分账：对街分走的部分不进生成队列（不是"来了再走"，而是根本没来）。
+        // TakeGuests 内部按小数池累积，声誉差 1 点也能在几天内体现出来。
+        stolenToday = rival != null
+            ? rival.TakeGuests(townFlowToday, reputation.Value)
+            : 0;
+        targetGuestsToday = Mathf.Max(1, townFlowToday - stolenToday);
+
         nextSpawnTime = Time.time + Mathf.Max(0.5f, firstGuestDelay);
         dayRunning = true;
 
@@ -261,8 +332,18 @@ public class InnDirector : MonoBehaviour
         lastSilver = wallet != null ? wallet.Silver : 0;
 
         string expandHint = expandBonus > 0 ? $"（扩建 +{expandBonus}）" : string.Empty;
-        ShowToast($"第 {day} 日开始 · 预计来客 {targetGuestsToday} 位{expandHint} · B 买家具 · 左上角可扩建", 6f);
-        Debug.Log($"[InnDirector] 第 {day} 日开始，预计来客 {targetGuestsToday} 位{expandHint}");
+        string rivalHint = rival != null
+            ? $"，{rival.DescribeSteal(stolenToday, townFlowToday, reputation.Value)}"
+            : string.Empty;
+        // 第 1 天顺手把两个最该按的键写进提示：换摆法（B）和看委托（Q），否则玩家要自己去翻风闻
+        string tips = day == 1 ? " · B 买家具 · L 看委托" : string.Empty;
+        ShowToast(
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}",
+            7f);
+        Debug.Log(
+            $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}，" +
+            $"对街分走 {stolenToday}（声誉 {reputation.Rounded} vs {(rival != null ? Mathf.RoundToInt(rival.Reputation) : 0)}），" +
+            $"实际到店 {targetGuestsToday}");
     }
 
     private IEnumerator WaitForDayEnd(int sid)
@@ -289,10 +370,20 @@ public class InnDirector : MonoBehaviour
     private IEnumerator EndDay(int sid)
     {
         dayRunning = false;
+
+        // 先让委托板按今天的成绩结算（可能完成「日盈利/声誉」类委托并发奖），
+        // 再落报告 —— 否则报告里的委托数会永远比面板慢一天。
+        InnQuestBoard board = InnQuestBoard.Instance;
+        if (board != null)
+        {
+            board.ProcessDaySettled(dayIncome - dayExpense, reputation.Rounded);
+        }
+
         InnDayReport report = BuildDayReport();
         Debug.Log(
             $"[InnDirector] 第 {day} 日结：到店 {report.guests}，入住 {report.served}，流失 {report.lost}，" +
-            $"收入 {dayIncome}，支出 {dayExpense}，满意度 {satisfaction:F1}，布局 {report.layoutSignature}");
+            $"收入 {dayIncome}，支出 {dayExpense}，满意度 {satisfaction:F1}，声誉 {reputation.Rounded}，" +
+            $"布局 {report.layoutSignature}");
 
         // 先埋点再弹面板：即使玩家中途退出，这一天的数据也已经落盘
         OnDaySettled?.Invoke(report);
@@ -305,7 +396,8 @@ public class InnDirector : MonoBehaviour
 
             DailyReportPanel panel = UIManager.ShowPanel<DailyReportPanel>(
                 day, dayIncome, dayExpense, satisfaction,
-                report.lostBreakdown, report.guests, report.served, report.lost);
+                report.lostBreakdown, report.guests, report.served, report.lost,
+                BuildRivalLine());
             if (panel != null)
             {
                 waitingForReport = true;
@@ -324,8 +416,43 @@ public class InnDirector : MonoBehaviour
             yield break;
         }
 
+        // 对街也在过日子：日结之后才涨，玩家看到的是「今天赢/输在谁的声誉上」
+        if (rival != null)
+        {
+            rival.AdvanceDay();
+        }
+
         day++;
         yield return new WaitForSeconds(Mathf.Max(0f, nextDayDelay));
+    }
+
+    /// <summary>日结面板底部的一句形势：本镇客流被对街分走多少、声誉差多少。</summary>
+    private string BuildRivalLine()
+    {
+        if (rival == null)
+        {
+            return string.Empty;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.Append($"对街 {rival.Name}：声誉 {reputation.Rounded} vs {Mathf.RoundToInt(rival.Reputation)}");
+        sb.Append(stolenToday > 0
+            ? $"　今日分走 {stolenToday}/{townFlowToday} 位"
+            : $"　今日一位没抢走（本镇 {townFlowToday} 位）");
+
+        InnQuestBoard board = InnQuestBoard.Instance;
+        if (board != null && board.Log != null)
+        {
+            sb.Append($"\n委托 {board.Log.CompletedCount}/{board.Log.TotalCount} 已完成");
+            if (board.PendingCount > 0)
+            {
+                sb.Append($"，有 {board.PendingCount} 件奖励待领（按 G）");
+            }
+
+            sb.Append("　按 L 查看");
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>把当日统计组装成 playtest 报告（不触发任何副作用）。</summary>
@@ -334,6 +461,7 @@ public class InnDirector : MonoBehaviour
         PlayerWallet wallet = PlayerWallet.Instance;
         Vector2Int grid = gridSystem != null ? gridSystem.gridSize : Vector2Int.zero;
         IReadOnlyList<GameObject> placed = furniturePlacer != null ? furniturePlacer.PlacedObjects : null;
+        InnQuestBoard board = InnQuestBoard.Instance;
 
         return new InnDayReport
         {
@@ -352,7 +480,13 @@ public class InnDirector : MonoBehaviour
             lostBreakdown = BuildLostBreakdown(),
             seconds = Mathf.Max(0f, Time.time - dayStartedAt),
             bedsUsed = beds.Used,
-            bedsTotal = beds.Capacity
+            bedsTotal = beds.Capacity,
+            townFlow = townFlowToday,
+            rivalStolen = stolenToday,
+            reputation = reputation.Rounded,
+            rivalReputation = rival != null ? Mathf.RoundToInt(rival.Reputation) : 0,
+            questsDone = board != null && board.Log != null ? board.Log.CompletedCount : 0,
+            questsTotal = board != null && board.Log != null ? board.Log.TotalCount : 0
         };
     }
 
@@ -495,6 +629,10 @@ public class InnDirector : MonoBehaviour
 
         string name = guest != null && guest.Data != null ? guest.Data.displayName : "客人";
         ShowToast($"{name} 满意入住 +{income}");
+
+        // 声誉是长期账：接一位客人涨 1 点，慢慢把对街的份额抢回来
+        reputation.OnServed();
+        GuestServed?.Invoke(guest != null ? guest.Data : null);
     }
 
     /// <summary>客人耐心耗尽：按 GuestData.failBehavior 扣满意度/扣银两。</summary>
@@ -534,6 +672,9 @@ public class InnDirector : MonoBehaviour
         }
 
         lostToday++;
+
+        // 差评/闹事都算在声誉上：闹事扣得更狠（5 点 vs 3 点），对应「侠客饿着走人会传遍江湖」
+        reputation.OnLost(data.failBehavior);
 
         // 按「客人:原因」聚合，日结时能直接看出是缺哪件家具导致的流失
         string key = $"{data.displayName}:{(string.IsNullOrEmpty(reason) ? "需求未满足" : reason)}";
@@ -672,7 +813,10 @@ public class InnDirector : MonoBehaviour
             satisfaction = satisfaction,
             toast = Time.time < toastUntil ? toast : null,
             bedsUsed = beds.Used,
-            bedsTotal = beds.Capacity
+            bedsTotal = beds.Capacity,
+            reputation = reputation.Rounded,
+            stolenToday = stolenToday,
+            townFlow = townFlowToday
         };
 
         Guest focus = GetFocusGuest();
@@ -800,6 +944,10 @@ public class InnDirector : MonoBehaviour
 
         day = 1;
         satisfaction = initialSatisfaction;
+        reputation.ResetTo();
+        rival = CreateRival(config);
+        townFlowToday = 0;
+        stolenToday = 0;
         dayIncome = 0;
         dayExpense = 0;
         spawnedToday = 0;

@@ -15,7 +15,8 @@ public class InnPlaytestLog : MonoBehaviour
     private const string FileName = "playtest_log.csv";
 
     private const string Header =
-        "session,day,guests,served,lost,income,expense,silverEnd,satisfaction,gridW,gridH,furnitureCount,layoutSignature,lostBreakdown,seconds,bedsUsed,bedsTotal";
+        "session,day,guests,served,lost,income,expense,silverEnd,satisfaction,gridW,gridH,furnitureCount," +
+        "layoutSignature,lostBreakdown,seconds,bedsUsed,bedsTotal,townFlow,rivalStolen,reputation,rivalRep,questsDone";
 
     /// <summary>关掉后不再写文件（正式包默认保留，便于持续收数据）。</summary>
     [SerializeField] private bool writeLog = true;
@@ -103,7 +104,12 @@ public class InnPlaytestLog : MonoBehaviour
               .Append(Escape(report.lostBreakdown)).Append(',')
               .Append(report.seconds.ToString("F1")).Append(',')
               .Append(report.bedsUsed).Append(',')
-              .Append(report.bedsTotal).Append('\n');
+              .Append(report.bedsTotal).Append(',')
+              .Append(report.townFlow).Append(',')
+              .Append(report.rivalStolen).Append(',')
+              .Append(report.reputation).Append(',')
+              .Append(report.rivalReputation).Append(',')
+              .Append(report.questsDone).Append('\n');
 
             // UTF-8 BOM 让 Excel 直接打开不乱码；追加写入时不会重复写 BOM
             File.AppendAllText(FilePath, sb.ToString(), new UTF8Encoding(true));

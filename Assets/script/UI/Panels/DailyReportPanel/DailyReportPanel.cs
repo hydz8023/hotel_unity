@@ -51,7 +51,8 @@ public class DailyReportPanel : DailyReportPanelBase
     }
 
     /// <summary>
-    /// 显示当日流失明细。参数约定：args[4]=丢客归因（分号分隔），args[5..7]=到店/入住/流失人数。
+    /// 显示当日流失明细与对街形势。参数约定：args[4]=丢客归因（分号分隔），args[5..7]=到店/入住/流失人数，
+    /// args[8]=对街形势与委托进度（由 InnDirector.BuildRivalLine 拼好）。
     /// 只传前四个参数（旧的调试调用）时隐藏这一行，不显示误导性的「无人到店」。
     /// </summary>
     private void ApplyLossText(object[] args)
@@ -70,19 +71,24 @@ public class DailyReportPanel : DailyReportPanelBase
         int lost = Arg<int>(args, 7);
         string breakdown = Arg<string>(args, 4);
 
+        string body;
         if (lost <= 0)
         {
-            lossText.text = guests > 0
+            body = guests > 0
                 ? $"今日到店 {guests} 人 · 入住 {served} 人\n无人流失"
                 : "今日无人到店";
-            return;
+        }
+        else
+        {
+            string detail = string.IsNullOrEmpty(breakdown) || breakdown == "none"
+                ? "流失原因未记录"
+                : breakdown.Replace(";", "\n").Replace(":", "：");
+            body = $"今日到店 {guests} · 入住 {served} · 流失 {lost}\n{detail}";
         }
 
-        string detail = string.IsNullOrEmpty(breakdown) || breakdown == "none"
-            ? "流失原因未记录"
-            : breakdown.Replace(";", "\n").Replace(":", "：");
-
-        lossText.text = $"今日到店 {guests} · 入住 {served} · 流失 {lost}\n{detail}";
+        // 对街形势（声誉/分流/委托）单独一段，和流失明细用空行隔开，避免两件事糊在一起
+        string extra = args.Length > 8 ? Arg<string>(args, 8) : null;
+        lossText.text = string.IsNullOrEmpty(extra) ? body : $"{body}\n\n{extra}";
     }
 
     private void OnCloseClicked()

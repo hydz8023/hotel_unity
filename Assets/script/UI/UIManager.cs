@@ -21,6 +21,7 @@ public class UIManager : MonoBehaviour
     public GameObject shopPrefab;
     public GameObject mainScreenPrefab;
     public GameObject rumorBookPrefab;
+    public GameObject questPrefab;
 
     [Header("数据引用（商店等面板回退使用）")]
     public FurnitureDatabase furnitureDatabase;
@@ -422,6 +423,16 @@ public class UIManager : MonoBehaviour
             config.blockInputBelow = true;
             config.pauseGameplay = true;
             config.prefab = Instance?.rumorBookPrefab;
+            return config;
+        }
+
+        if (panelId == ResolvePanelId(typeof(QuestPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            config.prefab = Instance?.questPrefab;
             return config;
         }
 

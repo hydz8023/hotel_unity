@@ -211,7 +211,7 @@ public class HUDPanel : HUDPanelBase
             string sizeText = expansion.IsMaxed
                 ? $"客栈 {size.x}×{size.y}｜已满级"
                 : $"客栈 {size.x}×{size.y}";
-            gridText.text = sizeText + BedSuffix();
+            gridText.text = sizeText + StatSuffix();
         }
 
         if (expandButton != null)
@@ -225,11 +225,19 @@ public class HUDPanel : HUDPanelBase
         }
     }
 
-    /// <summary>「｜床位 2/5」：接客上限直接摆给玩家看，只有床位满了才知道该买床（或扩地放床）。</summary>
-    private static string BedSuffix()
+    /// <summary>
+    /// 「｜床位 2/5｜声誉 56」：接客上限摆出来，玩家才知道床位满了该买床（或扩地放床）；
+    /// 声誉摆出来，才有"为什么今天又少来一位客人"的解释。
+    /// </summary>
+    private static string StatSuffix()
     {
         InnDirector director = InnDirector.Instance;
-        return director != null ? $"｜床位 {director.BedsUsed}/{director.BedsTotal}" : string.Empty;
+        if (director == null)
+        {
+            return string.Empty;
+        }
+
+        return $"｜床位 {director.BedsUsed}/{director.BedsTotal}｜声誉 {director.ReputationRounded}";
     }
 
     /// <summary>外部提示（UIToast）优先于导演提示，互不覆盖。</summary>

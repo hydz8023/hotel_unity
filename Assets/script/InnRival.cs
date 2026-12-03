@@ -1,0 +1,117 @@
+using System;
+
+/// <summary>
+/// 对街对手客栈（v0.3 阶段一：只争白日客流，没有夜间动作）。
+/// 纯 C#、不依赖 Unity 运行时，分流公式可以在 Editor 自检里直接断言。
+///
+/// 口径：本镇客流（<see cref="InnConfig.guestsPerDayMin"/> / <see cref="InnConfig.guestsPerDayMax"/>
+/// 加扩建加成）是全镇总需求，再按「声誉差」决定对街分走多少。
+/// **不对整位取整**：小数部分进 carry 池逐日累积 —— 否则 6% 的份额落在 6–8 人的客流里
+/// 永远被四舍五入成 0，玩家看不到任何压力，这条机制等于不存在。
+/// </summary>
+public class InnRival
+{
+    public const float MinStealRate = 0.02f;
+    public const float MaxStealRate = 0.40f;
+
+    private float carry;   // 未凑成整位的分流累计
+
+    public InnRival(
+        string name,
+        float reputation,
+        float dailyGrowth,
+        float stealBase,
+        float stealPerPoint)
+    {
+        Name = string.IsNullOrEmpty(name) ? "悦来客栈" : name;
+        Reputation = Clamp(reputation);
+        DailyGrowth = Math.Max(0f, dailyGrowth);
+        StealBase = Clamp01(stealBase);
+        StealPerPoint = Math.Max(0f, stealPerPoint);
+    }
+
+    public string Name { get; }
+
+    /// <summary>对街声誉（0–100）。每天自然上涨，玩家不经营就会慢慢被拉开。</summary>
+    public float Reputation { get; private set; }
+
+    public float DailyGrowth { get; }
+
+    /// <summary>声誉相等时也要分走的基准份额（对街是老店，起手就有底子）。</summary>
+    public float StealBase { get; }
+
+    /// <summary>每一步声誉差带来的份额变化。差 1 点 = 0.4%，差 20 点 = 8%。</summary>
+    public float StealPerPoint { get; }
+
+    /// <summary>尚未凑成整位的分流累计（0–1），跨天保留。</summary>
+    public float Carry => carry;
+
+    /// <summary>今日被对街分走的比例：声誉越差分得越多。</summary>
+    public float StealRate(float playerReputation)
+    {
+        float rate = StealBase + (Reputation - playerReputation) * StealPerPoint;
+        return Clamp(rate, MinStealRate, MaxStealRate);
+    }
+
+    /// <summary>
+    /// 从本镇客流里分走若干位（含跨天的小数累计）。至少给玩家留下 1 位：
+    /// 一位客人都分不到的局面没有可玩性，只会让玩家觉得被系统针对。
+    /// </summary>
+    public int TakeGuests(int townFlow, float playerReputation)
+    {
+        if (townFlow <= 0)
+        {
+            return 0;
+        }
+
+        float want = townFlow * StealRate(playerReputation) + carry;
+        int taken = (int)want;                       // want ≥ 0，向下取整即可
+        int limit = Math.Max(0, townFlow - 1);       // 至少留 1 位给玩家
+        if (taken > limit)
+        {
+            taken = limit;
+        }
+
+        carry = want - taken;
+        if (carry < 0f)
+        {
+            carry = 0f;
+        }
+        else if (carry > 1f)
+        {
+            carry = 1f;                              // 兜底，避免 clamp 后无限攒
+        }
+
+        return taken;
+    }
+
+    /// <summary>跨日：对街自己也在经营。</summary>
+    public void AdvanceDay()
+    {
+        Reputation = Clamp(Reputation + DailyGrowth);
+    }
+
+    /// <summary>日结/提示里的一句话，如「对街悦来客栈分走 1 位（声誉 56 vs 71）」。</summary>
+    public string DescribeSteal(int stolen, int townFlow, float playerReputation)
+    {
+        int percent = townFlow > 0 ? RoundToInt(stolen * 100f / townFlow) : 0;
+        return stolen > 0
+            ? $"对街{Name}分走 {stolen} 位（{percent}%｜声誉 {RoundToInt(playerReputation)} vs {RoundToInt(Reputation)}）"
+            : $"对街{Name}没抢到客（声誉 {RoundToInt(playerReputation)} vs {RoundToInt(Reputation)}）";
+    }
+
+    private static float Clamp(float v, float min = 0f, float max = 100f)
+    {
+        return v < min ? min : (v > max ? max : v);
+    }
+
+    private static float Clamp01(float v)
+    {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    private static int RoundToInt(float v)
+    {
+        return (int)(v + (v >= 0f ? 0.5f : -0.5f));
+    }
+}

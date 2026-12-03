@@ -20,9 +20,14 @@ MonoBehaviour:
   expandGuestBonus: 2
   gridSize: {x: 5, y: 5}
   expandStep: 1
-  guestsPerDayMin: 5
-  guestsPerDayMax: 7
+  guestsPerDayMin: 6
+  guestsPerDayMax: 8
   spawnIntervalMin: 20
   spawnIntervalMax: 35
   quietDistance: 4
   bedCapacityPerDay: 1
+  rivalName: "\u60A6\u6765\u5BA2\u6808"
+  rivalReputation: 70
+  rivalDailyGrowth: 1.2
+  rivalStealBase: 0.06
+  rivalStealPerPoint: 0.004

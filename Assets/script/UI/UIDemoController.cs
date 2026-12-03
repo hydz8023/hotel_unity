@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 开发期辅助：按键演示 HUD 刷新与日结面板开关。
 /// 挂到场景中任意对象即可；正式经营逻辑接入后可移除此组件。
-/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读
+/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励
 /// </summary>
 public class UIDemoController : MonoBehaviour
 {
@@ -101,6 +101,19 @@ public class UIDemoController : MonoBehaviour
         {
             RumorBook.ResetRead();
             UIToast.Show($"风闻已读已清空：{RumorBook.UnreadCount} 条未读");
+        }
+
+        // L：委托面板（Popup，暂停玩法；再按一次合上）。不用 Q —— Q 是相机左旋
+        if (Input.GetKeyDown(KeyCode.L))
+        {
+            if (UIManager.Instance.IsOpen<QuestPanel>())
+            {
+                UIManager.Instance.Close("Quest");
+            }
+            else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
+            {
+                UIManager.ShowPanel<QuestPanel>();
+            }
         }
     }
 }
