@@ -26,6 +26,15 @@ MonoBehaviour:
   spawnIntervalMax: 35
   quietDistance: 4
   bedCapacityPerDay: 1
+  waiterOnDutyAtStart: 1
+  waiterSpeed: 2.2
+  waiterTip: 2
+  waiterGraceSeconds: 6
+  waiterStaminaMax: 100
+  waiterServeCost: 20
+  waiterIdleRegen: 6
+  waiterWalkRegen: 2
+  waiterRestRegen: 20
   rivalName: "\u60A6\u6765\u5BA2\u6808"
   rivalReputation: 70
   rivalDailyGrowth: 1.2

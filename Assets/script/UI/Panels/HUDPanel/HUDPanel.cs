@@ -237,7 +237,8 @@ public class HUDPanel : HUDPanelBase
             return string.Empty;
         }
 
-        return $"｜床位 {director.BedsUsed}/{director.BedsTotal}｜声誉 {director.ReputationRounded}";
+        return $"｜床位 {director.BedsUsed}/{director.BedsTotal}｜声誉 {director.ReputationRounded}"
+               + $"｜小二 {InnWaiter.StatusText}";
     }
 
     /// <summary>外部提示（UIToast）优先于导演提示，互不覆盖。</summary>

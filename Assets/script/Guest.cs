@@ -1,9 +1,14 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 /// <summary>
-/// 一位到店的客人：走到门口等待 → 耐心倒计时 → 需求满足则入住收钱 / 超时按失败策略离场。
+/// 一位到店的客人：走到门口等待 → 耐心倒计时 → 需求满足后等接待 → 入住收钱 / 超时按失败策略离场。
 /// 需求判定与结算全部委托 InnDirector（由它组装 PlacedFurnitureInfo 快照并调用 NeedMatcher），
 /// 本组件只负责状态机与表现，不直接读写 PlayerWallet。
+///
+/// 第 9 周起多了一个 <see cref="State.Ready"/>：需求满足不再等于"立刻进屋"，
+/// 而是「等人来接」—— 店小二会走过来，或者玩家直接点他。没雇小二时当场自助入住，
+/// 与 v0.2 行为一致，所以这条改动对"不雇人"的玩家是完全无感的。
 /// </summary>
 public class Guest : MonoBehaviour
 {
@@ -11,6 +16,7 @@ public class Guest : MonoBehaviour
     {
         Walking,
         Waiting,
+        Ready,
         Finishing
     }
 
@@ -45,12 +51,17 @@ public class Guest : MonoBehaviour
     private float finishDuration;
     private float finishRise;
     private float greetingUntil;
+    private float readySince;
     private Vector3 finishStart;
     private State state;
     private Renderer[] renderers;
     private MaterialPropertyBlock propertyBlock;
     private GuestBubble bubble;
     private bool notified;
+
+    /// <summary>客人所在层（Ignore Raycast）。点击检测必须显式用这个 mask，否则射线打不中他。</summary>
+    private const int GuestLayer = 2;
+    private static readonly int GuestClickMask = 1 << GuestLayer;
 
     /// <summary>该客人的类型配置（纯数据）。</summary>
     public GuestData Data { get; private set; }
@@ -59,6 +70,15 @@ public class Guest : MonoBehaviour
     public int ServedIncome { get; private set; }
 
     public bool IsWaiting => state == State.Waiting;
+
+    /// <summary>需求已满足、正等着被领进屋。跑堂与玩家点击都只认这个状态。</summary>
+    public bool IsReady => state == State.Ready;
+
+    /// <summary>还在门口没走（等待中或等接待）。HUD 用它挑"该显示哪一位"。</summary>
+    public bool IsAtDoor => state == State.Waiting || state == State.Ready;
+
+    /// <summary>已经接待过了（正在离场动画里）。接待入口必须先用它拦住重复结算。</summary>
+    public bool IsServed => state == State.Finishing;
 
     public float RemainingPatience => Mathf.Max(0f, remainingPatience);
 
@@ -100,6 +120,9 @@ public class Guest : MonoBehaviour
                 break;
             case State.Waiting:
                 UpdateWaiting();
+                break;
+            case State.Ready:
+                UpdateReady();
                 break;
             case State.Finishing:
                 UpdateFinishing();
@@ -153,16 +176,12 @@ public class Guest : MonoBehaviour
         if (Time.time >= nextCheckTime)
         {
             nextCheckTime = Time.time + CheckInterval;
-            // 判定需求 + 抢铺位 + 结算收入一次完成：床位有限，不能"先看到再回头占"
-            if (director != null && director.TryServeGuest(this, out int income))
-            {
-                ServedIncome = income;
-                if (bubble != null)
-                {
-                    bubble.SetContent(BubbleHeadline(), $"入住 +{income}", BubbleOkColor);
-                }
 
-                BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+            // 这里用只读的 IsSatisfied 而不是 TryServeGuest：判定成立后要先进 Ready，
+            // 让跑堂把"接人"这个动作演出来。真正占铺位/结算仍然只有 TryServeGuest 一个入口。
+            if (director != null && director.IsSatisfied(Data))
+            {
+                EnterReady();
                 return;
             }
 
@@ -173,6 +192,153 @@ public class Guest : MonoBehaviour
         {
             Leave();
         }
+    }
+
+    /// <summary>
+    /// 需求满足，等接待。没有跑堂在岗就当场自助入住 —— 这是 v0.2 的原行为，
+    /// 保证「忘记雇人」不会让整局卡死。
+    /// </summary>
+    private void EnterReady()
+    {
+        state = State.Ready;
+        readySince = Time.time;
+        nextCheckTime = 0f;
+
+        if (bubble != null)
+        {
+            bubble.SetContent(BubbleHeadline(), "等着呢，小二引路", BubbleOkColor);
+        }
+
+        if (!InnWaiter.HasOnDuty)
+        {
+            ServeNow(InnServeSource.Self);
+        }
+    }
+
+    private void UpdateReady()
+    {
+        // Ready 期间耐心照常消耗：跑堂跑不过来时客人照样会走，
+        // 「雇了人但布局堵死了路」才有代价。不扣的话雇跑堂就是纯白赚。
+        remainingPatience -= Time.deltaTime;
+
+        Vector3 pos = waitPosition;
+        pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.04f;
+        transform.position = pos;
+
+        HandleReadyClick();
+
+        if (state != State.Ready)
+        {
+            return;   // 刚被点掉了
+        }
+
+        if (Time.time >= nextCheckTime)
+        {
+            nextCheckTime = Time.time + CheckInterval;
+
+            // 布置被玩家撤了（把屏风拖走），或者床位被别人先占了 → 退回等待，气泡重新变红
+            if (director != null && !director.IsSatisfied(Data))
+            {
+                state = State.Waiting;
+                RefreshBubble();
+                return;
+            }
+        }
+
+        // 兜底：跑堂被堵在路上一动不动，不能让客人陪着一起枯等
+        float grace = director != null && director.Config != null
+            ? Mathf.Max(1f, director.Config.waiterGraceSeconds)
+            : 6f;
+
+        if (Time.time - readySince >= grace)
+        {
+            ServeNow(InnServeSource.Self);
+            return;
+        }
+
+        if (remainingPatience <= 0f)
+        {
+            // 需求其实已经满足，只是没人来接：不能按「缺家具」归因，
+            // 否则日结里会出现「文人：缺少屏风」而玩家明明摆全了
+            Leave("等着没人接");
+        }
+    }
+
+    /// <summary>
+    /// 玩家直接点客人 = 手动回退。不雇跑堂的人也可以靠这个把客人接进去，
+    /// 只是要自己盯一下谁在等。
+    /// </summary>
+    private void HandleReadyClick()
+    {
+        if (!Input.GetMouseButtonDown(0) || !GameInputGate.AllowsWorldInput)
+        {
+            return;
+        }
+
+        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
+        {
+            return;
+        }
+
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            return;
+        }
+
+        Ray ray = cam.ScreenPointToRay(Input.mousePosition);
+        // 客人放在 Ignore Raycast 层，必须显式指定 mask，否则这条射线什么也打不中
+        if (!Physics.Raycast(ray, out RaycastHit hit, 200f, GuestClickMask))
+        {
+            return;
+        }
+
+        Transform hitTransform = hit.collider != null ? hit.collider.transform : null;
+        if (hitTransform == null || (hitTransform != transform && !hitTransform.IsChildOf(transform)))
+        {
+            return;   // 点到的是另一位客人或跑堂
+        }
+
+        ServeNow(InnServeSource.Player);
+    }
+
+    /// <summary>
+    /// 真正入住。跑堂、玩家点击、无跑堂兜底三条路都走这里，
+    /// 抢铺位失败（被别人先占）就退回 Waiting，绝不卡在 Ready。
+    /// </summary>
+    private void ServeNow(InnServeSource source)
+    {
+        if (director != null && director.TryServeGuest(this, source, out _))
+        {
+            return;   // 成功时 TryServeGuest 会回调 MarkServed 收尾，这里不用再写一遍
+        }
+
+        state = State.Waiting;
+        nextCheckTime = 0f;
+        RefreshBubble();
+    }
+
+    /// <summary>
+    /// 被接待成功（由 InnDirector.TryServeGuest 回调）。
+    ///
+    /// **这个回调不能省**：跑堂是「外部」把客人接进去的，客人的状态机自己不知道，
+    /// 不通知的话它下一帧还会判定 `IsSatisfied` 成立、继续等 —— 然后超时兜底时**再收一次钱**。
+    /// 三条路径（跑堂 / 玩家点击 / 兜底自助）都汇到这里，所以收尾只会发生一次。
+    /// </summary>
+    public void MarkServed(int income)
+    {
+        if (state == State.Finishing)
+        {
+            return;
+        }
+
+        ServedIncome = income;
+        if (bubble != null)
+        {
+            bubble.SetContent(BubbleHeadline(), $"入住 +{income}", BubbleOkColor);
+        }
+
+        BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
     }
 
     private void UpdateFinishing()
@@ -188,9 +354,12 @@ public class Guest : MonoBehaviour
         }
     }
 
-    private void Leave()
+    /// <param name="reasonOverride">非空时用它作为流失原因（例如「等着没人接」），不再反查布置。</param>
+    private void Leave(string reasonOverride = null)
     {
-        string reason = director != null ? director.DescribeMissing(Data) : "需求未满足";
+        string reason = !string.IsNullOrEmpty(reasonOverride)
+            ? reasonOverride
+            : (director != null ? director.DescribeMissing(Data) : "需求未满足");
         bool bedFull = reason == InnDirector.BedFullReason;
 
         if (director != null)

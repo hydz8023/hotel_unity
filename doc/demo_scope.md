@@ -192,7 +192,9 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 8 — 声音与台词（已完成，对应 TimeLine v0.3 第 8 周）**：`InnSfxSynth` 运行时合成 5 个音效（铜钱 / 门轴 / 扫兴 / 铃声 / 更鼓）+ 16 秒五声循环 BGM，`InnAudio` 自举播放（6 路音效池、`M` 静音存 PlayerPrefs、音量读 `InnConfig`），**`Assets` 里没有任何音频文件**。台词从「每人一句」改成 `InnDialogue` 的池子（每客型 4 句抱怨 + 1 句没床位 + 2–3 句招呼），客人站定先打招呼 1.4s 再报需求，乞丐按未读条数招呼。联合测试按 500 次复跑，五轮表格与 A/B/C/D 结论与 Phase 7 完全一致。里程碑已达成：日结不只有数字，还有关门那声更鼓；客人不再是「走到门口就报缺什么」的提示牌。
 
-> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。下一版 v0.4（人岗 / NavMesh / 菜谱 / 客房标签）按 [TimeLine.md](TimeLine.md) 推进。
+- **Phase 9 — 店小二与寻路（已完成，对应 TimeLine v0.4 第 9 周）**：`InnWaiter` 自举 + `NavMeshAgent` 从 `InnDirector.ReadyGuests` 挑最近一位走过去，调 `TryServeGuest(guest, InnServeSource.Waiter, out income)`；**跑堂里没有一行需求判定**，来源只影响小费与日结计数。寻路走**预烘焙 + `NavMeshObstacle` 挖洞**（原计划的「家具变更后动态烘焙」不采用：地面永不变形、家具在动、工程未装 `com.unity.ai.navigation`，理由见 [nav-and-staff.md](nav-and-staff.md)）。客人新增 `Ready` 状态：需求满足后等人接，没跑堂则当场自助（等同 v0.2）、有跑堂来不了则 6 秒兜底，期间耐心照常下降 —— 所以「门口被堵死」有真实代价。体力 100/接待 −20，见底去最近的椅子歇脚。里程碑已达成：雇跑堂后自动迎客（`H` 键可切换对比），堵路时能从「客人改走自助、拿不到小费」看出来。
+
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9 周（店小二 + 预烘焙寻路）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 10 周（家具功能与商店）。
 
 ### 8.6 文件清单（预估）
 
@@ -244,6 +246,19 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `Guest`：站定先 `InnDialogue.Greeting`（1.4s 后切需求）、离场用 `InnDialogue.Complaint`、进出门轴声与扫兴声
 - `RumorBeggar`：气泡改用 `InnDialogue.BeggarLine`，**只在未读数变化时重挑**（每 0.5s 重挑会让字一直闪）
 - `InnQuestBoard`：发奖时播报喜铃声
+
+**新增（Phase 9 店小二与寻路，2026-12-03）**
+- `Assets/script/InnStaff.cs`（纯 C#：`InnServeSource` 枚举 / `InnWaiterStamina` 体力模型 / `InnWaiterPick.Nearest` 选客规则，自检可脱离场景跑）
+- `Assets/script/InnWaiter.cs`（自举 MonoBehaviour + `NavMeshAgent`；从 `InnDirector.ReadyGuests` 挑最近一位走过去调 `TryServeGuest(guest, Waiter, out income)`；`H` 键雇佣/解雇；体力见底去最近的 `chair_01` 歇脚）
+- `Assets/script/InnNavMesh.cs`（`AfterSceneLoad` 装载 `Resources/InnNavMesh.asset`；缺失只警告、退化为直线移动）
+- `Assets/script/InnObstacle.cs`（家具挂 `NavMeshObstacle`：size 用**未旋转**格数、`SetCarving` 供拖拽期间关洞）
+- `Assets/Editor/InnNavMeshBaker.cs`（菜单 **Tools/客栈/烘焙地面 NavMesh**：14×14、agent 半径 0.26、体素 1/12）
+- `Assets/Editor/InnStaffSelfTest.cs`（菜单 **Tools/客栈/自检 店小二与寻路**，60 条断言）
+- `Guest`：新增 `Ready` 状态（需求满足后等人接）、`HandleReadyClick`（左键点客人手动接待）、`ServeNow` 三条路径统一入口、`IsAtDoor`
+- `InnDirector`：`TryServeGuest(guest, source, out income)` 重载、`ReadyGuests`、`waiterServedToday`、`InnDayReport.waiterServed`、日结「小二引路 N/M 位」、`RestartSession` 重置跑堂
+- `FurniturePlacer`：`AddFurniture` / `LoadAllFurniture` 统一挂 obstacle，拖拽关 carve、落位恢复
+- `InnConfig` 新增 9 个店小二字段（`Assets/Resources/InnConfig.asset` 同步）；`InnPlaytestLog` CSV 追加 `waiterServed`
+- 文档：[nav-and-staff.md](nav-and-staff.md)（为什么预烘焙、agent 参数、Obstacle 三个坑、职责边界、三种接待路径、体力）
 
 **新增（Phase 2 已完成）**
 - `Assets/script/Guest.cs`（MonoBehaviour，客人状态机 + 占位小人）

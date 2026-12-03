@@ -137,6 +137,10 @@ public class FurniturePlacer : MonoBehaviour
                 // 因此取消/落位失败都不需要回写占用，也就没有「忘记配对释放」这类问题。
                 isDragging = true;
                 SetMaterial(currentDraggingFurniture, validMaterial);
+
+                // 家具动起来的那一刻就把它的 NavMesh 洞关掉：carveOnlyStationary 在物体移动期间
+                // 不会更新洞的位置，不关的话客人/跑堂会从家具"将要"占的地方穿过去
+                InnObstacle.SetCarving(currentDraggingFurniture, false);
             }
         }
     }
@@ -191,6 +195,8 @@ public class FurniturePlacer : MonoBehaviour
             RebuildGridOccupancy();
 
             SetMaterial(currentDraggingFurniture, normalMaterial);
+            // 落位后重新开洞：位置/朝向都定了，carve 会在这一格重算一次
+            InnObstacle.SetCarving(currentDraggingFurniture, true);
             OnFurniturePlaced?.Invoke();
 
             // 保存布局（防抖，合并连续操作）
@@ -202,6 +208,7 @@ public class FurniturePlacer : MonoBehaviour
             currentDraggingFurniture.transform.position = originalPosition;
             currentDraggingFurniture.transform.rotation = originalRotation;
             SetMaterial(currentDraggingFurniture, normalMaterial);
+            InnObstacle.SetCarving(currentDraggingFurniture, true);
 
             Debug.Log("放置位置无效！");
         }
@@ -239,6 +246,7 @@ public class FurniturePlacer : MonoBehaviour
         currentDraggingFurniture.transform.rotation = originalRotation;
         // 占用表在整段拖动里没被改动过，直接退出即可
         SetMaterial(currentDraggingFurniture, normalMaterial);
+        InnObstacle.SetCarving(currentDraggingFurniture, true);
         
         isDragging = false;
         currentDraggingFurniture = null;
@@ -281,6 +289,7 @@ public class FurniturePlacer : MonoBehaviour
             GameObject newFurniture = Instantiate(furniture.prefab, snappedPos, Quaternion.Euler(0, rotationY, 0));
             FurnitureItem item = newFurniture.AddComponent<FurnitureItem>();
             item.Initialize(furniture);
+            AttachObstacle(newFurniture, furniture);
 
             placedFurnitures.Add(newFurniture);
             RebuildGridOccupancy();
@@ -320,6 +329,22 @@ public class FurniturePlacer : MonoBehaviour
         // 取消挂起的写盘，否则刚删完档又被延迟保存写回一个空档
         layoutDirty = false;
         LayoutSaver.DeleteSave("inn_01");
+    }
+
+    /// <summary>
+    /// 给新家具挂 NavMesh 阻挡体。size 用**未旋转**的格数，方向由家具自身的 Y 旋转决定 ——
+    /// 拿旋转后的 footprint 会再转一次，长方形的柜台/屏风会斜着挡路。
+    /// </summary>
+    private void AttachObstacle(GameObject instance, FurnitureData data)
+    {
+        if (instance == null)
+        {
+            return;
+        }
+
+        float cell = gridSystem != null ? gridSystem.cellSize : 1f;
+        Vector2Int footprint = data != null ? data.GridSizeInt : Vector2Int.one;
+        InnObstacle.Attach(instance, footprint, cell);
     }
 
     /// <summary>
@@ -458,6 +483,7 @@ public class FurniturePlacer : MonoBehaviour
                 GameObject newFurniture = Instantiate(furnitureData.prefab, data.GetPosition(), Quaternion.Euler(0, data.rotationY, 0));
                 FurnitureItem item = newFurniture.AddComponent<FurnitureItem>();
                 item.Initialize(furnitureData);
+                AttachObstacle(newFurniture, furnitureData);
 
                 placedFurnitures.Add(newFurniture);
             }

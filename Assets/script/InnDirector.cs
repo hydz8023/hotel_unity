@@ -51,6 +51,7 @@ public struct InnDayReport
     public int rivalReputation;      // 当天结束时对街的声誉
     public int questsDone;           // 当天结束时已完成的委托数
     public int questsTotal;          // 委托总数
+    public int waiterServed;         // 当天由店小二引路入住的客人数（0 = 没雇人或跑堂没赶上）
 }
 
 /// <summary>
@@ -104,6 +105,7 @@ public class InnDirector : MonoBehaviour
     private float satisfaction;
     private int spawnedToday;
     private int servedToday;
+    private int waiterServedToday;
     private int lostToday;
     private int targetGuestsToday;
     private float nextSpawnTime;
@@ -152,6 +154,9 @@ public class InnDirector : MonoBehaviour
     }
 
     public bool IsDayRunning => dayRunning;
+
+    /// <summary>网格系统。跑堂用来取入口位置，取不到就退回原地待命。</summary>
+    public GridSystem Grid => gridSystem;
 
     /// <summary>今日已占用铺位。</summary>
     public int BedsUsed => beds.Used;
@@ -300,6 +305,7 @@ public class InnDirector : MonoBehaviour
         dayExpense = 0;
         spawnedToday = 0;
         servedToday = 0;
+        waiterServedToday = 0;
         lostToday = 0;
         dayStartedAt = Time.time;
         lostByReason.Clear();
@@ -452,8 +458,15 @@ public class InnDirector : MonoBehaviour
             sb.Append("　按 L 查看");
         }
 
+        // 跑堂的产出一行交代清楚：不写的话「雇人花了钱、到底换来了什么」永远是个谜
+        sb.Append(InnWaiter.HasOnDuty
+            ? $"\n小二引路 {waiterServedToday}/{servedToday} 位（每位多收 {WaiterTip} 文小费）"
+            : "\n小二未雇，客人自己进屋（按 H 雇一个）");
+
         return sb.ToString();
     }
+
+    private int WaiterTip => config != null ? Mathf.Max(0, config.waiterTip) : 0;
 
     /// <summary>把当日统计组装成 playtest 报告（不触发任何副作用）。</summary>
     private InnDayReport BuildDayReport()
@@ -486,7 +499,8 @@ public class InnDirector : MonoBehaviour
             reputation = reputation.Rounded,
             rivalReputation = rival != null ? Mathf.RoundToInt(rival.Reputation) : 0,
             questsDone = board != null && board.Log != null ? board.Log.CompletedCount : 0,
-            questsTotal = board != null && board.Log != null ? board.Log.TotalCount : 0
+            questsTotal = board != null && board.Log != null ? board.Log.TotalCount : 0,
+            waiterServed = waiterServedToday
         };
     }
 
@@ -617,8 +631,18 @@ public class InnDirector : MonoBehaviour
     /// <summary>客人需求被满足：结算收入（银两唯一入口 PlayerWallet.Add）。</summary>
     public void OnGuestServed(Guest guest, int income)
     {
+        OnGuestServed(guest, income, InnServeSource.Self);
+    }
+
+    private void OnGuestServed(Guest guest, int income, InnServeSource source)
+    {
         dayIncome += Mathf.Max(0, income);
         servedToday++;
+        if (source == InnServeSource.Waiter)
+        {
+            waiterServedToday++;
+        }
+
         satisfaction = Mathf.Clamp(satisfaction + serveSatisfactionGain, 0f, 100f);
 
         PlayerWallet wallet = PlayerWallet.Instance;
@@ -628,7 +652,11 @@ public class InnDirector : MonoBehaviour
         }
 
         string name = guest != null && guest.Data != null ? guest.Data.displayName : "客人";
-        ShowToast($"{name} 满意入住 +{income}");
+        // 把「谁招呼的」写进 toast：不写的话玩家永远不知道雇跑堂到底换来了什么
+        string via = source == InnServeSource.Waiter
+            ? "（小二引路）"
+            : source == InnServeSource.Player ? "（你亲自招呼）" : string.Empty;
+        ShowToast($"{name} 满意入住 +{income}{via}");
 
         // 声誉是长期账：接一位客人涨 1 点，慢慢把对街的份额抢回来
         reputation.OnServed();
@@ -693,8 +721,25 @@ public class InnDirector : MonoBehaviour
     /// </summary>
     public bool TryServeGuest(Guest guest, out int income)
     {
+        return TryServeGuest(guest, InnServeSource.Self, out income);
+    }
+
+    /// <summary>
+    /// 带接待来源的版本。判定逻辑与上面**完全相同**，来源只影响两件事：
+    /// 跑堂/玩家招呼时加一笔小费，以及日结里分开计数。
+    /// 刻意不给跑堂任何独立的判定路径 —— 否则玩家手动接待和跑堂接待会得出两套结论。
+    /// </summary>
+    public bool TryServeGuest(Guest guest, InnServeSource source, out int income)
+    {
         income = 0;
         if (guest == null || guest.Data == null)
+        {
+            return false;
+        }
+
+        // 已被接过一次：跑堂和客人自己的兜底可能在同一帧都想接他，
+        // 不拦的话会重复占床（一次接待吃掉两个铺位）并重复入账
+        if (guest.IsServed)
         {
             return false;
         }
@@ -710,13 +755,47 @@ public class InnDirector : MonoBehaviour
             return false;   // 需求满足但没有空床：这一位接不了
         }
 
-        income = config != null
+        int baseIncome = config != null
             ? NeedMatcher.CalculateIncome(guest.Data, placed, config.baseRoomFee, config.mealPrice)
             : 0;
 
-        OnGuestServed(guest, income);
+        // 有人引路的小费：客人自己进屋没有。数值很小（默认 2 两），
+        // 定位是"雇人有回报"的可见信号，不是主要收入来源
+        int tip = source != InnServeSource.Self && config != null ? Mathf.Max(0, config.waiterTip) : 0;
+
+        income = baseIncome + tip;
+
+        OnGuestServed(guest, income, source);
+
+        // 通知客人收尾。跑堂是「外部」接的人，客人自己的状态机不知道，
+        // 不回调的话它下一帧还会判定成"还在等"，超时兜底时会再收一次钱
+        guest.MarkServed(income);
         return true;
     }
+
+    /// <summary>
+    /// 当前「需求已满足、正在等接待」的客人。跑堂靠它挑目标；
+    /// 每次访问都重建缓存（6 位客人 × 4Hz，代价可忽略），避免列表失效后残留野引用。
+    /// </summary>
+    public IReadOnlyList<Guest> ReadyGuests
+    {
+        get
+        {
+            readyCache.Clear();
+            for (int i = 0; i < activeGuests.Count; i++)
+            {
+                Guest g = activeGuests[i];
+                if (g != null && g.IsReady)
+                {
+                    readyCache.Add(g);
+                }
+            }
+
+            return readyCache;
+        }
+    }
+
+    private readonly List<Guest> readyCache = new List<Guest>();
 
     /// <summary>
     /// 需求是否满足（只读查询，**不占铺位**）。真正接待走 <see cref="TryServeGuest"/>。
@@ -864,7 +943,7 @@ public class InnDirector : MonoBehaviour
                 continue;
             }
 
-            if (guest.IsWaiting && (!focus.IsWaiting || guest.RemainingPatience < focus.RemainingPatience))
+            if (guest.IsAtDoor && (!focus.IsAtDoor || guest.RemainingPatience < focus.RemainingPatience))
             {
                 focus = guest;
             }
@@ -952,6 +1031,7 @@ public class InnDirector : MonoBehaviour
         dayExpense = 0;
         spawnedToday = 0;
         servedToday = 0;
+        waiterServedToday = 0;
         lostToday = 0;
         lostByReason.Clear();
         beds.ResetUsage();
@@ -960,6 +1040,14 @@ public class InnDirector : MonoBehaviour
         toast = null;
         toastUntil = 0f;
         Time.timeScale = 1f;
+
+        // 跑堂是自举对象（DontDestroyOnLoad），不跟着 RestartSession 重建：
+        // 这里必须手动把他拉回门口、体力回满，否则重开一局会看到一个累瘫在旧位置的小二
+        InnWaiter waiter = InnWaiter.Instance;
+        if (waiter != null)
+        {
+            waiter.ResetForNewSession();
+        }
 
         StartCoroutine(DayLoop(sessionId));
         ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);

@@ -56,6 +56,28 @@ public class InnConfig : ScriptableObject
     [Tooltip("静修要求家具距入口的最小格数，tuning 标 [PLACEHOLDER]")]
     public int quietDistance = 4;
 
+    [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]
+    [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
+    public bool waiterOnDutyAtStart = true;
+    [Tooltip("跑堂移动速度（米/秒）。比客人走路快一点，否则永远追不上")]
+    public float waiterSpeed = 2.2f;
+    [Tooltip("有人引路时每位客人的小费（两）。定位是「雇人有回报」的可见信号，不是主收入")]
+    public int waiterTip = 2;
+    [Tooltip("客人需求满足后最多等跑堂多久（秒）。超时就自己进屋 —— 防止跑堂被家具堵死后客人陪着枯等")]
+    public float waiterGraceSeconds = 6f;
+
+    [Header("店小二体力")]
+    [Tooltip("体力上限。接待一位扣 waiterServeCost")]
+    public float waiterStaminaMax = 100f;
+    [Tooltip("接待一位客人扣多少体力。默认 20 → 连轴转 5 位就得歇一次")]
+    public float waiterServeCost = 20f;
+    [Tooltip("待命（站着）时每秒恢复")]
+    public float waiterIdleRegen = 6f;
+    [Tooltip("走路时每秒恢复。比待命慢：跑腿本身也在耗神")]
+    public float waiterWalkRegen = 2f;
+    [Tooltip("在椅子旁歇脚时每秒恢复")]
+    public float waiterRestRegen = 20f;
+
     [Header("声音")]
     [Tooltip("音效音量（0–1）。银两 / 开门 / 抱怨 / 委托 / 更鼓共用这个值")]
     [Range(0f, 1f)]

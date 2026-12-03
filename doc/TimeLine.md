@@ -2,7 +2,7 @@
 
 > 依据 [idear.md](idear.md) 策划案制定。采用**多版本、小步交付**：每个版本结束都有可运行、可演示的 build，避免 16 周内铺全所有系统。
 >
-> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel` / `QuestPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）；**v0.2 经营闭环**（客人入住→收房费→日结、床位上限、扩建、playtest 埋点）、**v0.3 全四周（第 5–8 周）**（江湖客人 + 需求气泡 / 风闻与小乞丐 / 对街对手 + 5 条委托 / 声音与台词 + v0.3 标签包）已完成。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)，更新说明见 [release_v0.3.md](release_v0.3.md)。
+> **当前工程基线（已完成）**：摄像机控制、`GridSystem` / `FurniturePlacer` / `PlacementPreview` / `LayoutSaver` 网格摆放与 JSON 存档；**UI 管理骨架（第一阶段 + 生成器模式）**：`UIManager` / `HUDPanel` / `DailyReportPanel` / `ShopPanel` / `QuestPanel`（`MainScreenPanel` 启动主界面已接入；见 [ui-system.md](ui-system.md)）；**v0.2 经营闭环**（客人入住→收房费→日结、床位上限、扩建、playtest 埋点）、**v0.3 全四周（第 5–8 周）**（江湖客人 + 需求气泡 / 风闻与小乞丐 / 对街对手 + 5 条委托 / 声音与台词 + v0.3 标签包）、**v0.4 第 9 周**（店小二 + 预烘焙 NavMesh + 家具阻挡体 + 体力）已完成。架构审计中的 P0 与单例耦合均已修复，实现状态见 [AGENTS.md](../AGENTS.md)，更新说明见 [release_v0.3.md](release_v0.3.md)，寻路与员工的设计口径见 [nav-and-staff.md](nav-and-staff.md)。
 
 ---
 
@@ -176,12 +176,18 @@ v0.1 摆放 ──► v0.2 经营循环 ──► v0.3 武侠氛围
 
 ### 第 9 周：员工与 NavMesh
 
-- [ ] **掌柜 / 跑堂 / 厨子 / 账房** 招聘与 AI 接管对应环节
-- [ ] 缺岗时回退玩家手动（复用 v0.2 逻辑）
-- [ ] **Unity NavMesh** + 家具变更后动态烘焙
-- [ ] 休息椅与跑堂体力（简化条）
+- [x] **跑堂**入职与 AI 接管「引客进房」；掌柜 / 厨子 / 账房 按同一范式后延
+  > 只做跑堂一个（TimeLine 原计划四个岗位，按「先跑通一个再复制」的节奏拆开）。`InnWaiter` 自举、`NavMeshAgent` 驱动、走到客人身边调 `InnDirector.TryServeGuest(guest, InnServeSource.Waiter, out income)`。**跑堂里没有一行需求判定**：判定仍只走 `NeedMatcher` + `BedLedger`，来源只影响小费与日结计数。
+- [x] 缺岗时回退玩家手动（复用 v0.2 逻辑）
+  > 没雇人 → 客人需求满足后**当场自助入住**，与 v0.2 完全一致；雇了人但跑堂来不了 → 等满 `waiterGraceSeconds`（6 秒）兜底自助。`Ready` 期间还可以**直接点客人**手动接待（`InnServeSource.Player`，同样有小费）。
+- [x] **Unity NavMesh**：改用**预烘焙 + `NavMeshObstacle` 挖洞**（原计划「家具变更后动态烘焙」不采用，理由见 [nav-and-staff.md](nav-and-staff.md) §1：地面永不变形、家具在动、工程未装 `com.unity.ai.navigation`）
+  > 烘焙工具 **Tools/客栈/烘焙地面 NavMesh** 写 `Assets/Resources/InnNavMesh.asset`，一次烘满 14×14（9×9 上限 + 门口外扩 2 格）。家具在 `AddFurniture` / `LoadAllFurniture` 挂 `NavMeshObstacle`，拖拽期间关 carve、落位恢复。
+- [x] 休息椅与跑堂体力（简化条）
+  > 上限 100、接待 −20、待命 6/s、走路 2/s、歇脚 20/s；掉到 20 以下去最近的 `chair_01` 歇着，回到 60 回岗。HUD 显示 `｜小二 在岗 80%`。
 
-**周里程碑**：雇跑堂后自动送餐；堵路时仍能看出布局影响。
+**周里程碑**：雇跑堂后自动迎客 —— **已达成**（`H` 键雇佣/解雇，日结显示「小二引路 N/M 位」）；堵路时仍能看出布局影响 —— **已达成**（`Ready` 期间耐心照常下降，跑堂被堵则只能等 6 秒兜底，小费拿不到且有流失风险）。
+
+> **第 9 周未做**：掌柜 / 厨子 / 账房 三个岗位、正式招聘 UI（当前是 `H` 键）。前者等第 10 周商店面板能承载「招聘」入口后再扩；四个岗位共用 `InnWaiter` 的「自举 + agent + 调既有入口」结构。
 
 ### 第 10 周：家具功能与商店
 

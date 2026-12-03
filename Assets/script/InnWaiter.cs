@@ -1,0 +1,646 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.AI;
+
+/// <summary>
+/// 店小二（第 9 周：先只做这一个岗位）。
+///
+/// **职责边界**：跑堂只替代「谁去把客人领进屋」这一步。需求满足与否、铺位够不够，
+/// 仍然只有 InnDirector.TryServeGuest 一个入口 —— 它内部走 NeedMatcher + BedLedger。
+/// 跑堂类里没有任何 providesTags / 床位判断，这是刻意的：一旦跑堂自己判一次需求，
+/// 就会和玩家手动接待走出两套结论，日结归因立刻对不上。
+///
+/// 自举（RuntimeInitializeOnLoadMethod）而不是挂场景：和 InnAudio / InnQuestBoard 一致，
+/// 场景里少一个要手工维护的对象。缺 NavMesh 时退化为直线移动，不阻断游戏。
+/// </summary>
+public class InnWaiter : MonoBehaviour
+{
+    /// <summary>目标刷新间隔。每帧扫全部等待客人没必要，6 位客人 × 4Hz 完全够。</summary>
+    private const float ThinkInterval = 0.25f;
+
+    /// <summary>接客失败（家具被撤/床位满了）后，先跳过这位多久。防止跑堂贴着同一位客人反复尝试。</summary>
+    private const float BlockSeconds = 3f;
+
+    /// <summary>直线兜底模式下的到达判定距离。</summary>
+    private const float FallbackArriveDistance = 0.45f;
+
+    private static readonly Color ColorIdle = new Color(0.55f, 0.72f, 0.80f);
+    private static readonly Color ColorServing = new Color(0.98f, 0.82f, 0.40f);
+    private static readonly Color ColorResting = new Color(0.55f, 0.55f, 0.58f);
+
+    public static InnWaiter Instance { get; private set; }
+
+    /// <summary>场上有没有在岗的跑堂。客人用它决定「要不要等他过来」。</summary>
+    public static bool HasOnDuty => Instance != null && Instance.onDuty;
+
+    /// <summary>在岗跑堂的体力（0–1）；没雇人时返回 0。HUD 直接读。</summary>
+    public static float Stamina01 => Instance != null && Instance.onDuty && Instance.stamina != null
+        ? Instance.stamina.Normalized
+        : 0f;
+
+    public static string StatusText
+    {
+        get
+        {
+            if (Instance == null || !Instance.onDuty)
+            {
+                return "未雇";
+            }
+
+            if (Instance.stamina == null)
+            {
+                return "在岗";
+            }
+
+            return Instance.IsResting
+                ? $"歇脚 {Mathf.RoundToInt(Instance.stamina.Normalized * 100f)}%"
+                : $"在岗 {Mathf.RoundToInt(Instance.stamina.Normalized * 100f)}%";
+        }
+    }
+
+    private InnDirector director;
+    private InnWaiterStamina stamina;
+    private NavMeshAgent agent;
+    private Renderer[] renderers;
+    private MaterialPropertyBlock propertyBlock;
+
+    private readonly List<Guest> targets = new List<Guest>();
+    private readonly List<Vector3> targetPositions = new List<Vector3>();
+    private readonly List<float> targetBlocked = new List<float>();
+    private readonly Dictionary<Guest, float> blockedUntil = new Dictionary<Guest, float>();
+
+    private Guest currentTarget;
+    private Vector3 restSpot;
+    private bool hasRestSpot;
+
+    private bool onDuty;
+    private bool spawned;
+    private bool initialized;
+    private bool resting;
+    private float nextThink;
+
+    public bool IsResting => resting;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Bootstrap()
+    {
+        if (Instance != null)
+        {
+            return;
+        }
+
+        GameObject go = new GameObject("InnWaiter");
+        DontDestroyOnLoad(go);
+        Instance = go.AddComponent<InnWaiter>();
+    }
+
+    private void Awake()
+    {
+        if (Instance == null)
+        {
+            Instance = this;
+        }
+
+        name = "InnWaiter";
+        BuildVisual();
+        ApplyColor(ColorIdle);
+    }
+
+    private void Update()
+    {
+        if (director == null)
+        {
+            director = InnDirector.Instance;
+            if (director == null)
+            {
+                return;
+            }
+        }
+
+        if (!initialized)
+        {
+            initialized = true;
+            // 开局默认雇人（配置可关）。关掉后客人自己进屋，和 v0.2 完全一致
+            onDuty = director.Config == null || director.Config.waiterOnDutyAtStart;
+            if (onDuty)
+            {
+                stamina = BuildStamina();
+            }
+
+            ApplyColor(onDuty ? ColorIdle : ColorResting);
+        }
+
+        HandleHireKey();
+
+        if (!onDuty)
+        {
+            return;
+        }
+
+        if (!spawned)
+        {
+            SpawnAtHome();
+        }
+
+        float dt = Time.deltaTime;
+
+        if (stamina == null)
+        {
+            stamina = BuildStamina();
+        }
+
+        // NavMesh 可能在开局之后才就绪（或第一次落点不在 NavMesh 上），
+        // 这里持续重试：一旦能建 agent 就升级成真正的寻路，否则一直用直线兜底
+        if (agent == null)
+        {
+            EnsureAgent();
+        }
+
+        stamina.Regenerate(dt, resting, IsWalking());
+        UpdateRestState();
+
+        if (Time.time >= nextThink)
+        {
+            nextThink = Time.time + ThinkInterval;
+            Think();
+        }
+
+        Step();
+    }
+
+    // ── 招聘 / 解雇 ──────────────────────────────────────
+
+    /// <summary>
+    /// H 键临时开关（正式招聘 UI 排在第 10 周的商店面板）。
+    /// 放在按键上而不是配置里，是为了让 playtest 能在一局里对比「有/没有跑堂」的差别。
+    ///
+    /// 这里**不做节流**：Input.GetKeyDown 只在按下的那一帧为 true，
+    /// 任何"每 N 秒才检查一次"的优化都会把按键整个吃掉。
+    /// </summary>
+    private void HandleHireKey()
+    {
+        if (!GameInputGate.AllowsWorldInput || !Input.GetKeyDown(KeyCode.H))
+        {
+            return;
+        }
+
+        SetOnDuty(!onDuty);
+
+        if (onDuty)
+        {
+            UIToast.Show("雇了个店小二（H 键解雇）", 4f);
+            InnAudio.Play(InnSfx.Coin);
+        }
+        else
+        {
+            UIToast.Show("店小二走了，客人改成自己进屋", 4f);
+        }
+    }
+
+    public void SetOnDuty(bool value)
+    {
+        onDuty = value;
+        if (onDuty && stamina == null)
+        {
+            stamina = BuildStamina();
+        }
+
+        if (!onDuty)
+        {
+            ClearTarget();
+            resting = false;
+            hasRestSpot = false;
+        }
+
+        ApplyColor(onDuty ? ColorIdle : ColorResting);
+    }
+
+    /// <summary>
+    /// 重开一局时把跑堂拉回门口、体力回满。
+    /// 跑堂是 DontDestroyOnLoad 的自举对象，不会随主体重开而重建 —— 不手动重置的话，
+    /// 重开后会看到一个累瘫在上一局位置的小二，且他会继续用旧的体力值。
+    /// </summary>
+    public void ResetForNewSession()
+    {
+        ClearTarget();
+        blockedUntil.Clear();
+        resting = false;
+        hasRestSpot = false;
+        spawned = false;
+
+        if (stamina == null)
+        {
+            stamina = BuildStamina();
+        }
+        else
+        {
+            stamina.ResetToFull();
+        }
+
+        onDuty = director == null || director.Config == null || director.Config.waiterOnDutyAtStart;
+        ApplyColor(onDuty ? ColorIdle : ColorResting);
+    }
+
+    /// <summary>体力模型按配置建。配置读不到时用和 InnConfig 一致的默认值，不能返回 null。</summary>
+    private InnWaiterStamina BuildStamina()
+    {
+        InnConfig cfg = director != null ? director.Config : null;
+        return cfg != null
+            ? new InnWaiterStamina(
+                cfg.waiterStaminaMax,
+                cfg.waiterServeCost,
+                cfg.waiterIdleRegen,
+                cfg.waiterWalkRegen,
+                cfg.waiterRestRegen)
+            : new InnWaiterStamina(100f, 20f, 6f, 2f, 20f);
+    }
+
+    // ── 体力与休息 ───────────────────────────────────────
+
+    private void UpdateRestState()
+    {
+        if (stamina.IsTired && !resting)
+        {
+            // 累倒不去找椅子，就站在门口发呆 —— 那位客人会一直等到兜底超时，
+            // 玩家看到的是「小二不干活」，而不是「小二累了」，所以必须先去找椅子
+            resting = true;
+            ClearTarget();
+            FindRestSpot();
+        }
+        else if (resting && stamina.CanResume)
+        {
+            resting = false;
+            hasRestSpot = false;
+        }
+    }
+
+    /// <summary>休息点 = 最近的一把椅子。椅子本来就是「餐饮」需求件，多给一个用途不用新增美术。</summary>
+    private void FindRestSpot()
+    {
+        hasRestSpot = false;
+        restSpot = transform.position;
+
+        FurniturePlacer placer = FindObjectOfType<FurniturePlacer>();
+        if (placer == null || placer.PlacedObjects == null)
+        {
+            return;
+        }
+
+        IReadOnlyList<GameObject> placed = placer.PlacedObjects;
+        float bestSqr = float.MaxValue;
+
+        for (int i = 0; i < placed.Count; i++)
+        {
+            GameObject go = placed[i];
+            if (go == null)
+            {
+                continue;
+            }
+
+            FurnitureItem item = go.GetComponent<FurnitureItem>();
+            if (item == null || item.furnitureData == null || item.furnitureData.furnitureId != InnWaiterChairId)
+            {
+                continue;
+            }
+
+            float sqr = (go.transform.position - transform.position).sqrMagnitude;
+            if (sqr < bestSqr)
+            {
+                bestSqr = sqr;
+                restSpot = go.transform.position;
+                hasRestSpot = true;
+            }
+        }
+    }
+
+    /// <summary>椅子 id。写死在这里而不是查标签：椅子是「餐饮」需求件，用标签会跨语义复用。</summary>
+    private const string InnWaiterChairId = "chair_01";
+
+    // ── 决策 ─────────────────────────────────────────────
+
+    private void Think()
+    {
+        if (resting)
+        {
+            if (hasRestSpot)
+            {
+                MoveTo(restSpot);
+                if (Arrived(restSpot))
+                {
+                    ApplyColor(ColorResting);
+                }
+            }
+
+            return;
+        }
+
+        if (currentTarget != null && !IsServable(currentTarget))
+        {
+            // 目标跑了 / 家具被撤了 / 床位满了：立刻换人，不要黏在原地
+            ClearTarget();
+        }
+
+        if (currentTarget == null)
+        {
+            currentTarget = PickTarget();
+            if (currentTarget == null)
+            {
+                GoHome();
+                return;
+            }
+        }
+
+        ApplyColor(ColorServing);
+        MoveTo(currentTarget.transform.position);
+
+        if (Arrived(currentTarget.transform.position))
+        {
+            TryServe();
+        }
+    }
+
+    private void TryServe()
+    {
+        Guest guest = currentTarget;
+        ClearTarget();
+
+        if (guest == null || director == null)
+        {
+            return;
+        }
+
+        if (director.TryServeGuest(guest, InnServeSource.Waiter, out int income))
+        {
+            stamina.SpendServing();
+            ApplyColor(ColorIdle);
+            // 小费在 TryServeGuest 里已经加进收入，这里只管声音
+            return;
+        }
+
+        // 失败：给这位客人上冷却，别让跑堂在他面前反复试探
+        blockedUntil[guest] = Time.time + BlockSeconds;
+    }
+
+    private Guest PickTarget()
+    {
+        IReadOnlyList<Guest> ready = director.ReadyGuests;
+        if (ready == null || ready.Count == 0)
+        {
+            return null;
+        }
+
+        targets.Clear();
+        targetPositions.Clear();
+        targetBlocked.Clear();
+
+        for (int i = 0; i < ready.Count; i++)
+        {
+            Guest g = ready[i];
+            if (g == null)
+            {
+                continue;
+            }
+
+            blockedUntil.TryGetValue(g, out float until);
+            targets.Add(g);
+            targetPositions.Add(g.transform.position);
+            targetBlocked.Add(until);
+        }
+
+        int index = InnWaiterPick.Nearest(transform.position, targetPositions, targetBlocked, Time.time);
+        return index >= 0 && index < targets.Count ? targets[index] : null;
+    }
+
+    private bool IsServable(Guest guest)
+    {
+        if (guest == null || !guest.IsReady)
+        {
+            return false;
+        }
+
+        return !blockedUntil.TryGetValue(guest, out float until) || Time.time >= until;
+    }
+
+    private void ClearTarget()
+    {
+        currentTarget = null;
+    }
+
+    /// <summary>没活干时回门口内侧待命，别堵在客人排队位上。</summary>
+    private void GoHome()
+    {
+        Vector3 home = HomePosition();
+        MoveTo(home);
+        if (Arrived(home))
+        {
+            ApplyColor(ColorIdle);
+        }
+    }
+
+    private Vector3 HomePosition()
+    {
+        if (director == null || director.Grid == null)
+        {
+            return transform.position;
+        }
+
+        GridSystem grid = director.Grid;
+        Vector3 entry = grid.EntryWorldPosition;
+        // 入口往里一格半：既看得见客流，又不挡住客人站位
+        Vector3 inside = entry + new Vector3(1f, 0f, 1f) * (grid.cellSize * 1.5f);
+        return inside;
+    }
+
+    // ── 移动 ─────────────────────────────────────────────
+
+    private void SpawnAtHome()
+    {
+        spawned = true;
+
+        // 先落位再建 agent：EnsureAgent 是围绕当前位置找最近的 NavMesh 点，
+        // 顺序反过来会在世界原点附近找一个点，把那当成"家"
+        transform.position = HomePosition();
+        EnsureAgent();
+
+        if (agent != null && agent.isOnNavMesh)
+        {
+            if (NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 4f, NavMesh.AllAreas))
+            {
+                agent.Warp(hit.position);
+            }
+        }
+    }
+
+    private void EnsureAgent()
+    {
+        if (agent != null || !InnNavMesh.IsReady)
+        {
+            return;
+        }
+
+        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 3f, NavMesh.AllAreas))
+        {
+            // 落点不在 NavMesh 上：不硬加 agent，否则 Unity 会每帧刷 "Failed to create agent"
+            return;
+        }
+
+        agent = gameObject.AddComponent<NavMeshAgent>();
+        agent.radius = 0.26f;
+        agent.height = 1.55f;
+        agent.baseOffset = 0f;
+        agent.speed = director != null && director.Config != null ? director.Config.waiterSpeed : 2.2f;
+        agent.acceleration = 12f;
+        agent.angularSpeed = 720f;
+        agent.stoppingDistance = 0.75f;
+        agent.autoBraking = true;
+        agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+        agent.Warp(hit.position);
+    }
+
+    private void MoveTo(Vector3 worldPos)
+    {
+        if (agent != null && agent.isOnNavMesh)
+        {
+            agent.SetDestination(worldPos);
+            return;
+        }
+
+        // 兜底：没 NavMesh 就直线走。会穿家具，但至少能演示「有人跑堂」，
+        // 而且玩家漏跑烘焙工具时不至于看到一个站着不动的假人
+        Vector3 flat = worldPos;
+        flat.y = transform.position.y;
+        transform.position = Vector3.MoveTowards(transform.position, flat, Speed() * Time.deltaTime);
+        FaceTowards(flat);
+    }
+
+    private bool Arrived(Vector3 worldPos)
+    {
+        if (agent != null && agent.isOnNavMesh)
+        {
+            if (agent.pathPending)
+            {
+                return false;
+            }
+
+            return agent.remainingDistance <= agent.stoppingDistance + 0.05f;
+        }
+
+        Vector3 flat = worldPos;
+        flat.y = transform.position.y;
+        return (transform.position - flat).sqrMagnitude <= FallbackArriveDistance * FallbackArriveDistance;
+    }
+
+    private bool IsWalking()
+    {
+        if (agent != null && agent.isOnNavMesh)
+        {
+            return agent.velocity.sqrMagnitude > 0.01f;
+        }
+
+        return true;   // 兜底模式下 MoveTo 每帧都在推，按「在走」算恢复速率
+    }
+
+    private float Speed()
+    {
+        return director != null && director.Config != null ? director.Config.waiterSpeed : 2.2f;
+    }
+
+    private void FaceTowards(Vector3 worldPos)
+    {
+        Vector3 dir = worldPos - transform.position;
+        dir.y = 0f;
+        if (dir.sqrMagnitude > 0.0004f)
+        {
+            transform.rotation = Quaternion.LookRotation(dir);
+        }
+    }
+
+    private void Step()
+    {
+        if (agent != null && agent.isOnNavMesh && agent.velocity.sqrMagnitude > 0.01f)
+        {
+            FaceTowards(transform.position + agent.velocity);
+        }
+    }
+
+    // ── 表现 ─────────────────────────────────────────────
+
+    private void BuildVisual()
+    {
+        const int ignoreRaycastLayer = 2;
+        gameObject.layer = ignoreRaycastLayer;
+
+        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        body.name = "Body";
+        body.layer = ignoreRaycastLayer;
+        body.transform.SetParent(transform, false);
+        body.transform.localScale = new Vector3(0.30f, 0.36f, 0.30f);
+        body.transform.localPosition = new Vector3(0f, 0.38f, 0f);
+
+        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        head.name = "Head";
+        head.layer = ignoreRaycastLayer;
+        head.transform.SetParent(transform, false);
+        head.transform.localScale = Vector3.one * 0.28f;
+        head.transform.localPosition = new Vector3(0f, 0.86f, 0f);
+
+        // 布巾：头顶一个小小的方块，和客人的纯色小人区分开
+        GameObject cloth = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cloth.name = "Cloth";
+        cloth.layer = ignoreRaycastLayer;
+        cloth.transform.SetParent(transform, false);
+        cloth.transform.localScale = new Vector3(0.34f, 0.06f, 0.34f);
+        cloth.transform.localPosition = new Vector3(0f, 0.99f, 0f);
+
+        // 碰撞体只是为了「能被点到」，跑堂不需要物理
+        Collider[] colliders = GetComponentsInChildren<Collider>();
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            colliders[i].enabled = false;
+        }
+
+        renderers = new Renderer[]
+        {
+            body.GetComponent<Renderer>(),
+            head.GetComponent<Renderer>(),
+            cloth.GetComponent<Renderer>()
+        };
+
+        propertyBlock = new MaterialPropertyBlock();
+    }
+
+    private void ApplyColor(Color color)
+    {
+        if (renderers == null || propertyBlock == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] == null)
+            {
+                continue;
+            }
+
+            renderers[i].GetPropertyBlock(propertyBlock);
+            propertyBlock.SetColor(ColorId, color);
+            propertyBlock.SetColor(BaseColorId, color);
+            renderers[i].SetPropertyBlock(propertyBlock);
+        }
+    }
+
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
+    private void OnDestroy()
+    {
+        if (Instance == this)
+        {
+            Instance = null;
+        }
+
+        // 场景卸载时卸掉烘焙数据，避免编辑器里第二次进播放还留着上一份
+        InnNavMesh.Uninstall();
+    }
+}
