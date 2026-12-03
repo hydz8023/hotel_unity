@@ -29,9 +29,11 @@
 
 **委托**：`InnQuestCatalog` 5 条（接待总数 / 指定客型 / 单日盈利 / 声誉），`InnQuestLog` 只推进度、`InnQuestBoard` 只发奖（银两走 `PlayerWallet`、声誉走 `InnDirector.AddReputation`、家具进待领队列按 `G` 免费落位）。`QuestPanel` 按 `L` 打开，正文由 `BuildPanelText` 整块生成。
 
-**客人气泡**：每位客人自带 `GuestBubble`（`Guest.Initialize` 里创建，独立根对象 + World Space Canvas，billboard 朝相机）。站定等待后每 0.4s 跟着判定刷新一次：第一行「名字 · 势力」（颜色来自 `GuestFactionInfo.ColorOf`），第二行是 `InnDirector.DescribeMissing` 的原话，三色区分 **绿=可入住 / 红=缺家具 / 橙=床位已满**；入住时显示「入住 +N」，缺需求离场时换成 `GuestData.complaintLine`。气泡不挂 GraphicRaycaster、放 Ignore Raycast 层，不拦选家具的射线；**它只做展示，不读任何玩法状态，判定仍只有 `NeedMatcher` 一个真源**。
+**客人气泡**：每位客人自带 `GuestBubble`（`Guest.Initialize` 里创建，独立根对象 + World Space Canvas，billboard 朝相机）。**站定后先让客人开口**（`InnDialogue.Greeting`，米色，1.4s），再每 0.4s 跟着判定刷新：第一行「名字 · 势力」（颜色来自 `GuestFactionInfo.ColorOf`），第二行是 `InnDirector.DescribeMissing` 的原话，三色区分 **绿=可入住 / 红=缺家具 / 橙=床位已满**；入住时显示「入住 +N」，缺需求离场时换成 `InnDialogue.Complaint(客型, 是否没床, 兜底)`。气泡不挂 GraphicRaycaster、放 Ignore Raycast 层，不拦选家具的射线；**它只做展示，不读任何玩法状态，判定仍只有 `NeedMatcher` 一个真源**。
 
-**风闻链路**：场景 `RumorBeggar` 在 `Start` 里按入口格外偏一格半就位（运行时自建身体 + BoxCollider + 头顶气泡，气泡显示「点我问风闻 · 新到 N 条」）→ 点击时自己发一次 `Physics.Raycast`（先过 `GameInputGate.AllowsWorldInput` 与 `EventSystem.IsPointerOverGameObject`），命中自己才 `UIManager.ShowPanel<RumorBookPanel>()` → 面板 Popup 层暂停玩法，`OnShow` 直接翻到第一条未读，翻页时 `RumorBook.MarkRead` 落 `PlayerPrefs`（跨局保留，F8 不清），标题金色=刚读、灰白=已读。**风闻文案唯一真源是 `RumorCatalog`（10 条），id 会写进 PlayerPrefs —— 发布后不要改 id**。
+**风闻链路**：场景 `RumorBeggar` 在 `Start` 里按入口格外偏一格半就位（运行时自建身体 + BoxCollider + 头顶气泡，气泡写「新到 N 条闲话」这类招呼，**未读条数必须留在句子里**）→ 点击时自己发一次 `Physics.Raycast`（先过 `GameInputGate.AllowsWorldInput` 与 `EventSystem.IsPointerOverGameObject`），命中自己才 `UIManager.ShowPanel<RumorBookPanel>()` → 面板 Popup 层暂停玩法，`OnShow` 直接翻到第一条未读，翻页时 `RumorBook.MarkRead` 落 `PlayerPrefs`（跨局保留，F8 不清），标题金色=刚读、灰白=已读。**风闻文案唯一真源是 `RumorCatalog`（10 条），id 会写进 PlayerPrefs —— 发布后不要改 id**。
+
+**声音链路**：`InnAudio`（`RuntimeInitializeOnLoadMethod` 自举 + `DontDestroyOnLoad`）持 6 路 `AudioSource` 池与 1 路 BGM，惰性订阅 `InnDirector.GuestServed`（铜钱）与 `OnDaySettled`（更鼓）；开门声在 `Guest.Initialize`、扫兴声在 `Guest.Leave`、报喜声在 `InnQuestBoard.Grant`。**Clip 全部由 `InnSfxSynth` 现算**（没有音频资源），换真素材只改 `InnAudio.ClipFor`。音量来自 `InnConfig.sfxVolume/bgmVolume/playBgm`，`M` 键静音（存 `PlayerPrefs`，对音效与 BGM 同时生效，面板开着也能按）。
 
 **扩建链路**：HUD 左上「扩建 N 两」按钮 → `InnExpansion.TryExpand()` → 次数上限（`InnConfig.expandMaxTimes`，4 次）→ 余额校验 → `PlayerWallet.TrySpend` 成功后 `GridSystem.Expand(+expandStep,+expandStep)`（默认每次 +1，下限 5×5、上限 9×9；左下角世界坐标不变，已放家具/入口格不迁移）→ 立即 `SaveAllFurniture` 落盘（`InnLayoutData.gridWidth/gridHeight`）。**扩建同时给产出**：`InnDirector.StartDay` 按 `ExpandCount × expandGuestBonus`（默认 +2）抬高当日客流上下限，否则扩建只给格子、实测是纯负收益。失败/满级走 `UIToast.ShowWarning` 弹到 HUD 提示条；`UIToast` 是静态事件通道，HUD 订阅显示，外部提示优先于导演提示。
 
@@ -39,7 +41,7 @@
 
 **必须遵守**：不改已序列化 public 字段名；占用表是派生数据（只经 `FurniturePlacer.RebuildGridOccupancy()` 整表重建，禁止增量增删格子）；拖动期占用表不动，取消/回退不得回写占用；改家具 Transform 后必须重建占用并标脏存档；复用既有摆放链路；UI 面板不直接改网格占用或 `LayoutSaver`；网格显示与判定用同一坐标基准；日结数据一律经 `InnDayReport` 出口，埋点不得反向写玩法状态。
 
-**最小验证**：脚本可编译；菜单 **Tools/客栈/自检 占用表**、**Tools/客栈/自检 NeedMatcher**、**Tools/客栈/自检 风闻簿**、**Tools/客栈/自检 委托与对手** 全绿；家具可移动/旋转/取消（含「拖到非法位置松手」后原地不动、不报重复占用）；保存后重载布局一致；Gizmos 坐标正常；相机 `WASD/QE/滚轮` 与枢轴正确；客人到门口后头顶出现气泡、补上家具后 0.4s 内变绿入住、床位满时变橙、缺需求离场冒抱怨台词；点门口小乞丐能开风闻簿（翻页、合上、Esc）、读完再点未读数下降、`F9` 清空后角标回到 10；开局 toast 与日结底部出现「对街…分走 N/M 位」、HUD 显示「声誉」、`L` 能开委托面板、`G` 能免费摆出奖励家具（`Esc` 取消后再按 `G` 仍在）；F1 刷新 HUD、F2 日结、B 商店、F3 立刻打烊、F4 立刻来客、F5 扩建、F6 倍速、F7 日志目录、F8 重开一局，日结打开时无法拖拽、Esc 可关闭；点 HUD 按钮不会误选中/拖动背后的家具。
+**最小验证**：脚本可编译；菜单 **Tools/客栈/自检 占用表**、**Tools/客栈/自检 NeedMatcher**、**Tools/客栈/自检 风闻簿**、**Tools/客栈/自检 委托与对手**、**Tools/客栈/自检 台词与音效** 全绿；家具可移动/旋转/取消（含「拖到非法位置松手」后原地不动、不报重复占用）；保存后重载布局一致；Gizmos 坐标正常；相机 `WASD/QE/滚轮` 与枢轴正确；客人到门口后头顶先冒一句招呼、1.4s 后切成需求、补上家具后 0.4s 内变绿入住、床位满时变橙、缺需求离场冒抱怨台词（同一客型每次可能不同）；点门口小乞丐能开风闻簿（翻页、合上、Esc）、读完再点未读数下降、`F9` 清空后角标回到 10；开局 toast 与日结底部出现「对街…分走 N/M 位」、HUD 显示「声誉」、`L` 能开委托面板、`G` 能免费摆出奖励家具（`Esc` 取消后再按 `G` 仍在）；客人进门有门轴声、收钱有铜钱声、委托完成有铃声、打烊有更鼓、BGM 循环无「咔」声、`M` 静音后重启仍静音；F1 刷新 HUD、F2 日结、B 商店、F3 立刻打烊、F4 立刻来客、F5 扩建、F6 倍速、F7 日志目录、F8 重开一局，日结打开时无法拖拽、Esc 可关闭；点 HUD 按钮不会误选中/拖动背后的家具。
 
 ## 代码组织方式
 
@@ -60,10 +62,10 @@
   - `LayoutSaver.cs`：基于 JSON 的保存/读取/删除入口，路径在 `Application.persistentDataPath` 下。
 - **经济（demo 起步）**
   - `PlayerWallet.cs`：银两单例，`TrySpend` / `Add` + `OnSilverChanged`；`ShopPanel` 购买时校验余额，`PlacementPreview` 落位成功后扣款。
-  - **当前数值口径（2026-12-03 按仿真定，含床位上限）**：起始银两 150；房费基准 15、餐饮 8、客流 **5–7**；单件家具 床 25 / 桌 20 / 椅 20 / 灶台 40 / 屏风 40 / 兵器架 40；装饰 柜台 260 / 灯笼 70 / 花瓶 55。**床可重复买**：`bedCapacityPerDay = 1` → 接客上限 = 床数，满配 = 8 床 + 全套 ≈ **360 两 / 23 格**（5×5 占 92%），满配日收入实测 ≈158 两 → 约 **2.3 天回本**；网格基准 **5×5**，扩建 80 起、每次 +40、最多 4 次、每次 +1 格且**当日客流 +2**。改任一处都要同步 `Assets/Data/*.asset`、`Assets/Editor/FurnitureGenerator.cs` 的 `GetSpec`、`Assets/Resources/InnConfig.asset`、`doc/demo_tuning.csv`，并用 `python Tools/playtest_sim.py` 复核。
+  - **当前数值口径（2026-12-03 按仿真定，含床位上限与对街分流）**：起始银两 150；房费基准 15、餐饮 8、**本镇客流 6–8（对街再分走 0–1 位，玩家到手 6–7）**；单件家具 床 25 / 桌 20 / 椅 20 / 灶台 40 / 屏风 40 / 兵器架 40；装饰 柜台 260 / 灯笼 70 / 花瓶 55。**床可重复买**：`bedCapacityPerDay = 1` → 接客上限 = 床数，满配 = 8 床 + 全套 ≈ **360 两 / 23 格**（5×5 占 92%），满配日收入实测 ≈158 两 → 约 **2.3 天回本**；网格基准 **5×5**，扩建 80 起、每次 +40、最多 4 次、每次 +1 格且**当日客流 +2**。改任一处都要同步 `Assets/Data/*.asset`、`Assets/Editor/FurnitureGenerator.cs` 的 `GetSpec`、`Assets/Resources/InnConfig.asset`、`doc/demo_tuning.csv`，并用 `python Tools/playtest_sim.py` 复核。
 - **经营玩法（demo Phase 1–3）**
   - `FurnitureTag.cs`：玩法标签枚举（`Lodging` / `Quiet` / `Weapon` / `Kitchen` / `Dining`），与分类枚举 `FurnitureCategory` 语义独立。
-  - `GuestData.cs`：客人类型（SO，纯数据）+ `GuestFailBehavior`（差评/扣钱/闹事）+ `faction`（势力，本阶段只展示）+ `complaintLine`（离场抱怨台词）。
+  - `GuestData.cs`：客人类型（SO，纯数据）+ `GuestFailBehavior`（差评/扣钱/闹事）+ `faction`（势力，本阶段只展示）+ `complaintLine`（**兜底**抱怨台词；正常走 `InnDialogue` 的池子）。
   - `GuestFaction.cs`：四势力枚举 + `GuestFactionInfo`（显示名 / 配色 / 合法性判断的唯一出处，纯静态可断言）。
   - `GuestBubble.cs`：客人头顶需求气泡（World Space Canvas，独立根对象跟随 + billboard）；尺寸与字号是文件顶部常量，投屏看不清就先调 `BubbleScale`。小乞丐的头顶提示复用同一个组件。
   - `RumorCatalog.cs`：风闻文案表（10 条，纯静态）；`RumorBook.cs`：已读状态（`PlayerPrefs`，跨局保留；`CountUnread(集合)` 为纯函数版供自检）。
@@ -71,6 +73,9 @@
   - `InnQuest.cs` / `InnQuestCatalog.cs` / `InnQuestLog.cs`：委托定义、5 条文案数值、进度账本三层分开；`InnQuestLog` 只吃 `guestTypeId` 字符串，不碰 `GuestData`，所以能在自检里纯逻辑跑。
   - `InnQuestBoard.cs`：自举 MonoBehaviour（`AfterSceneLoad` 自建对象，同 `InnPlaytestLog`），负责发奖、待领家具、面板文本；**不自动摆放奖励家具**，要玩家按 `G`，避免打断手里的拖拽。
   - `RumorBeggar.cs`：门口小乞丐（运行时自建身体/碰撞体/气泡，点击开风闻簿）。
+  - `InnDialogue.cs`：台词库，**纯静态数据**（每个客型 4 句缺家具抱怨 + 1 句「没床位」+ 2–3 句招呼，乞丐的招呼按未读数给）。台词只在「客型 × 是否没床」这一层分叉，不读玩法状态，自检直接数句数与重复。
+  - `InnSfxSynth.cs`：程序化音频合成，`CreateSfx(InnSfx)` / `CreateBgm()` 直接返回 `AudioClip`。**没有任何 .wav 资源**，改听感就是改这里的参数；短音效靠正弦 + 指数衰减，金属靠非整数倍泛音、木质靠低通噪声。
+  - `InnAudio.cs`：自举音频单例（6 路音效池 + 1 路 BGM + `M` 键静音），惰性订阅 `GuestServed` / `OnDaySettled`；音量读 `InnConfig`。替换真素材只改 `ClipFor`。
   - `NeedMatcher.cs`：纯静态判定，「布置算不算数」的唯一真源；入参 `PlacedFurnitureInfo`（标签 + 到入口曼哈顿距离），不依赖场景；`CountTag` 用于数床。
   - `BedLedger.cs`：床位账本（纯 C#），`Capacity = 床数 × bedCapacityPerDay`，`TryOccupy/ResetUsage/Configure`；决定"一天最多接几位"。
   - `Data/InnConfig.cs`：经营数值集中配置（SO），数值源 `doc/demo_tuning.csv`。
@@ -145,7 +150,7 @@
    - 旧单文件面板迁移到生成器模式时，保留原 `.meta`（GUID）不变，避免 prefab 脚本引用失效。
    - 已按此规范落地：`HUDPanel` / `DailyReportPanel` / `ShopPanel` / `MainScreenPanel` / `RumorBookPanel` / `QuestPanel`（`RumorBookPanel` 与 `QuestPanel` 的首版 Base 是手写的，字段名严格按 `btn_`/`txt_` 规则推导，在 Project 视图跑一次生成器会得到同样的结果）；生成器产出的 Base 与 `UIPanelBase` 生命周期命名一致，不存在 `OnOpen` 分歧。`MainScreenPanel` 已接入 `CreateBuiltinConfig`（Popup 分支、`cacheOnClose=false`、不可 Esc 关闭），业务类实现「开始经营」→ `UIManager.EnterGame()`。
 
-## 当前实现状态（截至 2026-12-04）
+## 当前实现状态（截至 2026-12-03）
 
 > 对照源码实测；[doc/architecture-analysis.md](doc/architecture-analysis.md) 是更早时点的审计快照，问题状态以本节为准。
 
@@ -167,19 +172,21 @@
 | HUD 经营信息 | **已接通**：`HUDPanel` 每 0.05s 从 `InnDirector.GetHudState()` 拉「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」，无 `InnDirector` 时回退旧参数刷新（F1 仍可用）；HUD 预制体由 240×110 白底改为 480×200 深色面板（原白字压白底不可见的问题一并修掉） |
 | HUD 床位显示 | **已接通**：`GridText` 拼成「客栈 5×5｜床位 2/4」，读 `InnDirector.BedsUsed/BedsTotal`；床位满 + 还有客人流失时，日结 `lostBreakdown` 会出现「床位已满」 |
 | 床位上限（信号 C） | **已实现**：一床一天一位客人。`BedLedger` 记账，`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成原子操作（避免两位客人同时看到最后一张空床），铺位在新的一天 `ResetUsage()`。效果：满配 8 床 + 全套占 23/25 格（92%），把「空间」第一次变成硬约束 |
-| 江湖客人（v0.3 第 5 周） | **已完成**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction`，本阶段**只做展示**（气泡 + HUD「文人·正派」），好感度联动留 v0.5 第 14 周；`complaintLine` 让缺需求离场时客人先抱怨一句再走 |
+| 江湖客人（v0.3 第 5 周） | **已完成**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction`，本阶段**只做展示**（气泡 + HUD「文人·正派」），好感度联动留 v0.5 第 14 周；缺需求离场时客人先抱怨一句再走（第 8 周起改由 `InnDialogue` 按客型挑，`complaintLine` 退为兜底） |
 | 需求气泡 | **已实现**：`GuestBubble` 给每位等待中的客人头顶挂一块 World Space Canvas（名字·势力 / 缺什么），绿=可入住、红=缺家具、橙=**床位已满**（和「缺家具」必须分开色，否则玩家会以为还得再买屏风）。排队时按 3 个高度槽错开；气泡只读 `DescribeMissing` 的输出，不新增判定真源 |
 | 风闻簿（v0.3 第 6 周） | **已实现**：`RumorCatalog` 10 条指南文案（每条只讲一条已实现规则）+ `RumorBook` 已读状态（`PlayerPrefs`，跨局保留）+ `RumorBookPanel`（单条翻阅、打开即算读过、首尾置灰）。**先按 Popup 落地**，未等 UI 第二阶段 Normal 层（理由见 [ui-system.md](doc/ui-system.md) 新增 panelId 表下方） |
 | 对街对手（v0.3 第 7 周） | **已实现**：`InnRival` 只争白日客流，份额按声誉差算并带 carry 小数池；**客流口径改成「本镇 6–8 → 玩家到手 6–7」**，难度与改动前持平，多出来的是可解释性（日结/toast 直说分走几位） |
 | 玩家声誉 | **已实现**：`InnReputation` 初始 50、接待 +1.5 / 差评 −3 / 闹事 −5；HUD 的「声誉」与「满意度」是两个数（前者长期决定份额，后者是当日情绪）。床位不够也算差评 —— 先买床同时是保声誉 |
-| 基础委托（v0.3 第 7 周） | **已实现**：`InnQuestCatalog` 5 条（合计 140 两 + 3 件家具 + 声誉 3）；`InnQuestLog` 推进度、`InnQuestBoard` 发奖、`QuestPanel`（`Q`）展示；家具奖励按 `G` 免费落位，`Esc` 取消会存回队列 |
-| 门口小乞丐 | **已实现**：场景 `RumorBeggar` 对象，`Start` 时按入口格外偏一格半就位；身体/BoxCollider/头顶气泡运行时自建，气泡显示「点我问风闻 · 新到 N 条」（橙色=还有未读）。点击走自己的 `Physics.Raycast`（先过 `GameInputGate` 与 `IsPointerOverGameObject`），命中自己才开簿，不抢 `FurniturePlacer` 的点击 |
+| 基础委托（v0.3 第 7 周） | **已实现**：`InnQuestCatalog` 5 条（合计 140 两 + 3 件家具 + 声誉 3）；`InnQuestLog` 推进度、`InnQuestBoard` 发奖、`QuestPanel`（`L`）展示；家具奖励按 `G` 免费落位，`Esc` 取消会存回队列 |
+| 门口小乞丐 | **已实现**：场景 `RumorBeggar` 对象，`Start` 时按入口格外偏一格半就位；身体/BoxCollider/头顶气泡运行时自建，气泡按未读数招呼（「新到 N 条闲话」这类，橙色=还有未读）。点击走自己的 `Physics.Raycast`（先过 `GameInputGate` 与 `IsPointerOverGameObject`），命中自己才开簿，不抢 `FurniturePlacer` 的点击 |
+| 声音与台词（v0.3 第 8 周） | **已实现**：`InnSfxSynth` 现算 5 个音效（铜钱/门轴/扫兴/铃声/更鼓）+ 16 秒五声循环 BGM，`InnAudio` 自举播放并订阅经营事件，`M` 静音存 `PlayerPrefs`；**`Assets` 里没有任何音频文件**。台词拆成「客型 × 是否没床」的池子（每型 4 句抱怨），客人站定先招呼 1.4s 再谈需求。文档与更新说明见 [release_v0.3.md](doc/release_v0.3.md) |
 | demo Phase 2 | **已完成**：`Guest`（走近→等待轮询→入住/离场）+ `InnDirector`（日循环、错峰放客、收入/支出/满意度、日结转次日、HUD 状态、F3/F4 调试口）；场景新增 `InnDirector` 对象；`GridSystem` 加 `CellToWorld` / `EntryWorldPosition`；`InnDirector` 开局改为等 HUD 打开后才营业 |
 | demo Phase 3 | **已完成**：`InnExpansion`（单例）+ HUD「扩建」按钮 + `UIToast` 提示通道；价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格）；**每次扩建当日客流 +2**（`InnConfig.expandGuestBonus`），让扩建有正回报；网格尺寸随布局存档（`InnLayoutData` v2）；读档前 `GridSystem.ClearOccupancy` 修掉旧占用残留；`FurniturePlacer` 点 UI 不再穿透；读档时校验存档尺寸是否落在「基准 + n×步长」，拦住改过基准尺寸的旧档 |
 | demo Phase 4 | **工具已就绪**：`InnPlaytestLog` 每日自动落 `playtest_log.csv`（到店/入住/流失、收支、`layoutSignature`、丢客归因、当日耗时）；`InnDirector.RestartSession()` + `F8` 不退出运行换摆法；`F6` 时间倍速 1×/2×/4×；菜单 **Tools/客栈/经济速率体检** 预判「日收入 vs 家具总价」量级。操作与判定见 [doc/playtest.md](doc/playtest.md) |
 | demo Phase 1 | **已完成**：`FurnitureTag` / `GuestData` / `InnConfig` / `NeedMatcher`（纯逻辑，入参 `PlacedFurnitureInfo`）；`FurnitureData` 加 `providesTags`；家具库补齐 `bed_01` / `weapon_rack_01` / `stove_01` 并打标签；`GridSystem` 加 `entryCell` / `GetDistanceToEntry` / `Expand`；`FurniturePlacer` 加 `PlacedObjects` |
 | 需求自检 | 项目**未引入** `com.unity.test-framework`，改用 Editor 菜单 **Tools/客栈/自检 NeedMatcher**（40 条断言：匹配规则、收入、缺失文案、床位账本、床数统计、势力展示映射），不以新增包换取测试 |
 | 委托与对手自检 | 菜单 **Tools/客栈/自检 委托与对手**（`Assets/Editor/InnProgressSelfTest.cs`，47 条断言）：分流 clamp 与小数池、至少留 1 位、声誉增减与档位、委托推进/封顶/重置、奖励文案格式 |
+| 台词与音效自检 | 菜单 **Tools/客栈/自检 台词与音效**（`Assets/Editor/InnFlavorSelfTest.cs`，50 条断言，含循环）：每客型抱怨 ≥4 句且无空句/重复、没床位台词存在、未知客型落到通用池不清音；5 个音效逐个建 Clip 并检查**不是静音**（采样峰值 >0.1）、BGM 长度 16 秒且尾部已淡出。合成的典型故障是「Clip 建得出来但全零」，必须靠断言抓 |
 | 中文字体 | **已内置**：`Assets/Resources/Fonts/NotoSansCJKsc-Regular.otf`（Noto Sans CJK SC，SIL OFL 1.1，可随包分发，见 `THIRD_PARTY_NOTICES.md`）。`UIFontFallback` 由 `UIManager.CreateHandle` 对所有面板调用：缺字形时先加载内置字体（真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。替换字体保持文件名与路径不变即可（真机若 OTF 渲染异常，换同族 TTF 同名替换，无需改代码） |
 | 存档加固 | **已完成**：`LayoutSaver` 原子写（写 `.tmp` → `File.Replace`）、读档异常兜底（坏档/版本过高按无存档处理，不把异常抛给玩法）、`FurniturePlacer` 变更防抖（`saveDebounceSeconds` 默认 0.5s 合并写盘，`OnDisable`/退出强制 flush）。扩建与手动存档仍走 `SaveAllFurniture()` 立即落盘 |
 | 日结归因 | **已接通**：`DailyReportPanel` 除收支/盈亏/满意度，还显示「到店 / 入住 / 流失」与逐条流失原因（`InnDayReport.lostBreakdown`），玩家当场看到「文人：缺少屏风×2」而不用等 CSV |
@@ -188,9 +195,9 @@
 | 家具标签资产格式 | **已修正（第二遍）**：`Assets/Data/*.asset` 的 `providesTags` 之前又变回 `01000000` 这种 hex 形态，Unity 读不成 `List<FurnitureTag>` 会**静默丢空**，表现为「所有客人永远没有床」。现已全部改为标准序列化（`providesTags:` + `  - 0`，空列表写 `[]`），并用带 Unity tag 的 pyyaml loader 做过**语义**校验（不只是能解析）。根治手段：跑 **客栈/生成基础家具**，让 Unity 自己写 YAML，不要手改 |
 | 数值仿真 | **已跑四版（模型，非引擎）**：`Tools/playtest_sim.py` 读真实资产数值复刻日循环、`NeedMatcher` 与 `BedLedger`，500 次采样。前两版结论是「A 过、B/C/D 不全过」（空间只占 9/25 格）。**加入床位上限（一床一天一位客人）并重新配平后，A/B/C/D 首次全部通过**：满配 8 床 + 全套 360 两 / 23 格（92%），满配日收入 153 两（2.4 天回本，第 4 天才买齐），扩建首扩 1.5 天回本但必须与买床同步。第 7 周加对街分流后重跑仍全过：本镇客流 6–8 位、对街按声誉分走 0–1 位、玩家到手 6–7 位，与改动前难度持平。详见 [doc/playtest_sim.md](doc/playtest_sim.md) |
 
-**demo 进度**：[doc/demo_scope.md](doc/demo_scope.md) 第 8 节的 Phase 0（前置修复）、Phase 1（数据 + 标签匹配）、Phase 2（客人 + 日循环）、Phase 3（经济闭合）、Phase 5（江湖客人）、Phase 6（风闻与小乞丐）、Phase 7（对街对手 + 5 条委托）已完成。Phase 4（playtest）的观测工具已就绪，**[模型仿真已出结论](doc/playtest_sim.md)**：加入床位上限后 A/B/C/D 首次全过；第 7 周加对街分流后重跑仍全过，玩家到手客流与改动前持平（6–7 位）。实跑主要验手感：玩家能否在前 3 分钟 get 到「床位 = 接客上限」，以及「每天少来一位」是被理解为压力还是被忽略。**银两真源已定案**：按代码实际采用 `PlayerWallet` 单例，详见该文 8.2。
+**demo 进度**：[doc/demo_scope.md](doc/demo_scope.md) 第 8 节的 Phase 0（前置修复）、Phase 1（数据 + 标签匹配）、Phase 2（客人 + 日循环）、Phase 3（经济闭合）、Phase 5（江湖客人）、Phase 6（风闻与小乞丐）、Phase 7（对街对手 + 5 条委托）、Phase 8（声音与台词）已完成。Phase 4（playtest）的观测工具已就绪，**[模型仿真已出结论](doc/playtest_sim.md)**：加入床位上限后 A/B/C/D 首次全过；第 7 周加对街分流后重跑仍全过，玩家到手客流与改动前持平（6–7 位）；第 8 周按 500 次复跑，各轮表格与配平结论**完全一致**（无漂移）。**v0.3 已打标签包**，更新说明见 [release_v0.3.md](doc/release_v0.3.md)。实跑主要验手感：玩家能否在前 3 分钟 get 到「床位 = 接客上限」、「每天少来一位」是被理解为压力还是被忽略，以及音效/台词会不会烦。**银两真源已定案**：按代码实际采用 `PlayerWallet` 单例，详见该文 8.2。
 
-**下一步（按 [TimeLine.md](doc/TimeLine.md)）**：v0.3 第 8 周氛围整合（BGM/SFX、客人与乞丐对话润色、v0.2–v0.3 联合测试与数值粗调、打 v0.3 标签包与更新说明）。
+**下一步（按 [TimeLine.md](doc/TimeLine.md)）**：v0.4 第 9 周人岗与 NavMesh（掌柜/跑堂/厨子/账房四岗 + 缺岗回退手动；Unity NavMesh 与家具变更后动态烘焙；休息椅与跑堂体力）。开工前先定两件事：NavMesh 烘焙走运行时 `NavMeshBuilder` 还是预烘焙 + 碰撞体代理，以及员工 AI 与现有 `InnDirector.TryServeGuest` 的职责边界（员工只能替代「点击」这一步，不能绕过 `NeedMatcher` 与 `BedLedger`）。
 
 **开局一次到底**：进场景 → 主界面点「开始经营」→ HUD 出现且 `InnDirector` 开局（第 1 日）→ 3s 后第一位客人走到门口 → 按 B 买床落位即可收钱（若客人已在等，补摆后 0.4s 内自动判定）→ 客人跑完自动出日结 → Esc/关闭进次日。
 
@@ -209,6 +216,7 @@
 | `doc/architecture-analysis.md` | 架构审计历史快照（问题清单 + 状态更新） |
 | `doc/demo_scope.md` | demo 验证范围与程序实施方案 |
 | `doc/playtest.md` | Playtest 操作手册：快捷键、CSV 列含义、三轮跑法、失败信号判定表 |
+| `doc/release_v0.3.md` | **v0.3 更新说明**（面向试玩者）：怎么开一局、这版多了什么、已知限制、怎么验 |
 | `doc/playtest_sim.md` | 数值仿真结论（真实资产数值 + 规则复刻，500 次采样）：调整前的基线、本次改了什么、调整后 A/B/D 过、C 未过及其解法；脚本 `Tools/playtest_sim.py` |
 | `doc/demo_tuning.csv` | demo 数值表（家具价格 / 网格 / 扩建均为**已定值**，仍标注 `[PLACEHOLDER]` 的项是待实跑确认的手感项） |
 | `THIRD_PARTY_NOTICES.md` | 第三方资源与许可（当前：Noto Sans CJK SC，OFL 1.1） |

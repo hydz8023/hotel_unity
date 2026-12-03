@@ -189,6 +189,9 @@ public class InnQuestBoard : MonoBehaviour
             Debug.Log($"[InnQuestBoard] 委托完成 {quest.id}「{quest.title}」奖励 {quest.RewardText}");
         }
 
+        // 报喜声放最后：一次落定可能同时完成两条，响一次就够，别叠成一串
+        InnAudio.Play(InnSfx.Chime);
+
         AnnouncePending();
     }
 

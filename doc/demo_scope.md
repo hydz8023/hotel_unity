@@ -173,7 +173,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 2. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 从入口外侧走进来，到位后开始耐心倒计时，头顶冒出需求气泡（「文人 · 正派 / 缺屏风」）。
 3. `Guest` 每 0.4s 调 `InnDirector.TryServeGuest(guest, out income)` —— **判需求 + 抢铺位 + 结算**在一次调用里完成：内部收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），先过 `NeedMatcher.Matches`，再向 `BedLedger` 要一个铺位（一张床每天只接一位客人）。
 4. 两关都过：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `PlayerWallet.Instance.Add(收入)`（触发 `OnSilverChanged` → HUD 实时刷新）+ 满意度 +3；气泡变绿显示「入住 +N」，客人上浮消失。只差床位时气泡变橙显示「床位已满」，玩家当场就知道该加床而不是再买屏风。
-5. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；客人冒一句 `GuestData.complaintLine` 的抱怨再走，HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
+5. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；客人冒一句抱怨再走（`InnDialogue` 按客型与「是否没床」挑，`GuestData.complaintLine` 只在没写台词时兜底），HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
 6. 日终（当日客人全部结束）：先让 `InnQuestBoard.ProcessDaySettled(盈利, 声誉)` 推进「日盈利 / 声誉」类委托并发奖，再汇总 → `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, 流失归因, 到店, 入住, 流失, 对街形势行)`；关闭报表（Esc 或按钮）→ `OnPanelClosed` 回调 → 次日。Popup 打开时 `InputMode=UIOnly` 写入 `InputModeVariable`，世界输入经 `GameInputGate` 暂停（已有机制）。
 
 > 第 3 步让"摆错/没摆"直接变成"收不到钱"，落地第 1.3 节第二条；第 4 步让银两流动可见，落地第三条；**气泡**让"哪个客人要什么、我缺哪一件"不用读 HUD 也能看出来 —— 这是第 4 节「前 3 分钟看懂取舍」的前提。
@@ -190,7 +190,9 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 7 — 对街对手与基础委托（已完成，对应 TimeLine v0.3 第 7 周）**：`InnRival`（悦来客栈，只争白日客流；份额 = `clamp(6% + 声誉差 × 0.4%, 2%, 40%)`，小数进 carry 池跨天累积）+ `InnReputation`（初始 50，接待 +1.5 / 差评 −3 / 闹事 −5）+ `InnQuestLog` / `InnQuestCatalog`（5 条委托，奖励 140 两 + 3 件家具 + 声誉 3）+ `InnQuestBoard`（发奖、待领家具按 `G` 进入免费放置）+ `QuestPanel`（`L` 打开，一屏看完进度、奖励与对街形势）。客流口径拆成「本镇 6–8 位 → 对街按声誉分走 0–1 位 → 玩家到手 6–7 位」，与改动前难度持平但多了一层可解释性。里程碑已达成：日结直接写「对街悦来客栈分走 1/7 位（声誉 52 vs 76）」，玩家第一次能看见「客流被对街抢走一成」。
 
-> **v0.3 第 8 周（氛围整合：背景音乐 / 音效 / 文案润色 / v0.3 标签包）尚未开始**，按 [TimeLine.md](TimeLine.md) 排期推进。
+- **Phase 8 — 声音与台词（已完成，对应 TimeLine v0.3 第 8 周）**：`InnSfxSynth` 运行时合成 5 个音效（铜钱 / 门轴 / 扫兴 / 铃声 / 更鼓）+ 16 秒五声循环 BGM，`InnAudio` 自举播放（6 路音效池、`M` 静音存 PlayerPrefs、音量读 `InnConfig`），**`Assets` 里没有任何音频文件**。台词从「每人一句」改成 `InnDialogue` 的池子（每客型 4 句抱怨 + 1 句没床位 + 2–3 句招呼），客人站定先打招呼 1.4s 再报需求，乞丐按未读条数招呼。联合测试按 500 次复跑，五轮表格与 A/B/C/D 结论与 Phase 7 完全一致。里程碑已达成：日结不只有数字，还有关门那声更鼓；客人不再是「走到门口就报缺什么」的提示牌。
+
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。下一版 v0.4（人岗 / NavMesh / 菜谱 / 客房标签）按 [TimeLine.md](TimeLine.md) 推进。
 
 ### 8.6 文件清单（预估）
 
@@ -220,7 +222,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `UIManager.rumorBookPrefab` + `CreateBuiltinConfig` 的 `RumorBook` 分支（Popup，暂停玩法）
 - `StartScene.unity`：新增 `RumorBeggar` 对象（`gridSystem` 留空 → 运行时查找）
 
-**新增（Phase 7 对街对手与委托，2026-12-04）**
+**新增（Phase 7 对街对手与委托，2026-12-03）**
 - `Assets/script/InnRival.cs`（对街模型：声誉、日成长、分流公式、carry 小数池；纯 C#，自检可断言）
 - `Assets/script/InnReputation.cs`（玩家声誉：初始 50、接待 +1.5、差评 −3、闹事 −5；纯 C#）
 - `Assets/script/InnQuest.cs` / `InnQuestCatalog.cs` / `InnQuestLog.cs`（委托定义 / 5 条文案与数值 / 进度账本，三层分开才好测）
@@ -232,6 +234,16 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `InnConfig`：`rivalName` / `rivalReputation` / `rivalDailyGrowth` / `rivalStealBase` / `rivalStealPerPoint`；`guestsPerDayMin/Max` 改为本镇口径 6/8
 - `UIManager.questPrefab` + `CreateBuiltinConfig` 的 `Quest` 分支（Popup，暂停玩法）
 - `InnDayReport` 新增 `townFlow` / `rivalStolen` / `reputation` / `rivalReputation` / `questsDone`（CSV 同步五列）
+
+**新增（Phase 8 声音与台词，2026-12-03）**
+- `Assets/script/InnSfxSynth.cs`（程序化合成：`CreateSfx(InnSfx)` / `CreateBgm()`，纯函数、无资源依赖；金属=非整数倍泛音，木质=低通噪声，BGM=五声音阶 32 拍 + 反馈延迟 + 尾部淡出）
+- `Assets/script/InnAudio.cs`（自举单例：6 路音效池 + 1 路 BGM，惰性订阅 `GuestServed` / `OnDaySettled`，`M` 键静音，音量读 `InnConfig`）
+- `Assets/script/InnDialogue.cs`（台词池：客型 × 是否没床 × 招呼，纯静态数据，自检可数句数与重复）
+- `Assets/Editor/InnFlavorSelfTest.cs`（菜单 **Tools/客栈/自检 台词与音效**，50 条断言：句数下限 / 无空句 / 无重复 / 未知客型兜底 / 未读数入文案 / 5 个音效与 BGM 不是静音 / BGM 尾部已淡出）
+- `InnConfig` 新增 `sfxVolume` / `bgmVolume` / `playBgm`（`Assets/Resources/InnConfig.asset` 同步）
+- `Guest`：站定先 `InnDialogue.Greeting`（1.4s 后切需求）、离场用 `InnDialogue.Complaint`、进出门轴声与扫兴声
+- `RumorBeggar`：气泡改用 `InnDialogue.BeggarLine`，**只在未读数变化时重挑**（每 0.5s 重挑会让字一直闪）
+- `InnQuestBoard`：发奖时播报喜铃声
 
 **新增（Phase 2 已完成）**
 - `Assets/script/Guest.cs`（MonoBehaviour，客人状态机 + 占位小人）
@@ -305,4 +317,6 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - **客流口径与分流（已落地）**：`guestsPerDayMin/Max` 改为**本镇客流**（6–8），对街按声誉分走一部分后才是玩家的到店人数（6–7）。份额 = `clamp(6% + (对街声誉 − 玩家声誉) × 0.4%, 2%, 40%)`，**不按整位取整**，小数进 carry 池跨天累积 —— 否则 6% 落在 6–8 人的客流里永远被舍成 0，机制等于不存在。至少给玩家留 1 位。
 - **声誉与满意度分开（已落地）**：满意度是当日情绪（涨落快、只显示），声誉是长期账（决定客流份额）。不复用同一个数是因为满意度会因一天的服务冲高，若直接拿来分客流，第 2 天就会把对街甩开，压力消失。声誉输入：接待 +1.5 / 差评 −3 / 闹事 −5，初始 50。
 - **委托发奖（已落地）**：银两走 `PlayerWallet.Add`、声誉走 `InnDirector.AddReputation`、家具进待领队列按 `G` 免费落位（`PlacementPreview.StartPlacement(data, free:true)`）。刻意**不自动摆放** —— 玩家可能正拖着别的家具，突然手里多出半透明物件会打断操作；Esc 取消会把奖励塞回队列，不会丢。
+- **音频资源（已决议）**：不引入 `.wav`/`.mp3`，声音全部由 `InnSfxSynth` 运行时合成。理由是链路优先：本项目的美术（客人、乞丐、气泡）本就是运行时拼几何体的占位，声音照做同一条路，v0.3 就能听到「有反馈」；同时避免二进制资源进 git、也避开不同机器导入压缩设置不一致。代价是质感上限低 —— 换取素材时只改 `InnAudio.ClipFor`，其余代码不动。
+- **台词优先级（已落地）**：`InnDialogue` 的池子优先，`GuestData.complaintLine` 退为「新客型还没写台词」时的兜底。这样内置三种客型每局听到的抱怨都不一样；新增客型时只要在 `InnDialogue` 加一组即可，忘了加也不会变哑巴（落到通用池）。
 - **单例解耦（P1）**：玩法层对 `UIManager.Instance` 的依赖已由 `InputModeVariable`(SO) 解耦；`PlayerWallet.Instance` 是主动保留的运行时状态单例。`InnDirector` 与玩法层通信仍建议走事件/SO，避免单例依赖扩散。

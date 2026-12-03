@@ -55,4 +55,14 @@ public class InnConfig : ScriptableObject
     [Header("需求")]
     [Tooltip("静修要求家具距入口的最小格数，tuning 标 [PLACEHOLDER]")]
     public int quietDistance = 4;
+
+    [Header("声音")]
+    [Tooltip("音效音量（0–1）。银两 / 开门 / 抱怨 / 委托 / 更鼓共用这个值")]
+    [Range(0f, 1f)]
+    public float sfxVolume = 0.85f;
+    [Tooltip("背景乐音量（0–1）。默认压得比音效低一截，别盖住铜钱和抱怨")]
+    [Range(0f, 1f)]
+    public float bgmVolume = 0.28f;
+    [Tooltip("开局是否放背景乐。关闭后仍可听到音效，M 键静音对两者都生效")]
+    public bool playBgm = true;
 }

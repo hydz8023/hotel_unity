@@ -31,3 +31,6 @@ MonoBehaviour:
   rivalDailyGrowth: 1.2
   rivalStealBase: 0.06
   rivalStealPerPoint: 0.004
+  sfxVolume: 0.85
+  bgmVolume: 0.28
+  playBgm: 1

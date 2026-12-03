@@ -16,10 +16,16 @@ public class Guest : MonoBehaviour
 
     private const float CheckInterval = 0.4f;   // 等待中重新判定需求的间隔，让"玩家临时补家具"能救回客人
 
+    /// <summary>站定后先打招呼的时长。太短读不到，太长会推迟"我缺什么"这个关键信息的出现。</summary>
+    private const float GreetingSeconds = 1.4f;
+
     /// <summary>气泡状态色：满足=绿、缺件=红、床位满=橙。日结里也是同一套语义。</summary>
     private static readonly Color BubbleOkColor = new Color(0.55f, 0.95f, 0.62f);
     private static readonly Color BubbleMissingColor = new Color(1f, 0.55f, 0.45f);
     private static readonly Color BubbleBedFullColor = new Color(1f, 0.78f, 0.38f);
+
+    /// <summary>招呼语用偏中性的米色，不能和上面三色撞 —— 撞了玩家会以为"米色"是第四种状态。</summary>
+    private static readonly Color BubbleGreetingColor = new Color(0.90f, 0.86f, 0.74f);
 
     /// <summary>同屏多位客人排队时轮流抬高气泡，否则全叠在门口同一点上。</summary>
     private static int bubbleSlotCursor;
@@ -38,6 +44,7 @@ public class Guest : MonoBehaviour
     private float finishElapsed;
     private float finishDuration;
     private float finishRise;
+    private float greetingUntil;
     private Vector3 finishStart;
     private State state;
     private Renderer[] renderers;
@@ -74,6 +81,9 @@ public class Guest : MonoBehaviour
         BuildVisual();
         BuildBubble();
         state = State.Walking;
+
+        // 门轴声跟着"谁进来了"走：玩家不用抬头看也知道又来一位客
+        InnAudio.Play(InnSfx.Door);
     }
 
     private void Update()
@@ -110,8 +120,26 @@ public class Guest : MonoBehaviour
         {
             state = State.Waiting;
             nextCheckTime = 0f;
-            RefreshBubble();   // 站定了才冒气泡：走路时冒会跟客人一起飘，反而看不清
+            // 站定了才冒气泡：走路时冒会跟客人一起飘，反而看不清
+            ShowGreeting();
         }
+    }
+
+    /// <summary>
+    /// 先让客人开口，再谈需求。一见面就写「缺少屏风」等于把人当成提示牌，
+    /// 而这一句招呼是玩家判断"来的是文人还是侠客"最自然的入口。
+    /// </summary>
+    private void ShowGreeting()
+    {
+        greetingUntil = Time.time + GreetingSeconds;
+
+        if (bubble == null)
+        {
+            return;
+        }
+
+        string typeId = Data != null ? Data.guestTypeId : null;
+        bubble.SetContent(BubbleHeadline(), InnDialogue.Greeting(typeId), BubbleGreetingColor);
     }
 
     private void UpdateWaiting()
@@ -163,17 +191,23 @@ public class Guest : MonoBehaviour
     private void Leave()
     {
         string reason = director != null ? director.DescribeMissing(Data) : "需求未满足";
+        bool bedFull = reason == InnDirector.BedFullReason;
+
         if (director != null)
         {
             director.OnGuestLeft(this, reason);
         }
 
+        InnAudio.Play(InnSfx.Bad);
+
         if (bubble != null)
         {
-            // 抱怨台词优先：日结里的「文人:缺少屏风」是给复盘看的，这句是给玩家当场看的
-            string line = Data != null && !string.IsNullOrEmpty(Data.complaintLine)
-                ? Data.complaintLine
-                : reason;
+            // 抱怨台词按「客型 + 是不是没床」挑，同一处失败也有四五种说法才会被读完；
+            // 落不到池子时（新加客型还没写台词）退回 GuestData.complaintLine，再退回原因本身
+            string line = InnDialogue.Complaint(
+                Data != null ? Data.guestTypeId : null,
+                bedFull,
+                Data != null ? Data.complaintLine : null);
             bubble.ShowComplaint(line, BubbleMissingColor);
         }
 
@@ -188,6 +222,12 @@ public class Guest : MonoBehaviour
     private void RefreshBubble()
     {
         if (bubble == null || Data == null)
+        {
+            return;
+        }
+
+        // 招呼还没说完就别抢话：这里盖掉会把「客人开口」这一层完全抹掉，等于白做
+        if (Time.time < greetingUntil)
         {
             return;
         }

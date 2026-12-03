@@ -28,6 +28,8 @@ public class RumorBeggar : MonoBehaviour
     private GuestBubble bubble;
     private BoxCollider clickCollider;
     private float nextBubbleRefresh;
+    private int shownUnread = int.MinValue;
+    private string shownLine = string.Empty;
 
     private void Start()
     {
@@ -128,8 +130,17 @@ public class RumorBeggar : MonoBehaviour
         }
 
         int unread = RumorBook.UnreadCount;
-        string detail = unread > 0 ? $"点我问风闻 · 新到 {unread} 条" : "点我问风闻";
-        bubble.SetContent("老乞丐", detail, unread > 0 ? UnreadColor : AllReadColor);
+
+        // 台词只在未读数变化时重挑一次：这个方法每 0.5 秒跑一次，
+        // 每次都随机的话气泡里的字会一直闪，比固定一句更糟
+        if (unread != shownUnread)
+        {
+            shownUnread = unread;
+            shownLine = InnDialogue.BeggarLine(unread);
+        }
+
+        // 未读条数必须留在句子里：那是玩家"该去问一句"的唯一提示，不能为了语气把它省掉
+        bubble.SetContent("老乞丐", shownLine, unread > 0 ? UnreadColor : AllReadColor);
     }
 
     private void HandleClick()
