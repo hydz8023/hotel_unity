@@ -46,7 +46,7 @@
 玩家点客人 ─┐
 店小二走过来 ├─→ InnDirector.TryServeGuest(guest, source, out income)
 无跑堂兜底 ─┘        ├─ NeedMatcher.Matches   （需求判定，唯一真源）
-                     ├─ BedLedger.TryOccupy   （铺位抢占，唯一真源）
+                     ├─ InnRoomLedger.TryOccupy（房间抢占，唯一真源）
                      └─ OnGuestServed         （银两 + 声誉 + 委托进度）
 ```
 

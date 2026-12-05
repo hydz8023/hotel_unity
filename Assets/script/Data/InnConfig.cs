@@ -72,6 +72,16 @@ public class InnConfig : ScriptableObject
     [Tooltip("开局是否已经雇了厨子。关闭后厨房不自动出菜，只能按 K 手动做")]
     public bool cookOnDutyAtStart = true;
 
+    [Header("客房标签（第 12 周）")]
+    [Tooltip("掌柜在岗时，客人住上挂牌标签房的溢价（两）。这是「雇掌柜」的直接回报")]
+    public int roomTagFeeBonus = 4;
+    [Tooltip("住上想要的标签房时加的满意度")]
+    public float roomTagMatchGain = 2f;
+    [Tooltip("想要标签房却只住到普通房时扣的满意度（没掌柜时才会发生）")]
+    public float roomTagMismatchPenalty = 5f;
+    [Tooltip("开局是否已经雇了掌柜。关闭后客人先到先住、住不合心意掉满意度，标签房也卖不出溢价")]
+    public bool stewardOnDutyAtStart = false;
+
     [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]
     [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
     public bool waiterOnDutyAtStart = true;

@@ -34,7 +34,7 @@
 | **分流**：`InnRival.TakeGuests(本镇客流, 玩家声誉)` → 至少留 1 位，小数进 carry | `InnRival.TakeGuests` |
 | 声誉：接待 +1.5、差评/罚款 −3、闹事 −5，clamp 0–100；对街每天 +1.2 | `InnReputation` / `InnDirector.OnGuestServed` / `OnGuestLeft` |
 | 走位 1.2s（不扣耐心）→ 每 0.4s 判一次需求 → 满足且有空铺位即入住 | `Guest.UpdateWalking` / `UpdateWaiting` |
-| **接待 = 判需求 + 抢铺位**，两步都过才收钱；铺位按"判定时刻"先到先得，当日不释放 | `InnDirector.TryServeGuest` + `BedLedger` |
+| **接待 = 判分房 + 抢房间**，两步都过才收钱；房间按"判定时刻"先到先得，当日不释放 | `InnDirector.TryServeGuest` + `InnRoomLayout.Plan` + `InnRoomLedger` |
 | 铺位总数 = 床数 × `bedCapacityPerDay` | `InnDirector.GetSnapshot`（`NeedMatcher.CountTag` 计床） |
 | 客人需要床；文人另需屏风且距入口 ≥4 格；侠客另需兵器架 | `NeedMatcher.Matches` |
 | 收入 = 房费基准 × 倍率（四舍五入）+ 餐饮 8（需灶台 **且** 桌椅） | `NeedMatcher.CalculateIncome` |

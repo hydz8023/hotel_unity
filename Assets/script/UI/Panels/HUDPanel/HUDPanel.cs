@@ -226,8 +226,8 @@ public class HUDPanel : HUDPanelBase
     }
 
     /// <summary>
-    /// 「｜床位 2/5｜声誉 56」：接客上限摆出来，玩家才知道床位满了该买床（或扩地放床）；
-    /// 声誉摆出来，才有"为什么今天又少来一位客人"的解释。
+    /// 「｜客房 2/5（挂 1）｜声誉 56」：接客上限摆出来，玩家才知道房间满了该买床（或扩地放床）；
+    /// 挂牌数摆出来，玩家才知道标签房有没有真的挂上；声誉摆出来，才有"为什么今天又少来一位客人"的解释。
     /// </summary>
     private static string StatSuffix()
     {
@@ -237,9 +237,12 @@ public class HUDPanel : HUDPanelBase
             return string.Empty;
         }
 
-        return $"｜床位 {director.BedsUsed}/{director.BedsTotal}｜声誉 {director.ReputationRounded}"
-               + $"｜小二 {InnWaiter.StatusText}"
-               + KitchenSuffix(director);
+        string steward = InnSteward.HasSteward ? "｜掌柜 在" : string.Empty;
+        return $"｜客房 {director.BedsUsed}/{director.BedsTotal}（挂 {director.TaggedRooms}）" +
+               $"｜声誉 {director.ReputationRounded}" +
+               $"｜小二 {InnWaiter.StatusText}" +
+               steward +
+               KitchenSuffix(director);
     }
 
     /// <summary>

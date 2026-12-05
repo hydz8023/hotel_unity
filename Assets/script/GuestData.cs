@@ -10,7 +10,10 @@ public enum GuestFailBehavior
 
 /// <summary>
 /// 客人类型配置（纯数据，无场景态）。
-/// 需求判定见 NeedMatcher：所有客人都需要床，requiredTag 是床之外的必要条件。
+///
+/// 第 12 周起，「客人要什么」从「店里有没有某件家具」升级成「有没有一间挂了这个标签的房」：
+/// <see cref="desiredRoomTag"/> 是愿望，能不能满足由 <see cref="InnRoomLayout.Plan"/> 判
+/// （房间 = 床 + 周围家具，标签 = 家具组合检测 + 玩家挂牌）。
 /// </summary>
 [CreateAssetMenu(fileName = "New Guest", menuName = "客栈/客人数据")]
 public class GuestData : ScriptableObject
@@ -31,12 +34,10 @@ public class GuestData : ScriptableObject
     [Tooltip("是否会在有灶台+桌椅时点餐，产生餐饮收入")]
     public bool wantsMeal = true;
 
-    [Header("需求")]
-    [Tooltip("床之外的必要标签；设为 Lodging 表示只要床（通衢）")]
-    public FurnitureTag requiredTag = FurnitureTag.Lodging;
-    [Tooltip("requiredTag 对应家具到入口的最小曼哈顿距离（格）；0 表示不限")]
-    public int minDistanceToEntry;
-    [Tooltip("HUD 上显示的需求描述")]
+    [Header("需求（第 12 周：房间标签）")]
+    [Tooltip("想要的房间标签。None = 通衢（有床就行）。房间能不能满足由家具组合 + 挂牌决定")]
+    public RoomTag desiredRoomTag = RoomTag.None;
+    [Tooltip("HUD 上显示的需求描述（建议写成「静修：屏风 + 远离入口」这种，玩家才知道要摆什么）")]
     public string requirementHint;
 
     [Header("耐心与失败")]

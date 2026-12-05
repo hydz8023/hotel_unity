@@ -675,6 +675,14 @@ public class FurniturePlacer : MonoBehaviour
             }
         }
         
+        // 客房挂牌跟着布局一起落盘（第 12 周）：房间 key 是床的占地格，
+        // 所以必须先按最新布置重建一次房间，否则会导出上一帧的旧格子。
+        InnDirector director = InnDirector.Instance;
+        if (director != null)
+        {
+            layout.rooms = InnRoomBook.Export(director.RebuildRooms());
+        }
+
         LayoutSaver.SaveLayout(layout);
     }
     
@@ -738,6 +746,14 @@ public class FurniturePlacer : MonoBehaviour
 
         // 全部放完再一次性重建，避免逐件 OccupyCells 与列表不同步
         RebuildGridOccupancy();
+
+        // 客房挂牌（第 12 周）：旧存档没有 rooms 字段 → 空表，等于没挂牌
+        InnRoomBook.Import(layout.rooms);
+        InnDirector director = InnDirector.Instance;
+        if (director != null)
+        {
+            director.InvalidateSnapshot();
+        }
 
         // 读档是一次「整盘替换」，之前的撤销记录对不上现在的布局，直接丢掉
         history.Clear();

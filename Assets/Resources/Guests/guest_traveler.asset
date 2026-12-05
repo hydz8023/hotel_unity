@@ -18,8 +18,7 @@ MonoBehaviour:
   complaintLine: "\u8FDE\u5F20\u5E8A\u90FD\u6CA1\u6709\uFF0C\u96BE\u9053\u7761\u8857\u4E0A\u53BB\uFF1F"
   roomFeeMultiplier: 1
   wantsMeal: 1
-  requiredTag: 0
-  minDistanceToEntry: 0
+  desiredRoomTag: 0
   requirementHint: "\u901A\u8862\uFF1A\u4EFB\u610F\u6709\u5E8A\u7684\u623F\u95F4"
   patienceSeconds: 30
   failBehavior: 0

@@ -6,7 +6,7 @@ using UnityEngine.AI;
 /// 店小二（第 9 周：先只做这一个岗位）。
 ///
 /// **职责边界**：跑堂只替代「谁去把客人领进屋」这一步。需求满足与否、铺位够不够，
-/// 仍然只有 InnDirector.TryServeGuest 一个入口 —— 它内部走 NeedMatcher + BedLedger。
+/// 仍然只有 InnDirector.TryServeGuest 一个入口 —— 它内部走 InnRoomLayout.Plan + 客房账本。
 /// 跑堂类里没有任何 providesTags / 床位判断，这是刻意的：一旦跑堂自己判一次需求，
 /// 就会和玩家手动接待走出两套结论，日结归因立刻对不上。
 ///

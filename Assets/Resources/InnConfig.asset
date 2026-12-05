@@ -31,6 +31,10 @@ MonoBehaviour:
   outOfStockPenalty: 3
   ingredientBuyBatch: 5
   cookOnDutyAtStart: 1
+  roomTagFeeBonus: 4
+  roomTagMatchGain: 2
+  roomTagMismatchPenalty: 5
+  stewardOnDutyAtStart: 0
   bedCapacityPerDay: 1
   waiterOnDutyAtStart: 1
   waiterSpeed: 2.2

@@ -29,6 +29,10 @@ public struct InnHudState
     public string kitchenText;// 「厨房 2 单（红烧肉 8s）」/「厨房空闲」
     public bool hasCook;      // 有没有雇厨子（决定厨房会不会自己转）
     public bool outOfStock;   // 今天出过缺料（HUD 用红色提示玩家补货）
+
+    // ── 第 12 周：客房标签 ──
+    public int taggedRooms;   // 挂了牌的房间数（对外出售标签的）
+    public bool stewardOnDuty;// 掌柜在不在岗（分房精挑 + 标签溢价）
 }
 
 /// <summary>
@@ -67,6 +71,13 @@ public struct InnDayReport
     public int outOfStock;           // 当天因为缺料没吃上饭的人数
     public int menuCount;            // 当天在售菜数
     public int kitchenFlushed;       // 打烊时还压在厨房、被强制出掉的单数
+
+    // ── 第 12 周：客房标签（同样不进 CSV）──
+    public int roomsTagged;          // 当天挂了牌的房间数
+    public int roomTagMatched;       // 客人要标签房、并且真住上了的位数
+    public int roomTagMissed;        // 客人要标签房、只住到普通房（或没房）的位数
+    public int roomTagPremium;       // 标签溢价合计（两）
+    public bool stewardOnDuty;       // 当天有没有掌柜
 }
 
 /// <summary>
@@ -100,13 +111,14 @@ public class InnDirector : MonoBehaviour
 
     private const float SnapshotLifetime = 0.25f;
 
-    /// <summary>床位已满时的流失原因文案（HUD 与日结共用）。</summary>
-    public const string BedFullReason = "床位已满";
+    /// <summary>房间已满时的流失原因文案（HUD 与日结共用）。口径唯一来源是 InnRoomLayout。</summary>
+    public const string BedFullReason = InnRoomLayout.FullReason;
 
     private readonly List<Guest> activeGuests = new List<Guest>();
     private readonly List<PlacedFurnitureInfo> snapshot = new List<PlacedFurnitureInfo>();
     private readonly Dictionary<string, int> lostByReason = new Dictionary<string, int>();
-    private readonly BedLedger beds = new BedLedger();
+    private readonly InnRoomLedger roomLedger = new InnRoomLedger();
+    private readonly List<RoomInfo> rooms = new List<RoomInfo>();
     private static readonly FurnitureTag[] EmptyTags = new FurnitureTag[0];
 
     // ── 第 11 周：菜单、食材、厨房（都是纯 C#，可脱场景自检）──
@@ -117,6 +129,9 @@ public class InnDirector : MonoBehaviour
     private int dishesSoldToday;
     private int outOfStockToday;
     private int kitchenFlushedToday;
+    private int roomTagMatchedToday;
+    private int roomTagMissedToday;
+    private int roomTagPremiumToday;
 
     private InnReputation reputation = new InnReputation();
     private InnRival rival;
@@ -185,14 +200,79 @@ public class InnDirector : MonoBehaviour
     /// <summary>网格系统。跑堂用来取入口位置，取不到就退回原地待命。</summary>
     public GridSystem Grid => gridSystem;
 
-    /// <summary>今日已占用铺位。</summary>
-    public int BedsUsed => beds.Used;
+    /// <summary>今日已占用房间数。读之前先保证房间是最新的（面板/存档都可能随时来问）。</summary>
+    public int BedsUsed
+    {
+        get
+        {
+            GetSnapshot();
+            return roomLedger.Used;
+        }
+    }
 
-    /// <summary>今日总铺位（0 表示还没有床）。</summary>
-    public int BedsTotal => beds.Capacity;
+    /// <summary>今日房间总数（0 表示还没有床）。</summary>
+    public int BedsTotal
+    {
+        get
+        {
+            GetSnapshot();
+            return roomLedger.Capacity;
+        }
+    }
 
-    /// <summary>今日剩余铺位。</summary>
-    public int BedsFree => beds.Free;
+    /// <summary>今日剩余空房数。</summary>
+    public int BedsFree
+    {
+        get
+        {
+            GetSnapshot();
+            return roomLedger.Free;
+        }
+    }
+
+    // ── 第 12 周：客房与挂牌 ──
+    /// <summary>
+    /// 当前房间列表（按床的格子坐标排序）。
+    /// 访问时保证快照不过期 —— 否则摆完床不开客人，HUD 会一直显示 0 间房。
+    /// </summary>
+    public IReadOnlyList<RoomInfo> Rooms
+    {
+        get
+        {
+            GetSnapshot();
+            return rooms;
+        }
+    }
+
+    /// <summary>挂了牌的房间数（对外出售标签的）。</summary>
+    public int TaggedRooms
+    {
+        get
+        {
+            GetSnapshot();
+            return InnRoomLayout.CountTagged(rooms);
+        }
+    }
+
+    /// <summary>客房账本（面板要显示哪间已入住）。只读使用，占房仍然只走 TryServeGuest。</summary>
+    public InnRoomLedger RoomLedger => roomLedger;
+
+    /// <summary>
+    /// 让布置快照立刻失效。挂牌/摘牌后必须调它：
+    /// 否则面板点了「挂牌」，房间里 effective 还是 0.25 秒前的旧值，玩家会以为没生效。
+    /// </summary>
+    public void InvalidateSnapshot()
+    {
+        snapshotValidUntil = 0f;
+    }
+
+    /// <summary>强制重建布置快照并返回最新房间列表（存档前、打开面板时用）。</summary>
+    public IReadOnlyList<RoomInfo> RebuildRooms()
+    {
+        InvalidateSnapshot();
+        GetSnapshot();
+        return rooms;
+    }
 
     // ── 第 11 周：菜单 / 食材 / 厨房 ──
     public InnInventory Inventory => inventory;
@@ -347,7 +427,7 @@ public class InnDirector : MonoBehaviour
         lostToday = 0;
         dayStartedAt = Time.time;
         lostByReason.Clear();
-        beds.ResetUsage();   // 新的一天：所有铺位空出来（一份床每天只接一位客人）
+        roomLedger.ResetUsage();   // 新的一天：所有客房空出来（一间房每天只接一位客人）
 
         // ── 第 11 周：开门前先备料 ──
         // 库存上限跟着橱柜走（每件 +8），所以先按当前布置同步一次容量，再进货
@@ -405,6 +485,9 @@ public class InnDirector : MonoBehaviour
         dishesSoldToday = 0;
         outOfStockToday = 0;
         kitchenFlushedToday = 0;
+        roomTagMatchedToday = 0;
+        roomTagMissedToday = 0;
+        roomTagPremiumToday = 0;
 
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         SyncInventoryCapacity(placed);
@@ -712,6 +795,25 @@ public class InnDirector : MonoBehaviour
 
         sb.Append($"\n食材支出 {ingredientCostToday} 两｜库存 {inventory.Describe()}");
 
+        // 客房标签（第 12 周）：先报「有几间、挂了几间」，再报今天的匹配结果。
+        // 不写这两行，玩家看不出「挂牌 + 雇掌柜」到底换来了什么。
+        sb.Append($"\n客房 {rooms.Count} 间（挂牌 {InnRoomLayout.CountTagged(rooms)}）：{InnRoomLayout.DescribeTags(rooms)}");
+        if (roomTagMatchedToday > 0 || roomTagPremiumToday > 0)
+        {
+            sb.Append($"\n标签房匹配 {roomTagMatchedToday} 位，溢价 +{roomTagPremiumToday} 两");
+        }
+
+        if (roomTagMissedToday > 0)
+        {
+            // 只有「没掌柜」才会走到这里：有掌柜时没有对应房，客人直接走（记在流失归因里）
+            float penalty = config != null ? Mathf.Max(0f, config.roomTagMismatchPenalty) : 0f;
+            sb.Append($"\n有 {roomTagMissedToday} 位没住上想要的房（将就住下，满意度 −{penalty:0}；按 P 雇掌柜可避免）");
+        }
+
+        sb.Append(InnSteward.HasSteward
+            ? "\n掌柜在岗：按房间标签分房，标签房收溢价"
+            : "\n掌柜未雇：客人先到先住（按 P 雇一个，标签房才卖得出价钱）");
+
         return sb.ToString();
     }
 
@@ -741,8 +843,13 @@ public class InnDirector : MonoBehaviour
             layoutSignature = BuildLayoutSignature(placed),
             lostBreakdown = BuildLostBreakdown(),
             seconds = Mathf.Max(0f, Time.time - dayStartedAt),
-            bedsUsed = beds.Used,
-            bedsTotal = beds.Capacity,
+            bedsUsed = roomLedger.Used,
+            bedsTotal = roomLedger.Capacity,
+            roomsTagged = InnRoomLayout.CountTagged(rooms),
+            roomTagMatched = roomTagMatchedToday,
+            roomTagMissed = roomTagMissedToday,
+            roomTagPremium = roomTagPremiumToday,
+            stewardOnDuty = InnSteward.HasSteward,
             townFlow = townFlowToday,
             rivalStolen = stolenToday,
             reputation = reputation.Rounded,
@@ -967,7 +1074,7 @@ public class InnDirector : MonoBehaviour
         ShowToast($"{data.displayName} 走了：{reason}（{detail}）", 6f);
     }
 
-    // ── 布置判定（NeedMatcher 的唯一入口）────────────────
+    // ── 布置判定（分房 + 收入的唯一入口）────────────────
 
     /// <summary>
     /// 尝试接待一位客人：需求满足 **且** 还有空铺位才成立，成立后立刻占用铺位并结算收入。
@@ -1000,18 +1107,20 @@ public class InnDirector : MonoBehaviour
         }
 
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
-        if (!NeedMatcher.Matches(guest.Data, placed))
+        RoomDecision decision = PlanRoom(guest.Data);
+        if (!decision.canServe)
         {
-            return false;
+            return false;   // 缺对应标签的房，或者房间已满：这一位接不了
         }
 
-        if (!beds.TryOccupy())
+        if (!roomLedger.TryOccupy(rooms[decision.roomIndex].key))
         {
-            return false;   // 需求满足但没有空床：这一位接不了
+            return false;   // 抢房失败（同一帧被别人先占）：退回等待
         }
 
         int baseIncome = 0;
-        string mealNote = null;
+        string roomNote = null;   // 分房结果（标签房溢价 / 没住上想要的房）
+        string mealNote = null;   // 点餐结果（下单 / 缺料）
         if (config != null)
         {
             // 房费当场收；餐饮改成「下单 → 厨房做 → 出锅才入账」（第 11 周）。
@@ -1021,6 +1130,27 @@ public class InnDirector : MonoBehaviour
                 out int roomPart, out _);
 
             baseIncome = roomPart;
+
+            // 第 12 周：标签房溢价。只有掌柜在岗才收得到 —— 分房是他的活，
+            // 没人分房时客人只是「先到先住」，卖不出标签的价钱。
+            if (decision.matched && guest.Data.desiredRoomTag != RoomTag.None && InnSteward.HasSteward)
+            {
+                int premium = Mathf.Max(0, config.roomTagFeeBonus);
+                baseIncome += premium;
+                roomTagPremiumToday += premium;
+                roomTagMatchedToday++;
+                satisfaction = Mathf.Clamp(satisfaction + Mathf.Max(0f, config.roomTagMatchGain), 0f, 100f);
+                roomNote = $"，{RoomTagInfo.DisplayName(guest.Data.desiredRoomTag)}房 +{premium}";
+            }
+            else if (guest.Data.desiredRoomTag != RoomTag.None && !decision.matched)
+            {
+                // 想要标签房却只住到普通房：人住下了，但住得不合心意。
+                // 这是「摆错家具」的明确惩罚（有掌柜时更狠：客人直接走，根本不会进到这里）
+                roomTagMissedToday++;
+                satisfaction = Mathf.Clamp(
+                    satisfaction - Mathf.Max(0f, config.roomTagMismatchPenalty), 0f, 100f);
+                roomNote = $"，没住上{RoomTagInfo.DisplayName(guest.Data.desiredRoomTag)}房";
+            }
 
             if (guest.Data.wantsMeal && NeedMatcher.GetsMeal(guest.Data, placed))
             {
@@ -1051,7 +1181,8 @@ public class InnDirector : MonoBehaviour
 
         income = baseIncome + tip;
 
-        OnGuestServed(guest, income, source, mealNote);
+        // 两段提示都要留下：分房结果 + 点餐结果，不能互相覆盖
+        OnGuestServed(guest, income, source, (roomNote ?? string.Empty) + (mealNote ?? string.Empty));
 
         // 通知客人收尾。跑堂是「外部」接的人，客人自己的状态机不知道，
         // 不回调的话它下一帧还会判定成"还在等"，超时兜底时会再收一次钱
@@ -1084,12 +1215,12 @@ public class InnDirector : MonoBehaviour
     private readonly List<Guest> readyCache = new List<Guest>();
 
     /// <summary>
-    /// 需求是否满足（只读查询，**不占铺位**）。真正接待走 <see cref="TryServeGuest"/>。
-    /// 床位已满时同样返回 false：从玩家视角就是"这位客人接不了"。
+    /// 需求是否满足（只读查询，**不占房**）。真正接待走 <see cref="TryServeGuest"/>。
+    /// 房间全满时同样返回 false：从玩家视角就是"这位客人接不了"。
     /// </summary>
     public bool IsSatisfied(GuestData data)
     {
-        return NeedMatcher.Matches(data, GetSnapshot()) && !beds.IsFull;
+        return PlanRoom(data).canServe;
     }
 
     /// <summary>
@@ -1163,17 +1294,31 @@ public class InnDirector : MonoBehaviour
     }
 
     /// <summary>
-    /// 未满足的原因文案（"没有床"/"缺少屏风"/"屏风离入口太近"/"床位已满"）。
-    /// 布置本身满足但铺位用完时，返回"床位已满"，日结归因能看到这一类流失。
+    /// 未满足的原因文案（"没有床"/"没有静修房"/"床位已满"）。
+    /// 第 12 周起口径统一在 <see cref="InnRoomLayout.Plan"/>：
+    /// 缺什么房、房满没满，都由分房结论给，不再各写一套。
     /// </summary>
     public string DescribeMissing(GuestData data)
     {
-        string missing = NeedMatcher.DescribeMissing(data, GetSnapshot());
-        return missing == NeedMatcher.SatisfiedText && beds.IsFull ? BedFullReason : missing;
+        RoomDecision decision = PlanRoom(data);
+        return decision.canServe ? NeedMatcher.SatisfiedText : decision.reason;
     }
 
     /// <summary>
-    /// 组装"已放置家具 → 标签 + 到入口曼哈顿距离"的快照，短时缓存避免每帧重建。
+    /// 分房结论（唯一入口）：房间来自布置快照，占用来自客房账本，
+    /// 精挑与否来自掌柜在不在岗。IsSatisfied / TryServeGuest / DescribeMissing 都走这里。
+    /// </summary>
+    public RoomDecision PlanRoom(GuestData data)
+    {
+        GetSnapshot();   // 顺手把 rooms / roomLedger 更新到最新
+        RoomTag wish = data != null ? data.desiredRoomTag : RoomTag.None;
+        return InnRoomLayout.Plan(rooms, roomLedger, wish, InnSteward.HasSteward);
+    }
+
+    /// <summary>
+    /// 组装"已放置家具 → 标签 + 占地格 + 到入口距离"的快照，短时缓存避免每帧重建。
+    /// 房间与客房账本跟着快照一起刷新（<see cref="SnapshotLifetime"/> 内复用），
+    /// 所以拖动家具时 HUD/气泡最多晚 0.25 秒才反应。
     /// </summary>
     private IReadOnlyList<PlacedFurnitureInfo> GetSnapshot()
     {
@@ -1207,24 +1352,48 @@ public class InnDirector : MonoBehaviour
                     continue;   // 纯装饰家具不参与玩法判定
                 }
 
-                int distance = gridSystem.GetDistanceToEntry(go.transform.position);
                 FurnitureData data = item.furnitureData;
+                int distance = gridSystem.GetDistanceToEntry(go.transform.position);
+                Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, go.transform.eulerAngles.y);
+                GetCellRect(go.transform.position, footprint, out int cellX, out int cellZ);
+
                 snapshot.Add(new PlacedFurnitureInfo(
                     tags,
                     distance,
                     data.diningSeats,
                     data.roomFeeBonus,
-                    data.mealBonus));
+                    data.mealBonus,
+                    cellX,
+                    cellZ,
+                    footprint.x,
+                    footprint.y));
             }
         }
 
-        // 接待能力跟着布置走：一张床每天只接一位客人，所以总铺位 = 床数 × 每床接待数
-        int bedsPlaced = NeedMatcher.CountTag(snapshot, FurnitureTag.Lodging);
-        int perBed = config != null ? Mathf.Max(1, config.bedCapacityPerDay) : 1;
-        beds.Configure(bedsPlaced * perBed);
+        // 房间跟着布置走：一张床 = 一间房（一间房每天只接一位客人）
+        int quietDistance = config != null ? Mathf.Max(1, config.quietDistance) : 4;
+        rooms.Clear();
+        rooms.AddRange(InnRoomLayout.Build(snapshot, quietDistance, InnRoomBook.Entries));
+        roomLedger.Configure(rooms);   // 顺手清掉已拆掉的房间占用
 
         snapshotValidUntil = Time.time + SnapshotLifetime;
         return snapshot;
+    }
+
+    /// <summary>世界坐标 → 占地格左下角（与 GridSystem.GetOccupiedCells 同一套换算）。</summary>
+    private void GetCellRect(Vector3 worldPos, Vector2Int footprint, out int cellX, out int cellZ)
+    {
+        Vector2Int[] cells = gridSystem.GetOccupiedCells(worldPos, footprint);
+        int minX = int.MaxValue;
+        int minZ = int.MaxValue;
+        for (int i = 0; i < cells.Length; i++)
+        {
+            if (cells[i].x < minX) minX = cells[i].x;
+            if (cells[i].y < minZ) minZ = cells[i].y;
+        }
+
+        cellX = cells.Length > 0 ? minX : 0;
+        cellZ = cells.Length > 0 ? minZ : 0;
     }
 
     private static FurnitureTag[] ToTagArray(List<FurnitureTag> tags)
@@ -1245,8 +1414,10 @@ public class InnDirector : MonoBehaviour
             silver = wallet != null ? wallet.Silver : 0,
             satisfaction = satisfaction,
             toast = Time.time < toastUntil ? toast : null,
-            bedsUsed = beds.Used,
-            bedsTotal = beds.Capacity,
+            bedsUsed = roomLedger.Used,
+            bedsTotal = roomLedger.Capacity,
+            taggedRooms = InnRoomLayout.CountTagged(rooms),
+            stewardOnDuty = InnSteward.HasSteward,
             reputation = reputation.Rounded,
             stolenToday = stolenToday,
             townFlow = townFlowToday,
@@ -1398,12 +1569,17 @@ public class InnDirector : MonoBehaviour
         dishesSoldToday = 0;
         outOfStockToday = 0;
         kitchenFlushedToday = 0;
+        roomTagMatchedToday = 0;
+        roomTagMissedToday = 0;
+        roomTagPremiumToday = 0;
         inventory.Reset();
         menu.ResetToDefault();
         kitchen.Clear();
         lostByReason.Clear();
-        beds.ResetUsage();
-        beds.Configure(0);
+        roomLedger.ResetUsage();
+        roomLedger.Configure(0);
+        rooms.Clear();
+        InnRoomBook.Clear();   // F8 是新开一局，布局都清了，挂牌也不该留
         snapshotValidUntil = 0f;
         toast = null;
         toastUntil = 0f;
@@ -1422,6 +1598,13 @@ public class InnDirector : MonoBehaviour
         if (cook != null)
         {
             cook.ResetForNewSession();
+        }
+
+        // 掌柜同理（默认未雇，新开一局要重新决定雇不雇）
+        InnSteward steward = InnSteward.Instance;
+        if (steward != null)
+        {
+            steward.ResetForNewSession();
         }
 
         StartCoroutine(DayLoop(sessionId));
@@ -1463,15 +1646,18 @@ public class InnDirector : MonoBehaviour
     {
         return new List<GuestData>
         {
-            MakeGuest("traveler", "普通旅人", 1.0f, 30f, FurnitureTag.Lodging, 0,
+            MakeGuest("traveler", "普通旅人", 1.0f, 30f, RoomTag.None,
                 "通衢：有床即可", GuestFailBehavior.BadReview, 8f,
                 GuestFaction.None, "连张床都没有，难道睡街上去？"),
-            MakeGuest("scholar", "文人", 1.3f, 20f, FurnitureTag.Quiet, 4,
+            MakeGuest("scholar", "文人", 1.3f, 20f, RoomTag.Quiet,
                 "静修：屏风 + 远离入口", GuestFailBehavior.LeaveWithPenalty, 10f,
                 GuestFaction.Orthodox, "无屏风遮隔，如何静得下心读书？"),
-            MakeGuest("swordsman", "侠客", 1.4f, 25f, FurnitureTag.Weapon, 0,
-                "兵器：兵器架", GuestFailBehavior.CauseTrouble, 12f,
-                GuestFaction.Guild, "连个兵器架都没有，还敢接镖师的生意？")
+            MakeGuest("swordsman", "侠客", 1.4f, 25f, RoomTag.Weapon,
+                "兵器：兵器架 + 地毯", GuestFailBehavior.CauseTrouble, 12f,
+                GuestFaction.Guild, "连个兵器架都没有，还敢接镖师的生意？"),
+            MakeGuest("merchant", "商贾", 1.5f, 22f, RoomTag.Elegant,
+                "雅室：花瓶 + 雕花床", GuestFailBehavior.BadReview, 10f,
+                GuestFaction.Guild, "这屋子粗陋得像柴房，谈生意岂不让人笑话？")
         };
     }
 
@@ -1480,8 +1666,7 @@ public class InnDirector : MonoBehaviour
         string displayName,
         float feeMultiplier,
         float patience,
-        FurnitureTag requiredTag,
-        int minDistance,
+        RoomTag desiredRoomTag,
         string hint,
         GuestFailBehavior failBehavior,
         float failSatisfactionPenalty,
@@ -1496,8 +1681,7 @@ public class InnDirector : MonoBehaviour
         data.complaintLine = complaintLine;
         data.roomFeeMultiplier = feeMultiplier;
         data.wantsMeal = true;
-        data.requiredTag = requiredTag;
-        data.minDistanceToEntry = minDistance;
+        data.desiredRoomTag = desiredRoomTag;
         data.requirementHint = hint;
         data.patienceSeconds = patience;
         data.failBehavior = failBehavior;

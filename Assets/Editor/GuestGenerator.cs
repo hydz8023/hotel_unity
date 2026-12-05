@@ -21,27 +21,33 @@ public static class GuestGenerator
 
         InnConfig config = EnsureConfig();
 
-        UpsertGuest("traveler", "普通旅人", 1.0f, 30f, FurnitureTag.Lodging, 0,
+        UpsertGuest("traveler", "普通旅人", 1.0f, 30f, RoomTag.None,
             "通衢：任意有床的房间",
             GuestFailBehavior.BadReview, 8f, 0, true,
             GuestFaction.None,
             "连张床都没有，难道睡街上去？");
 
-        UpsertGuest("scholar", "文人", 1.3f, 20f, FurnitureTag.Quiet, Mathf.Max(1, config.quietDistance),
-            "静修：屏风 + 远离入口",
+        UpsertGuest("scholar", "文人", 1.3f, 20f, RoomTag.Quiet,
+            $"静修：屏风 + 远离入口（≥{Mathf.Max(1, config.quietDistance)} 格）",
             GuestFailBehavior.LeaveWithPenalty, 10f, 10, true,
             GuestFaction.Orthodox,
             "无屏风遮隔，如何静得下心读书？");
 
-        UpsertGuest("swordsman", "侠客", 1.4f, 25f, FurnitureTag.Weapon, 0,
-            "兵器：兵器架",
+        UpsertGuest("swordsman", "侠客", 1.4f, 25f, RoomTag.Weapon,
+            "兵器：兵器架 + 地毯",
             GuestFailBehavior.CauseTrouble, 12f, 0, true,
             GuestFaction.Guild,
             "连个兵器架都没有，还敢接镖师的生意？");
 
+        UpsertGuest("merchant", "商贾", 1.5f, 22f, RoomTag.Elegant,
+            "雅室：花瓶 + 雕花床",
+            GuestFailBehavior.BadReview, 10f, 0, true,
+            GuestFaction.Guild,
+            "这屋子粗陋得像柴房，谈生意岂不让人笑话？");
+
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 3 类客人数据。");
+        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 4 类客人数据。");
     }
 
     private static InnConfig EnsureConfig()
@@ -63,8 +69,7 @@ public static class GuestGenerator
         string displayName,
         float feeMultiplier,
         float patience,
-        FurnitureTag requiredTag,
-        int minDistance,
+        RoomTag desiredRoomTag,
         string hint,
         GuestFailBehavior failBehavior,
         float failSatisfactionPenalty,
@@ -87,8 +92,7 @@ public static class GuestGenerator
         data.complaintLine = complaintLine;
         data.roomFeeMultiplier = feeMultiplier;
         data.wantsMeal = wantsMeal;
-        data.requiredTag = requiredTag;
-        data.minDistanceToEntry = minDistance;
+        data.desiredRoomTag = desiredRoomTag;
         data.requirementHint = hint;
         data.patienceSeconds = patience;
         data.failBehavior = failBehavior;

@@ -94,6 +94,11 @@ public static class InnFurnitureInfo
             parts.Add($"房费 +{data.roomFeeBonus}");
         }
 
+        if (data.providesTags != null && data.providesTags.Contains(FurnitureTag.Deluxe))
+        {
+            parts.Add("地字房");
+        }
+
         if (data.mealBonus > 0)
         {
             parts.Add($"备料 +{data.mealBonus}");
@@ -130,11 +135,15 @@ public static class InnFurnitureInfo
         switch (tag)
         {
             case FurnitureTag.Lodging: return "床位";
-            case FurnitureTag.Quiet: return "静修";
-            case FurnitureTag.Weapon: return "兵器";
+            case FurnitureTag.Quiet: return "静修房条件";
+            case FurnitureTag.Weapon: return "兵器房条件";
             case FurnitureTag.Kitchen: return "出菜";
             case FurnitureTag.Dining: return "";
             case FurnitureTag.Storage: return "备料";
+            // 第 12 周：这三件是房间标签的「另一半条件」，写清楚玩家才知道买地毯/花瓶干什么
+            case FurnitureTag.Rug: return "兵器房条件（配兵器架）";
+            case FurnitureTag.Decor: return "雅室条件（配雕花床）";
+            case FurnitureTag.Deluxe: return "雅室条件（配花瓶）";
             default: return tag.ToString();
         }
     }

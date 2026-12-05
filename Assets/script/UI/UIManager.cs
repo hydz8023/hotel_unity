@@ -355,6 +355,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(MenuPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(RoomPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(RoomPanel));
+        }
 
         if (go == null)
         {
@@ -464,6 +468,16 @@ public class UIManager : MonoBehaviour
 
         // 今日菜单（第 11 周）：整个面板由代码搭，没有预制体 —— 见 InstantiatePanel 的构造分支
         if (panelId == ResolvePanelId(typeof(MenuPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 客房挂牌（第 12 周）：同样是代码搭的面板
+        if (panelId == ResolvePanelId(typeof(RoomPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

@@ -19,43 +19,22 @@ public static class NeedMatcherSelfTest
         failures.Clear();
         passed = 0;
 
-        GuestData traveler = MakeGuest("traveler", 1.0f, FurnitureTag.Lodging, 0, true);
-        GuestData scholar = MakeGuest("scholar", 1.3f, FurnitureTag.Quiet, 4, true);
-        GuestData swordsman = MakeGuest("swordsman", 1.4f, FurnitureTag.Weapon, 0, true);
+        GuestData traveler = MakeGuest("traveler", 1.0f, RoomTag.None, true);
+        GuestData scholar = MakeGuest("scholar", 1.3f, RoomTag.Quiet, true);
 
         PlacedFurnitureInfo bed = Info(3, FurnitureTag.Lodging);
-        PlacedFurnitureInfo screenFar = Info(5, FurnitureTag.Quiet);
-        PlacedFurnitureInfo screenNear = Info(2, FurnitureTag.Quiet);
-        PlacedFurnitureInfo weapon = Info(2, FurnitureTag.Weapon);
         PlacedFurnitureInfo stove = Info(1, FurnitureTag.Kitchen);
         PlacedFurnitureInfo table = Info(1, FurnitureTag.Dining);
 
-        // 通衢：只要有床
-        Check("普通旅人 + 床 → 满足", NeedMatcher.Matches(traveler, L(bed)), true);
-        Check("普通旅人 + 只有屏风无床 → 不满足", NeedMatcher.Matches(traveler, L(screenFar)), false);
-        Check("空布置 → 不满足", NeedMatcher.Matches(traveler, L()), false);
-
-        // 静修：床 + 屏风且距入口 ≥ N
-        Check("文人 + 床 + 远处屏风(5≥4) → 满足", NeedMatcher.Matches(scholar, L(bed, screenFar)), true);
-        Check("文人 + 床 + 近处屏风(2<4) → 不满足", NeedMatcher.Matches(scholar, L(bed, screenNear)), false);
-        Check("文人 + 只有床 → 不满足", NeedMatcher.Matches(scholar, L(bed)), false);
-        Check("文人 + 屏风距入口刚好 4 → 满足(边界)",
-            NeedMatcher.Matches(scholar, L(bed, Info(4, FurnitureTag.Quiet))), true);
-
-        // 兵器：床 + 兵器架
-        Check("侠客 + 床 + 兵器架 → 满足", NeedMatcher.Matches(swordsman, L(bed, weapon)), true);
-        Check("侠客 + 只有床 → 不满足", NeedMatcher.Matches(swordsman, L(bed)), false);
-
-        // 一物多标签
-        Check("床同时带静修标签且距离够 → 文人满足",
-            NeedMatcher.Matches(scholar, L(Info(5, FurnitureTag.Lodging, FurnitureTag.Quiet))), true);
+        // 「客人要什么房」第 12 周起归 InnRoomLayout（房间标签 + 分房），
+        // 断言搬到 Tools/客栈/自检 客房与挂牌；这里只保留与房间无关的数值口径。
 
         // 收入
         Check("普通旅人 房费 10×1.0", NeedMatcher.CalculateIncome(traveler, L(bed), 10, 8), 10);
         Check("普通旅人 + 灶台桌椅 → 10+8", NeedMatcher.CalculateIncome(traveler, L(bed, stove, table), 10, 8), 18);
         Check("普通旅人 + 只有灶台无桌椅 → 10", NeedMatcher.CalculateIncome(traveler, L(bed, stove), 10, 8), 10);
         Check("文人不点餐 → 13", NeedMatcher.CalculateIncome(
-            MakeGuest("scholar_nomeal", 1.3f, FurnitureTag.Quiet, 4, false), L(bed, stove, table), 10, 8), 13);
+            MakeGuest("scholar_nomeal", 1.3f, RoomTag.Quiet, false), L(bed, stove, table), 10, 8), 13);
 
         // 餐位数（第 10 周）：桌椅从「有/没有」变成「有几桌」
         PlacedFurnitureInfo seat4 = Seat(4, FurnitureTag.Dining);
@@ -87,11 +66,7 @@ public static class NeedMatcherSelfTest
         Check("两张好床不叠加", NeedMatcher.BestRoomFeeBonus(L(bedPlus, bedPlus)), 8);
         Check("好床房费 10+8", NeedMatcher.CalculateIncome(traveler, L(bedPlus), 10, 8), 18);
 
-        // 缺失原因
-        Check("无床原因", NeedMatcher.DescribeMissing(traveler, L()), "没有床");
-        Check("缺屏风原因", NeedMatcher.DescribeMissing(scholar, L(bed)), "缺少屏风");
-        Check("屏风太近原因", NeedMatcher.DescribeMissing(scholar, L(bed, screenNear)),
-            "屏风离入口太近（需≥4格）");
+        // 缺失原因（"没有床"/"没有静修房"）由 InnRoomLayout.Plan 给，见客房自检
 
         // 床数统计：接待能力的来源
         Check("1 张床 → 1 个铺位基数", NeedMatcher.CountTag(L(bed), FurnitureTag.Lodging), 1);
@@ -100,31 +75,7 @@ public static class NeedMatcherSelfTest
         Check("装饰家具不计入床", NeedMatcher.CountTag(L(stove, table), FurnitureTag.Lodging), 0);
         Check("空布置床数为 0", NeedMatcher.CountTag(L(), FurnitureTag.Lodging), 0);
 
-        // 床位账本：一张床每天只接一位客人
-        BedLedger ledger = new BedLedger();
-        ledger.Configure(3);
-        Check("3 铺位空闲", ledger.Used, 0);
-        Check("连续占 3 个都成功",
-            (ledger.TryOccupy() ? 1 : 0) + (ledger.TryOccupy() ? 1 : 0) + (ledger.TryOccupy() ? 1 : 0), 3);
-        Check("第 4 位被拒（床位已满）", ledger.TryOccupy(), false);
-        Check("满员标记", ledger.IsFull, true);
-        Check("满员时剩余 0", ledger.Free, 0);
-        ledger.Release();
-        Check("释放后可再占一位", ledger.TryOccupy(), true);
-        ledger.ResetUsage();
-        Check("次日铺位清零", ledger.Used, 0);
-        Check("新一天不改变容量", ledger.Capacity, 3);
-        ledger.Configure(0);
-        Check("没有床就接不了客", ledger.TryOccupy(), false);
-
-        // 日中撤床：容量变小，已占用按容量截断（不返还已接待的名额）
-        ledger.ResetUsage();
-        ledger.Configure(2);
-        ledger.TryOccupy();
-        ledger.TryOccupy();
-        ledger.Configure(1);
-        Check("撤床后已占用截断到容量", ledger.Used, 1);
-        Check("撤床后立即满员", ledger.IsFull, true);
+        // 客房账本（第 12 周：按房间记账）的断言见 Tools/客栈/自检 客房与挂牌
 
         // 势力展示映射（v0.3 江湖客人）：只做展示，但脏数据不许把气泡刷成空白或崩掉
         Check("最大势力值在内", GuestFactionInfo.IsDefined(GuestFaction.Guild), true);
@@ -138,7 +89,6 @@ public static class NeedMatcherSelfTest
 
         UnityEngine.Object.DestroyImmediate(traveler);
         UnityEngine.Object.DestroyImmediate(scholar);
-        UnityEngine.Object.DestroyImmediate(swordsman);
 
         StringBuilder sb = new StringBuilder();
         sb.AppendLine($"NeedMatcher 自检：通过 {passed} 项，失败 {failures.Count} 项");
@@ -157,15 +107,13 @@ public static class NeedMatcherSelfTest
         }
     }
 
-    private static GuestData MakeGuest(
-        string id, float multiplier, FurnitureTag requiredTag, int minDistance, bool wantsMeal)
+    private static GuestData MakeGuest(string id, float multiplier, RoomTag desiredRoomTag, bool wantsMeal)
     {
         GuestData guest = ScriptableObject.CreateInstance<GuestData>();
         guest.guestTypeId = id;
         guest.displayName = id;
         guest.roomFeeMultiplier = multiplier;
-        guest.requiredTag = requiredTag;
-        guest.minDistanceToEntry = minDistance;
+        guest.desiredRoomTag = desiredRoomTag;
         guest.wantsMeal = wantsMeal;
         return guest;
     }

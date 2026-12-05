@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -15,7 +15,24 @@ public class InnLayoutData
     public int gridWidth;
     public int gridHeight;
 
+    /// <summary>客房挂牌（第 12 周，version 3 起）。旧存档没有该字段，读出来是空表。</summary>
+    public List<RoomRecord> rooms = new List<RoomRecord>();
+
     public int version = CurrentVersion;
+}
+
+/// <summary>
+/// 一间房的挂牌记录。房间用**床的占地格**标识 —— 不存世界坐标，
+/// 浮点数不该参与存档对齐（移动一格就必须算另一间房）。
+/// </summary>
+[Serializable]
+public class RoomRecord
+{
+    public int gridX;
+    public int gridZ;
+
+    /// <summary>挂牌标签（<see cref="RoomTag"/> 的位值）。</summary>
+    public RoomTag tag;
 }
 
 //放置的家具数据

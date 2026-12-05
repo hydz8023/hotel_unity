@@ -171,7 +171,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 1. **先分账再生成**：`StartDay` 摇出「本镇客流」（`guestsPerDayMin/Max` + 扩建加成），`InnRival.TakeGuests` 按声誉差分走一部分（至少留 1 位），剩下的才进生成队列。所以「被对街抢客」不是客人来了又走，而是根本没来 —— 日结与 toast 都会写明分走几位。
 2. 客人按 `InnConfig` 错峰生成，`Guest` 带 `GuestData` 从入口外侧走进来，到位后开始耐心倒计时，头顶冒出需求气泡（「文人 · 正派 / 缺屏风」）。
-3. `Guest` 每 0.4s 调 `InnDirector.TryServeGuest(guest, out income)` —— **判需求 + 抢铺位 + 结算**在一次调用里完成：内部收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），先过 `NeedMatcher.Matches`，再向 `BedLedger` 要一个铺位（一张床每天只接一位客人）。
+3. `Guest` 每 0.4s 调 `InnDirector.TryServeGuest(guest, out income)` —— **判需求 + 抢铺位 + 结算**在一次调用里完成：内部收集 `FurniturePlacer.PlacedObjects` 的 `providesTags` + 各家具到 `entryCell` 的曼哈顿距离（0.25s 缓存），先过 `InnRoomLayout.Plan`（房间标签 + 掌柜是否在岗），再向 `InnRoomLedger` 要那间房（一间房每天只接一位客人）。
 4. 两关都过：算收入（`房费基准×multiplier` + 餐饮 if 灶台&桌椅）→ `PlayerWallet.Instance.Add(收入)`（触发 `OnSilverChanged` → HUD 实时刷新）+ 满意度 +3；气泡变绿显示「入住 +N」，客人上浮消失。只差床位时气泡变橙显示「床位已满」，玩家当场就知道该加床而不是再买屏风。
 5. 不满足且耐心耗尽：按 `failBehavior` 差评/扣钱/闹事；客人冒一句抱怨再走（`InnDialogue` 按客型与「是否没床」挑，`GuestData.complaintLine` 只在没写台词时兜底），HUD 提示「XX 走了：缺少屏风（扣 10 银两）」。
 6. 日终（当日客人全部结束）：先让 `InnQuestBoard.ProcessDaySettled(盈利, 声誉)` 推进「日盈利 / 声誉」类委托并发奖，再汇总 → `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, 流失归因, 到店, 入住, 流失, 对街形势行)`；关闭报表（Esc 或按钮）→ `OnPanelClosed` 回调 → 次日。Popup 打开时 `InputMode=UIOnly` 写入 `InputModeVariable`，世界输入经 `GameInputGate` 暂停（已有机制）。
@@ -198,7 +198,9 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 11 — 菜谱与食材（已完成，对应 TimeLine v0.4 第 11 周）**：餐饮从「每人固定餐费」升级成「**今天卖哪几道菜**」。`IngredientInfo` 给 4 种食材（米/菜/肉/酒）单价与每日到货量，`RecipeCatalog` 给 6 道菜（白粥 6 两 6 秒 … 花雕鸡 15 两 16 秒，每道菜有食材配方与偏爱客群），`InnMenu` 管在售 **3–5 道**（`MinServed` 是硬下限：菜单清空等于把餐饮玩法关掉），`InnInventory` 管库存（上限 = 24 + 橱柜数 × 8），`InnKitchen` 管**串行订单队列**（一次只做一道，按菜谱秒数推进）。于是「决定卖哪几道菜」第一次成立：6 道只能上 5 道，卖花雕鸡就得先囤肉和酒，贵菜每单多 7–9 两但成本与出菜时间也更高。收入口径同步改成「**房费入住当场收、饭钱出锅才入账**」：客人只点「在售且料够」的菜，缺料时人照样住下但没有饭钱、满意度 −3，日结写「缺料 N 位」。雇厨子（`C`）厨房自动出菜（1.6 倍 + 每多一口灶 +0.15），没厨子按 `K` 自己做；打烊时 `FlushKitchenBeforeReport()` 强制清算剩余订单，不漏已入住客人的饭钱。`J` 开 `MenuPanel`（**唯一没有预制体的面板**，整屏代码搭）配菜 + 采买。里程碑已达成：开局 3 道便宜菜能跑通，想提收入必须换菜单 + 补货。
 
-> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–11 周（店小二 + 预烘焙寻路、家具功能与商店、菜谱与食材）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 12 周（客房标签）。
+- **Phase 12 — 客房标签（已完成，对应 TimeLine v0.4 第 12 周）**：住宿从「有床就行」升级成「**这间房卖什么**」。房间不是画出来的，而是**按距离聚类**：一张床 + 周围 2 格内的家具算一间房（`InnRoomLayout.Build`），家具归给最近的那张床，超过半径就归大堂 —— 同一套网格既能摆大堂也能隔客房，玩家不用学额外操作。每间房按**家具组合**检测候选标签：**静修**（屏风 + 床离入口 ≥4 + 房内无桌椅）、**兵器**（兵器架 + 地毯）、**雅室**（花瓶 + 雕花床），房型分**通铺**（木床）与**地字房**（雕花床）。玩家在 `T` 面板**挂牌**决定对外卖哪个标签（单候选自动挂、多候选必须手选，一间房不能同时卖静修和兵器）。分房只走 `InnRoomLayout.Plan` 一个入口：客人不挑就优先给没挂牌的房；有愿望且有空着的对应房 → 匹配；**雇掌柜（`P`）才精挑**，标签房收 4 两溢价并加满意度，没有对应房就不将就（客人走、日结归因「没有静修房」）；**没掌柜先到先住**，住不合心意扣 5 满意度、拿不到溢价。于是「同尺寸房间的差异化布置」第一次成立：同样的 5×5，摆屏风卖给文人、摆兵器架+地毯卖给侠客、摆花瓶+雕花床卖给商贾（新增第 4 类客人）。挂牌随 `InnLayoutData.rooms`（version 3）落盘，床一移动 key 就变、旧挂牌自动作废。里程碑已达成：文人住静修房满意度 +2、房费 +4；摆错家具的惩罚是明确的（有掌柜直接丢客，没掌柜掉满意度）。
+
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–12 周（店小二 + 预烘焙寻路、家具功能与商店、菜谱与食材、客房标签）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 13 周（经济与升级）。
 
 ### 8.5.1 场景外观（2026-12-03）
 
@@ -212,6 +214,22 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - 预览：`Tools/preview_inn_shell.py` 读零件表画等距图（相机参数照抄 `Main Camera`），调比例不用开 Unity。
 
 ### 8.6 文件清单（预估）
+
+**新增（Phase 12 客房标签，2026-12-05）**
+- `Assets/script/InnRoomTag.cs`（`RoomTag` 位标志 + `RoomType` + `RoomTagInfo`：显示名 / 达成条件 / 客人愿望文案）
+- `Assets/script/InnRoomLayout.cs`（房间聚类 + 标签检测 + 分房 `Plan`，纯 C#）
+- `Assets/script/InnRoomBook.cs`（挂牌表，key = 床的格坐标；`Set/Prune/Export/Import`）
+- `Assets/script/InnRoomLedger.cs`（客房账本：按房间下标记占用，取代旧的 `BedLedger`）
+- `Assets/script/InnSteward.cs`（掌柜自举：`P` 雇/解雇、`T` 开客房面板；不判需求）
+- `Assets/script/UI/Panels/RoomPanel/RoomPanel.cs`（**代码搭建，无预制体**：每间房一行 + 点行循环挂牌 + 雇掌柜）
+- `Assets/Editor/InnRoomSelfTest.cs`（菜单 **Tools/客栈/自检 客房与挂牌**，85 条断言）
+- `Assets/Resources/Guests/guest_merchant.asset`（第 4 类客人「商贾」，要雅室，房费 ×1.5）
+- `FurnitureTag` 追加 `Rug / Decor / Deluxe`（地毯 / 花瓶 / 雕花床），`rug_01`、`vase_01`、`bed_02` 资产同步
+- `PlacedFurnitureInfo` 追加占地格（`gridX/gridZ/sizeX/sizeZ`），`InnDirector.GetSnapshot` 顺手重建 `rooms` 与账本
+- `InnLayoutData.rooms` + `RoomRecord`（version 3）；`FurniturePlacer` 存档写入、读档恢复
+- `InnConfig`：`roomTagFeeBonus` / `roomTagMatchGain` / `roomTagMismatchPenalty` / `stewardOnDutyAtStart`
+- `InnDayReport`：`roomsTagged` / `roomTagMatched` / `roomTagMissed` / `roomTagPremium` / `stewardOnDuty`（**不进 CSV**）
+- `HUDPanel`：「客房 N/M（挂 K）」「掌柜 在」
 
 **新增（Phase 11 菜谱与食材，2026-12-05）**
 - `Assets/script/InnIngredients.cs`（4 种食材 + `IngredientInfo`：显示名 / 单价 / 每日到货量，纯静态）
@@ -237,7 +255,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `Assets/Editor/NeedMatcherSelfTest.cs`（菜单自检，替代未引入的 Test Framework）
 
 **新增（床位上限，2026-12-03）**
-- `Assets/script/BedLedger.cs`（纯 C# 铺位账本，`Capacity = 床数 × bedCapacityPerDay`）
+- `Assets/script/BedLedger.cs`（纯 C# 铺位账本，`Capacity = 床数 × bedCapacityPerDay`；第 12 周由 `InnRoomLedger` 取代）
 - `InnConfig.bedCapacityPerDay`（默认 1）、`InnDirector.TryServeGuest`（判需求 + 抢铺位 + 结算一次完成）、`InnDayReport.bedsUsed/bedsTotal`（CSV 同步两列）
 
 **新增（Phase 5 江湖客人，2026-12-03）**
@@ -374,7 +392,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - **起始银两（已对齐）**：`PlayerWallet.initialSilver` 为 150；按 2026-12-03 的仿真（含床位上限），150 够「3 张床 75 + 屏风 40」，第 1 天就必须选一条客流线，暂不再调。
 - **扣款时机（已决议并落地）**：改为落位成功后扣。`ShopPanel.OnBuyClicked` 只校验 `wallet.Silver`，`PlacementPreview.PlaceFurniture` 在 `FurniturePlacer.AddFurniture` 返回 true 后 `TrySpend`；Esc 取消或落位失败均不扣款，无需退款路径。`AddFurniture` 已由 void 改为返回 bool。
 - **静修"距大堂"（已按此实现）**：demo 是单网格房间，无独立大堂。`GridSystem.entryCell` 设为左下角 `(0,0)`，曼哈顿距离 ≥ `GuestData.minDistanceToEntry` 即满足；N 由 `InnConfig.quietDistance`（当前 4）经生成器写入文人数据。5×5 场地下 Manhattan ≥4 的格子有 10 个，屏风 2×1 仍有多个落点，不构成死局。
-- **床的并发上限（已落地）**：改成"一张床每天只服务一位客人"。`BedLedger` 记 `容量 = 床数 × bedCapacityPerDay`，`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成一次原子操作（否则两位客人会同时看到最后一张空床），铺位在新的一天清零。想多接客就要多买床，床占 2 格 → 5×5 很快放不下 → 必须扩建，一次把 B/C/D 都堵上。数值与结论见 [playtest_sim.md](playtest_sim.md) 第 1、4 节。
+- **床的并发上限（已落地）**：改成"一张床每天只服务一位客人"。第 6 周的 `BedLedger` 记 `容量 = 床数 × bedCapacityPerDay`（第 12 周升级为按房间记账的 `InnRoomLedger`），`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成一次原子操作（否则两位客人会同时看到最后一张空床），铺位在新的一天清零。想多接客就要多买床，床占 2 格 → 5×5 很快放不下 → 必须扩建，一次把 B/C/D 都堵上。数值与结论见 [playtest_sim.md](playtest_sim.md) 第 1、4 节。
 - **扩建实现（已落地）**：用最简方案 —— `GridSystem.Expand` 增大 `gridSize` 并保留已占用格，同时平移 `gridOrigin` 让左下角世界坐标不变，因此已放家具、入口格、客人路径都不需要迁移。价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格），全部走 `InnConfig`；**每次扩建当日客流 +2**（`expandGuestBonus`）；网格尺寸进存档，扩建后重开仍保留。读档时若存档尺寸不在「基准 + n×步长」范围内（例如调过基准尺寸的旧档），忽略该字段并告警，避免扩建次数反推偏大。
 - **客流口径与分流（已落地）**：`guestsPerDayMin/Max` 改为**本镇客流**（6–8），对街按声誉分走一部分后才是玩家的到店人数（6–7）。份额 = `clamp(6% + (对街声誉 − 玩家声誉) × 0.4%, 2%, 40%)`，**不按整位取整**，小数进 carry 池跨天累积 —— 否则 6% 落在 6–8 人的客流里永远被舍成 0，机制等于不存在。至少给玩家留 1 位。
 - **声誉与满意度分开（已落地）**：满意度是当日情绪（涨落快、只显示），声誉是长期账（决定客流份额）。不复用同一个数是因为满意度会因一天的服务冲高，若直接拿来分客流，第 2 天就会把对街甩开，压力消失。声誉输入：接待 +1.5 / 差评 −3 / 闹事 −5，初始 50。

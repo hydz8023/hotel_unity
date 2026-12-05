@@ -197,7 +197,7 @@ public class EconomyCheckWindow : EditorWindow
                     avgGuestIncome += income;
                     sumMultiplier += g.roomFeeMultiplier;
                     sumMeal += meal;
-                    sb.AppendLine($"  {g.displayName,-6} 房费 {room,3} + 餐饮 {meal,2} = {income,3} 两  需求 {g.requiredTag}");
+                    sb.AppendLine($"  {g.displayName,-6} 房费 {room,3} + 餐饮 {meal,2} = {income,3} 两  要 {RoomTagInfo.DisplayName(g.desiredRoomTag)} 房");
                 }
 
                 avgGuestIncome /= guests.Count;

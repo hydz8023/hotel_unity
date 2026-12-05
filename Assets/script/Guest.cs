@@ -559,7 +559,7 @@ public class Guest : MonoBehaviour
         }
     }
 
-    /// <summary>按需求标签上色：通衢=浅蓝，静修=青绿，兵器=砖红。</summary>
+    /// <summary>按想要的房间标签上色：通衢=浅蓝，静修=青绿，兵器=砖红，雅室=淡金。</summary>
     private static Color StateColor(GuestData data)
     {
         if (data == null)
@@ -567,10 +567,11 @@ public class Guest : MonoBehaviour
             return Color.gray;
         }
 
-        switch (data.requiredTag)
+        switch (data.desiredRoomTag)
         {
-            case FurnitureTag.Quiet: return new Color(0.55f, 0.85f, 0.72f);
-            case FurnitureTag.Weapon: return new Color(0.85f, 0.52f, 0.45f);
+            case RoomTag.Quiet: return new Color(0.55f, 0.85f, 0.72f);
+            case RoomTag.Weapon: return new Color(0.85f, 0.52f, 0.45f);
+            case RoomTag.Elegant: return new Color(0.92f, 0.82f, 0.55f);
             default: return new Color(0.62f, 0.74f, 0.92f);
         }
     }

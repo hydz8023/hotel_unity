@@ -207,6 +207,11 @@ public class DataIntegrityWindow : EditorWindow
                 {
                     warnings.Add($"没有家具提供 {pair.Key}，餐饮收入永远不会产生");
                 }
+                else if (pair.Key == FurnitureTag.Rug || pair.Key == FurnitureTag.Decor || pair.Key == FurnitureTag.Deluxe)
+                {
+                    // 第 12 周：这三个是房间标签的条件，缺了只是对应房型做不出来
+                    warnings.Add($"没有家具提供 {pair.Key}，对应的房间标签无法成立（见 RoomTagInfo.Requirement）");
+                }
                 else
                 {
                     errors.Add($"没有家具提供 {pair.Key}，需要该标签的客人必然流失");
@@ -227,15 +232,14 @@ public class DataIntegrityWindow : EditorWindow
         for (int i = 0; i < guests.Count; i++)
         {
             GuestData g = guests[i];
-            string need = g.requiredTag.ToString();
-            bool reachable = providers.TryGetValue(g.requiredTag, out List<string> who) && who.Count > 0;
+            string need = RoomTagInfo.DisplayName(g.desiredRoomTag);
+            bool reachable = RoomTagReachable(g.desiredRoomTag, providers);
             string faction = GuestFactionInfo.HasFaction(g.faction)
                 ? GuestFactionInfo.DisplayName(g.faction)
                 : "无门无派";
 
             sb.AppendLine($"  {g.displayName,-6} [{faction}] 倍率 {g.roomFeeMultiplier:0.0}  耐心 {g.patienceSeconds:0}s  " +
-                          $"需求 {need}" +
-                          (g.requiredTag == FurnitureTag.Lodging ? "（仅需床）" : $"（且距入口≥{g.minDistanceToEntry}格）") +
+                          $"要 {need} 房（{RoomTagInfo.Requirement(g.desiredRoomTag)}）" +
                           $"  失败 {g.failBehavior}");
 
             if (!GuestFactionInfo.IsDefined(g.faction))
@@ -255,7 +259,7 @@ public class DataIntegrityWindow : EditorWindow
 
             if (!reachable)
             {
-                errors.Add($"{g.displayName}：需求 {need} 没有任何家具能提供，该客人永远无法被满足");
+                errors.Add($"{g.displayName}：想要{need}房，但没有任何家具组合能满足，该客人永远无法被满足");
             }
         }
 
@@ -410,5 +414,28 @@ public class DataIntegrityWindow : EditorWindow
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 这个房间标签能不能靠现有家具做出来。
+    /// 与 <see cref="InnRoomLayout.Build"/> 的检测规则一一对应 ——
+    /// 那边改条件，这里必须同步，否则自检会说"能达成"而实际做不出来。
+    /// </summary>
+    private static bool RoomTagReachable(RoomTag tag, Dictionary<FurnitureTag, List<string>> providers)
+    {
+        bool Has(FurnitureTag t) => providers.TryGetValue(t, out List<string> who) && who.Count > 0;
+
+        if (!Has(FurnitureTag.Lodging))
+        {
+            return false;
+        }
+
+        switch (tag)
+        {
+            case RoomTag.Quiet: return Has(FurnitureTag.Quiet);
+            case RoomTag.Weapon: return Has(FurnitureTag.Weapon) && Has(FurnitureTag.Rug);
+            case RoomTag.Elegant: return Has(FurnitureTag.Decor) && Has(FurnitureTag.Deluxe);
+            default: return true;
+        }
     }
 }

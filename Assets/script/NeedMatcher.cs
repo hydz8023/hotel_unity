@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 
 /// <summary>
-/// 一件已放置家具的玩法快照：标签 + 到入口的曼哈顿距离（格）。
-/// 由 InnDirector 在判断需求时组装，避免 NeedMatcher 依赖 GridSystem / MonoBehaviour。
+/// 一件已放置家具的玩法快照：标签 + 占地格 + 到入口的曼哈顿距离（格）。
+/// 由 InnDirector 在判断需求时组装，避免 NeedMatcher / InnRoomLayout 依赖 GridSystem / MonoBehaviour。
+///
+/// 第 12 周加占地格：分房要算「这件家具属于哪间房」，光有标签不够。
+/// 旧的构造函数保留（hasCells = false），纯数值断言仍然可以用它。
 /// </summary>
 public readonly struct PlacedFurnitureInfo
 {
@@ -20,18 +23,64 @@ public readonly struct PlacedFurnitureInfo
     /// <summary>餐费加成（仅 Storage 类有值）。</summary>
     public int mealBonus { get; }
 
+    /// <summary>占用格左下角的格坐标（含）。</summary>
+    public int gridX { get; }
+    public int gridZ { get; }
+
+    /// <summary>占地格数（已按朝向换算过）。</summary>
+    public int sizeX { get; }
+    public int sizeZ { get; }
+
+    /// <summary>是否带占地格信息。false 时只参与数值计算，不参与分房。</summary>
+    public bool hasCells { get; }
+
     public PlacedFurnitureInfo(FurnitureTag[] tags, int distanceToEntry)
         : this(tags, distanceToEntry, 0, 0, 0)
     {
     }
 
     public PlacedFurnitureInfo(FurnitureTag[] tags, int distanceToEntry, int diningSeats, int roomFeeBonus, int mealBonus)
+        : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus, 0, 0, 0, 0, false)
+    {
+    }
+
+    public PlacedFurnitureInfo(
+        FurnitureTag[] tags,
+        int distanceToEntry,
+        int diningSeats,
+        int roomFeeBonus,
+        int mealBonus,
+        int gridX,
+        int gridZ,
+        int sizeX,
+        int sizeZ)
+        : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus,
+            gridX, gridZ, sizeX, sizeZ, true)
+    {
+    }
+
+    private PlacedFurnitureInfo(
+        FurnitureTag[] tags,
+        int distanceToEntry,
+        int diningSeats,
+        int roomFeeBonus,
+        int mealBonus,
+        int gridX,
+        int gridZ,
+        int sizeX,
+        int sizeZ,
+        bool hasCells)
     {
         this.tags = tags;
         this.distanceToEntry = distanceToEntry;
         this.diningSeats = diningSeats;
         this.roomFeeBonus = roomFeeBonus;
         this.mealBonus = mealBonus;
+        this.gridX = gridX;
+        this.gridZ = gridZ;
+        this.sizeX = sizeX < 1 ? 1 : sizeX;
+        this.sizeZ = sizeZ < 1 ? 1 : sizeZ;
+        this.hasCells = hasCells;
     }
 
     public bool HasTag(FurnitureTag tag)
@@ -51,11 +100,27 @@ public readonly struct PlacedFurnitureInfo
 
         return false;
     }
+
+    /// <summary>两个占地格矩形之间的空档格数（切比雪夫）：相邻 = 0，隔一格 = 1。</summary>
+    public int CellGapTo(PlacedFurnitureInfo other)
+    {
+        if (!hasCells || !other.hasCells)
+        {
+            return int.MaxValue;
+        }
+
+        int gapX = Math.Max(0, Math.Max(other.gridX - (gridX + sizeX - 1), gridX - (other.gridX + other.sizeX - 1)) - 1);
+        int gapZ = Math.Max(0, Math.Max(other.gridZ - (gridZ + sizeZ - 1), gridZ - (other.gridZ + other.sizeZ - 1)) - 1);
+        return Math.Max(gapX, gapZ);
+    }
 }
 
 /// <summary>
 /// 需求判定：布置"算不算数"的唯一真源。
 /// 纯静态、无 Unity 依赖，可脱离场景验证（见 Assets/Editor/NeedMatcherSelfTest.cs）。
+///
+/// 第 12 周起，「客人要什么房」交给 <see cref="InnRoomLayout"/>（房间标签 + 分房），
+/// 本类只保留与房间无关的数值口径：餐位、备料、房费、收入拆账。
 /// </summary>
 public static class NeedMatcher
 {
@@ -84,29 +149,10 @@ public static class NeedMatcher
         return count;
     }
 
-    /// <summary>
-    /// 需求是否被当前布置满足。
-    /// 规则：所有客人都需要床（Lodging）；requiredTag 为 Lodging 时到此为止（通衢）；
-    /// 否则还要求存在该标签的家具，且其到入口距离不小于 minDistanceToEntry。
-    /// </summary>
-    public static bool Matches(GuestData guest, IReadOnlyList<PlacedFurnitureInfo> placed)
+    /// <summary>有没有床（房间的来源）。没有床就谈不上分房。</summary>
+    public static bool HasBed(IReadOnlyList<PlacedFurnitureInfo> placed)
     {
-        if (guest == null || placed == null || placed.Count == 0)
-        {
-            return false;
-        }
-
-        if (!HasTag(placed, FurnitureTag.Lodging))
-        {
-            return false;
-        }
-
-        if (guest.requiredTag == FurnitureTag.Lodging)
-        {
-            return true;
-        }
-
-        return HasQualifyingTag(placed, guest.requiredTag, guest.minDistanceToEntry);
+        return HasTag(placed, FurnitureTag.Lodging);
     }
 
     /// <summary>
@@ -254,37 +300,13 @@ public static class NeedMatcher
             && HasTag(placed, FurnitureTag.Dining);
     }
 
-    /// <summary>
-    /// 未满足时给玩家看的缺失原因，用于 HUD 浮字与日结归因。
-    /// </summary>
-    public static string DescribeMissing(GuestData guest, IReadOnlyList<PlacedFurnitureInfo> placed)
-    {
-        if (guest == null)
-        {
-            return "客人数据缺失";
-        }
-
-        if (placed == null || placed.Count == 0 || !HasTag(placed, FurnitureTag.Lodging))
-        {
-            return "没有床";
-        }
-
-        if (guest.requiredTag == FurnitureTag.Lodging)
-        {
-            return SatisfiedText;
-        }
-
-        string tagName = TagDisplayName(guest.requiredTag);
-        if (!HasTag(placed, guest.requiredTag))
-        {
-            return $"缺少{tagName}";
-        }
-
-        return $"{tagName}离入口太近（需≥{guest.minDistanceToEntry}格）";
-    }
-
     private static bool HasTag(IReadOnlyList<PlacedFurnitureInfo> placed, FurnitureTag tag)
     {
+        if (placed == null)
+        {
+            return false;
+        }
+
         for (int i = 0; i < placed.Count; i++)
         {
             if (placed[i].HasTag(tag))
@@ -294,35 +316,5 @@ public static class NeedMatcher
         }
 
         return false;
-    }
-
-    private static bool HasQualifyingTag(
-        IReadOnlyList<PlacedFurnitureInfo> placed,
-        FurnitureTag tag,
-        int minDistance)
-    {
-        for (int i = 0; i < placed.Count; i++)
-        {
-            if (placed[i].HasTag(tag) && placed[i].distanceToEntry >= minDistance)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static string TagDisplayName(FurnitureTag tag)
-    {
-        switch (tag)
-        {
-            case FurnitureTag.Lodging: return "床";
-            case FurnitureTag.Quiet: return "屏风";
-            case FurnitureTag.Weapon: return "兵器架";
-            case FurnitureTag.Kitchen: return "灶台";
-            case FurnitureTag.Dining: return "桌椅";
-            case FurnitureTag.Storage: return "橱柜";
-            default: return tag.ToString();
-        }
     }
 }
