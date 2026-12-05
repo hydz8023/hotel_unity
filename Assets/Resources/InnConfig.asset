@@ -28,6 +28,9 @@ MonoBehaviour:
   mealSeatsPerBonus: 3
   mealSeatBonusMax: 4
   mealCabinetBonusMax: 3
+  outOfStockPenalty: 3
+  ingredientBuyBatch: 5
+  cookOnDutyAtStart: 1
   bedCapacityPerDay: 1
   waiterOnDutyAtStart: 1
   waiterSpeed: 2.2

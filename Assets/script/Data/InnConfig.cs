@@ -64,6 +64,14 @@ public class InnConfig : ScriptableObject
     [Tooltip("备料加成上限（两）。橱柜/货架的 mealBonus 累加后按这个封顶")]
     public int mealCabinetBonusMax = 3;
 
+    [Header("菜谱与食材（第 11 周）")]
+    [Tooltip("客人点餐但厨房缺料时扣的满意度。人住下了却没饭吃，比「没灶台」更让客人不满")]
+    public float outOfStockPenalty = 3f;
+    [Tooltip("手动采买一次每种食材各买多少份（J 面板里的「采买」按钮）")]
+    public int ingredientBuyBatch = 5;
+    [Tooltip("开局是否已经雇了厨子。关闭后厨房不自动出菜，只能按 K 手动做")]
+    public bool cookOnDutyAtStart = true;
+
     [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]
     [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
     public bool waiterOnDutyAtStart = true;

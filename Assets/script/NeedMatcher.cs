@@ -166,12 +166,26 @@ public static class NeedMatcher
     }
 
     /// <summary>
-    /// 单人餐饮价 = 基准 + 翻台加成（餐位越多越高）+ 备料加成（橱柜累加）。
-    /// 两段都封顶：不封顶的话摆满椅子就能让餐饮盖过房费，床位这条主线就失效了。
+    /// 单人餐饮价 = 菜价 + 翻台加成（餐位越多越高）+ 备料加成（橱柜累加）。
+    /// 两段加成都封顶：不封顶的话摆满椅子就能让餐饮盖过房费，床位这条主线就失效了。
     /// </summary>
     public static int MealValue(
         IReadOnlyList<PlacedFurnitureInfo> placed,
         int baseMealPrice,
+        int seatsPerBonus,
+        int seatBonusMax,
+        int cabinetBonusMax)
+    {
+        return MealValueFor(baseMealPrice, placed, seatsPerBonus, seatBonusMax, cabinetBonusMax);
+    }
+
+    /// <summary>
+    /// 第 11 周：餐价由**菜谱**给（白粥 6 两、花雕鸡 15 两），
+    /// 餐位与备料加成仍然加在菜价上。老接口 <see cref="MealValue"/> 保留，走同一条公式。
+    /// </summary>
+    public static int MealValueFor(
+        int dishPrice,
+        IReadOnlyList<PlacedFurnitureInfo> placed,
         int seatsPerBonus,
         int seatBonusMax,
         int cabinetBonusMax)
@@ -183,7 +197,7 @@ public static class NeedMatcher
         int seatBonus = seats <= 0 ? 0 : Math.Min(Math.Max(0, seatBonusMax), (seats - 1) / per);
         int cabinetBonus = Math.Min(Math.Max(0, cabinetBonusMax), TotalMealBonus(placed));
 
-        return Math.Max(0, baseMealPrice) + seatBonus + cabinetBonus;
+        return Math.Max(0, dishPrice) + seatBonus + cabinetBonus;
     }
 
     /// <summary>

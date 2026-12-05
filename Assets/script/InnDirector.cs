@@ -22,6 +22,13 @@ public struct InnHudState
     public int reputation;    // 当前声誉（长期口碑，决定本镇客流分配）
     public int stolenToday;   // 今日被对街分走的客人数
     public int townFlow;      // 今日本镇总客流（分走之前）
+
+    // ── 第 11 周：菜单 / 食材 / 厨房 ──
+    public string stockText;  // 「米 12 · 菜 8 · 肉 4 · 酒 2」
+    public string menuText;   // 「今日 3 道：白粥、清炒时蔬、阳春面」
+    public string kitchenText;// 「厨房 2 单（红烧肉 8s）」/「厨房空闲」
+    public bool hasCook;      // 有没有雇厨子（决定厨房会不会自己转）
+    public bool outOfStock;   // 今天出过缺料（HUD 用红色提示玩家补货）
 }
 
 /// <summary>
@@ -52,6 +59,14 @@ public struct InnDayReport
     public int questsDone;           // 当天结束时已完成的委托数
     public int questsTotal;          // 委托总数
     public int waiterServed;         // 当天由店小二引路入住的客人数（0 = 没雇人或跑堂没赶上）
+
+    // ── 第 11 周：菜谱与食材（不进 CSV，只在日结面板显示；加列会让旧日志的行对不齐）──
+    public int mealIncome;           // 当天餐饮部分收入（与 income 里的餐饮一致）
+    public int ingredientCost;       // 当天食材支出（自动进货 + 手动采买）
+    public int dishesSold;           // 当天实际端出去的菜数（≠ 入住人数：缺料时有人吃不上）
+    public int outOfStock;           // 当天因为缺料没吃上饭的人数
+    public int menuCount;            // 当天在售菜数
+    public int kitchenFlushed;       // 打烊时还压在厨房、被强制出掉的单数
 }
 
 /// <summary>
@@ -94,6 +109,15 @@ public class InnDirector : MonoBehaviour
     private readonly BedLedger beds = new BedLedger();
     private static readonly FurnitureTag[] EmptyTags = new FurnitureTag[0];
 
+    // ── 第 11 周：菜单、食材、厨房（都是纯 C#，可脱场景自检）──
+    private readonly InnInventory inventory = new InnInventory();
+    private readonly InnMenu menu = new InnMenu();
+    private readonly InnKitchen kitchen = new InnKitchen();
+    private int ingredientCostToday;
+    private int dishesSoldToday;
+    private int outOfStockToday;
+    private int kitchenFlushedToday;
+
     private InnReputation reputation = new InnReputation();
     private InnRival rival;
     private int townFlowToday;
@@ -111,6 +135,7 @@ public class InnDirector : MonoBehaviour
     private int lostToday;
     private int targetGuestsToday;
     private float nextSpawnTime;
+    private float kitchenEmptySince = -1f;
     private float dayStartedAt;
     private float snapshotValidUntil;
     private bool dayRunning;
@@ -168,6 +193,15 @@ public class InnDirector : MonoBehaviour
 
     /// <summary>今日剩余铺位。</summary>
     public int BedsFree => beds.Free;
+
+    // ── 第 11 周：菜单 / 食材 / 厨房 ──
+    public InnInventory Inventory => inventory;
+    public InnMenu Menu => menu;
+    public InnKitchen Kitchen => kitchen;
+    public int IngredientCostToday => ingredientCostToday;
+    public int OutOfStockToday => outOfStockToday;
+    public int DishesSoldToday => dishesSoldToday;
+    public bool CookOnDuty => InnCook.HasCook;
 
     /// <summary>当前生效的经营配置（playtest 需要读数值时用）。</summary>
     public InnConfig Config => config;
@@ -315,6 +349,10 @@ public class InnDirector : MonoBehaviour
         lostByReason.Clear();
         beds.ResetUsage();   // 新的一天：所有铺位空出来（一份床每天只接一位客人）
 
+        // ── 第 11 周：开门前先备料 ──
+        // 库存上限跟着橱柜走（每件 +8），所以先按当前布置同步一次容量，再进货
+        string kitchenHint = PrepareKitchenForNewDay();
+
         // 客流随扩建次数上涨：扩建只给格子时对玩家是纯支出（实测 3 天内是负收益），
         // 加上客流加成后「扩地 = 更多客人 = 更高收入」，才构成可权衡的投入。
         int expandBonus = 0;
@@ -336,6 +374,7 @@ public class InnDirector : MonoBehaviour
         targetGuestsToday = Mathf.Max(1, townFlowToday - stolenToday);
 
         nextSpawnTime = Time.time + Mathf.Max(0.5f, firstGuestDelay);
+        kitchenEmptySince = -1f;
         dayRunning = true;
 
         PlayerWallet wallet = PlayerWallet.Instance;
@@ -345,15 +384,171 @@ public class InnDirector : MonoBehaviour
         string rivalHint = rival != null
             ? $"，{rival.DescribeSteal(stolenToday, townFlowToday, reputation.Value)}"
             : string.Empty;
-        // 第 1 天顺手把两个最该按的键写进提示：换摆法（B）和看委托（Q），否则玩家要自己去翻风闻
-        string tips = day == 1 ? " · B 买家具 · L 看委托" : string.Empty;
+        // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）
+        string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单" : string.Empty;
         ShowToast(
-            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}",
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}",
             7f);
         Debug.Log(
             $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}，" +
             $"对街分走 {stolenToday}（声誉 {reputation.Rounded} vs {(rival != null ? Mathf.RoundToInt(rival.Reputation) : 0)}），" +
             $"实际到店 {targetGuestsToday}");
+    }
+
+    /// <summary>
+    /// 开门前备料：同步库存上限、校验菜单、自动进货（先问价再扣钱）、清空厨房。
+    /// 返回一句要拼进开门提示的补充（进货花了多少 / 钱不够没进货），无异常时为空。
+    /// </summary>
+    private string PrepareKitchenForNewDay()
+    {
+        ingredientCostToday = 0;
+        dishesSoldToday = 0;
+        outOfStockToday = 0;
+        kitchenFlushedToday = 0;
+
+        IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
+        SyncInventoryCapacity(placed);
+        menu.EnsureValid();
+
+        kitchen.Clear();
+        kitchen.Speed = KitchenSpeed(placed);
+
+        // 自动到货也要花钱：先问价，钱不够就不进货（否则等于赊账）。
+        // 注意这段跑在 dayRunning = true 之前，钱包变化不会被 HandleSilverChanged 重复记成支出。
+        int cost = inventory.RestockCost();
+        if (cost <= 0)
+        {
+            return string.Empty;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet != null && wallet.Silver >= cost && wallet.TrySpend(cost))
+        {
+            inventory.RestockDaily();
+            dayExpense += cost;
+            ingredientCostToday += cost;
+            return $" · 进货 {cost} 两";
+        }
+
+        return $" · 银两不足，今日没进货（需 {cost} 两）";
+    }
+
+    /// <summary>
+    /// 按当前橱柜件数同步库存上限。开门时调一次；营业中买了柜子，
+    /// 菜单面板打开时也会调一次，否则面板上显示的上限要等到第二天才变。
+    /// </summary>
+    public void SyncInventoryCapacity()
+    {
+        SyncInventoryCapacity(GetSnapshot());
+    }
+
+    private void SyncInventoryCapacity(IReadOnlyList<PlacedFurnitureInfo> placed)
+    {
+        inventory.SetCapacityByCabinets(NeedMatcher.CountTag(placed, FurnitureTag.Storage));
+    }
+
+    /// <summary>
+    /// 出菜速度：一个厨子 1.6 倍，每多一口灶 +0.15；没厨子返回 0（厨房不会自己转，只能玩家按 K 手动做）。
+    /// 上限压住，别让「摆满灶台」比雇人还划算。
+    /// </summary>
+    private float KitchenSpeed(IReadOnlyList<PlacedFurnitureInfo> placed)
+    {
+        if (!InnCook.HasCook)
+        {
+            return 0f;
+        }
+
+        int stoves = NeedMatcher.CountTag(placed, FurnitureTag.Kitchen);
+        float speed = 1.6f + Mathf.Max(0, stoves - 1) * 0.15f;
+        return Mathf.Min(speed, 3f);
+    }
+
+    /// <summary>
+    /// 每帧推进厨房：只有雇了厨子才会自动做菜；做好的单立刻结算。
+    /// 由日循环调用，不依赖 InnCook 是否存在（它只负责雇佣状态与按键）。
+    /// </summary>
+    private void PumpKitchen()
+    {
+        if (kitchen.IsEmpty)
+        {
+            return;
+        }
+
+        if (InnCook.HasCook)
+        {
+            // 营业中雇/解雇厨子、加灶台都会改变速度，所以这里每次现算（快照有缓存，代价可忽略）
+            kitchen.Speed = KitchenSpeed(GetSnapshot());
+            kitchen.Tick(Time.deltaTime);
+        }
+
+        KitchenOrder order;
+        while ((order = kitchen.TakeReady()) != null)
+        {
+            SettleKitchenOrder(order);
+        }
+    }
+
+    /// <summary>订单出锅：餐饮收入在**这一刻**入账（入住时只收了房费）。</summary>
+    private void SettleKitchenOrder(KitchenOrder order)
+    {
+        if (order == null)
+        {
+            return;
+        }
+
+        dayIncome += Mathf.Max(0, order.income);
+        mealIncomeToday += Mathf.Max(0, order.income);
+        mealsServedToday++;
+        dishesSoldToday++;
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet != null && order.income > 0)
+        {
+            wallet.Add(order.income);
+        }
+
+        ShowToast($"{order.guestName} 的{order.recipeName}上桌 +{order.income} 两", 3f);
+    }
+
+    /// <summary>
+    /// 玩家亲自下厨（无厨子时按 K）：队首立刻出锅。
+    /// 返回端出去的菜名；队列空返回 null。
+    /// </summary>
+    public string CookFrontManually()
+    {
+        KitchenOrder order = kitchen.CompleteFront();
+        if (order == null)
+        {
+            return null;
+        }
+
+        SettleKitchenOrder(order);
+        return order.recipeName;
+    }
+
+    /// <summary>
+    /// 打烊清算：还压在厨房的单全部做完入账。
+    /// 不做的话，已经入住的客人那顿饭菜钱就凭空消失了。
+    /// </summary>
+    private void FlushKitchenBeforeReport()
+    {
+        KitchenOrder ready;
+        while ((ready = kitchen.TakeReady()) != null)
+        {
+            SettleKitchenOrder(ready);
+        }
+
+        List<KitchenOrder> rest = kitchen.DrainAll();
+        kitchenFlushedToday = rest.Count;
+        for (int i = 0; i < rest.Count; i++)
+        {
+            SettleKitchenOrder(rest[i]);
+        }
+
+        if (rest.Count > 0)
+        {
+            Debug.Log($"[InnDirector] 打烊时厨房还有 {rest.Count} 单，已强制出菜并入账");
+        }
     }
 
     private IEnumerator WaitForDayEnd(int sid)
@@ -368,9 +563,32 @@ public class InnDirector : MonoBehaviour
                 nextSpawnTime = Time.time + Mathf.Max(0.5f, interval * Mathf.Max(0.01f, spawnIntervalScale));
             }
 
+            PumpKitchen();
+
             if (spawnedToday >= targetGuestsToday && activeGuests.Count == 0)
             {
-                yield break;
+                // 客人走完 ≠ 一天结束：厨房可能还有没端出去的菜（第 11 周）。
+                // 等它做完，玩家才能看到「上桌 +N」；有厨子等 20 秒、没厨子等 6 秒（给玩家按 K 的机会），
+                // 超时就走打烊清算 —— 不然「没雇厨子」会把这局卡死在这里。
+                if (kitchen.IsEmpty)
+                {
+                    yield break;
+                }
+
+                if (kitchenEmptySince < 0f)
+                {
+                    kitchenEmptySince = Time.time;
+                }
+
+                float limit = InnCook.HasCook ? 20f : 6f;
+                if (Time.time - kitchenEmptySince >= limit)
+                {
+                    yield break;
+                }
+            }
+            else
+            {
+                kitchenEmptySince = -1f;
             }
 
             yield return null;
@@ -380,6 +598,9 @@ public class InnDirector : MonoBehaviour
     private IEnumerator EndDay(int sid)
     {
         dayRunning = false;
+
+        // 打烊前把厨房清空：剩下的单强制出菜并入账，否则日结会少一截餐饮收入
+        FlushKitchenBeforeReport();
 
         // 先让委托板按今天的成绩结算（可能完成「日盈利/声誉」类委托并发奖），
         // 再落报告 —— 否则报告里的委托数会永远比面板慢一天。
@@ -467,10 +688,29 @@ public class InnDirector : MonoBehaviour
             ? $"\n小二引路 {waiterServedToday}/{servedToday} 位（每位多收 {WaiterTip} 文小费）"
             : "\n小二未雇，客人自己进屋（按 H 雇一个）");
 
-        // 餐饮明细：第 10 周起餐费随桌椅数量变化，不写出来的话玩家看不出「买桌子到底有没有用」
-        sb.Append(mealsServedToday > 0
-            ? $"\n今日餐饮 {mealIncomeToday} 两（{mealsServedToday} 位客人吃到，餐位 {DiningSeatsNow}、单人 {MealValueNow} 两）"
-            : "\n今日没有客人吃到饭（需要灶台 + 桌椅，并点餐）");
+        // 餐饮明细（第 11 周）：菜单、端出去几道菜、缺料、食材支出 —— 全写出来，
+        // 否则玩家看不出「换菜单/囤料」到底有没有用。
+        sb.Append($"\n菜单 {menu.ServedCount} 道：{menu.DescribeServed()}");
+        if (dishesSoldToday > 0)
+        {
+            sb.Append($"\n今日餐饮 {mealIncomeToday} 两（端出 {dishesSoldToday} 道，餐位 {DiningSeatsNow}）");
+        }
+        else
+        {
+            sb.Append("\n今日没有客人吃到饭（需要灶台 + 桌椅 + 料，且点餐）");
+        }
+
+        if (outOfStockToday > 0)
+        {
+            sb.Append($"\n缺料 {outOfStockToday} 位没吃上饭（按 J 换菜单或补货）");
+        }
+
+        if (kitchenFlushedToday > 0)
+        {
+            sb.Append($"\n打烊时厨房还压着 {kitchenFlushedToday} 单，已强制出菜");
+        }
+
+        sb.Append($"\n食材支出 {ingredientCostToday} 两｜库存 {inventory.Describe()}");
 
         return sb.ToString();
     }
@@ -509,7 +749,13 @@ public class InnDirector : MonoBehaviour
             rivalReputation = rival != null ? Mathf.RoundToInt(rival.Reputation) : 0,
             questsDone = board != null && board.Log != null ? board.Log.CompletedCount : 0,
             questsTotal = board != null && board.Log != null ? board.Log.TotalCount : 0,
-            waiterServed = waiterServedToday
+            waiterServed = waiterServedToday,
+            mealIncome = mealIncomeToday,
+            ingredientCost = ingredientCostToday,
+            dishesSold = dishesSoldToday,
+            outOfStock = outOfStockToday,
+            menuCount = menu.ServedCount,
+            kitchenFlushed = kitchenFlushedToday
         };
     }
 
@@ -643,7 +889,7 @@ public class InnDirector : MonoBehaviour
         OnGuestServed(guest, income, InnServeSource.Self);
     }
 
-    private void OnGuestServed(Guest guest, int income, InnServeSource source)
+    private void OnGuestServed(Guest guest, int income, InnServeSource source, string mealNote = null)
     {
         dayIncome += Mathf.Max(0, income);
         servedToday++;
@@ -665,7 +911,7 @@ public class InnDirector : MonoBehaviour
         string via = source == InnServeSource.Waiter
             ? "（小二引路）"
             : source == InnServeSource.Player ? "（你亲自招呼）" : string.Empty;
-        ShowToast($"{name} 满意入住 +{income}{via}");
+        ShowToast($"{name} 满意入住 +{income}{via}{mealNote}");
 
         // 声誉是长期账：接一位客人涨 1 点，慢慢把对街的份额抢回来
         reputation.OnServed();
@@ -765,20 +1011,38 @@ public class InnDirector : MonoBehaviour
         }
 
         int baseIncome = 0;
+        string mealNote = null;
         if (config != null)
         {
-            // 拆账口径与计算总收入同源（IncomeBreakdown），只在需要统计餐饮时才用
+            // 房费当场收；餐饮改成「下单 → 厨房做 → 出锅才入账」（第 11 周）。
+            // mealValue 传 0 只是为了拿 roomPart —— 拆账口径仍然只有 IncomeBreakdown 一处。
             NeedMatcher.IncomeBreakdown(
-                guest.Data, placed, config.baseRoomFee, CurrentMealValue(placed),
-                out int roomPart, out int mealPart);
+                guest.Data, placed, config.baseRoomFee, 0,
+                out int roomPart, out _);
 
-            if (mealPart > 0)
+            baseIncome = roomPart;
+
+            if (guest.Data.wantsMeal && NeedMatcher.GetsMeal(guest.Data, placed))
             {
-                mealIncomeToday += mealPart;
-                mealsServedToday++;
+                Recipe dish = menu.PickFor(guest.Data.faction, inventory.CanCook, null);
+                if (dish == null)
+                {
+                    // 缺料：人住得下，这顿饭没有 —— 满意度掉一点，日结归因里能看到
+                    outOfStockToday++;
+                    satisfaction = Mathf.Clamp(
+                        satisfaction - Mathf.Max(0f, config.outOfStockPenalty), 0f, 100f);
+                    mealNote = "，厨房缺料没吃上饭";
+                }
+                else
+                {
+                    inventory.TryConsume(dish);
+                    int mealPart = NeedMatcher.MealValueFor(
+                        dish.price, placed,
+                        config.mealSeatsPerBonus, config.mealSeatBonusMax, config.mealCabinetBonusMax);
+                    kitchen.Enqueue(dish, guest.Data.displayName, mealPart);
+                    mealNote = $"，{dish.name}已下单（+{mealPart} 待上菜）";
+                }
             }
-
-            baseIncome = roomPart + mealPart;
         }
 
         // 有人引路的小费：客人自己进屋没有。数值很小（默认 2 两），
@@ -787,7 +1051,7 @@ public class InnDirector : MonoBehaviour
 
         income = baseIncome + tip;
 
-        OnGuestServed(guest, income, source);
+        OnGuestServed(guest, income, source, mealNote);
 
         // 通知客人收尾。跑堂是「外部」接的人，客人自己的状态机不知道，
         // 不回调的话它下一帧还会判定成"还在等"，超时兜底时会再收一次钱
@@ -828,37 +1092,74 @@ public class InnDirector : MonoBehaviour
         return NeedMatcher.Matches(data, GetSnapshot()) && !beds.IsFull;
     }
 
-    /// <summary>命中后的收入（房费 × 倍率 + 最好的床加成 + 餐饮）。</summary>
+    /// <summary>
+    /// 命中后的收入估算（房费 × 倍率 + 最好的床加成 + 最便宜在售菜的餐饮）。
+    /// 第 11 周起餐饮是**下单后才结算**，这里只做预览（假设客人点最便宜的那道、料也够）。
+    /// </summary>
     public int CalculateIncome(GuestData data)
     {
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         return config != null
-            ? NeedMatcher.CalculateIncome(data, placed, config.baseRoomFee, CurrentMealValue(placed))
+            ? NeedMatcher.CalculateIncome(data, placed, config.baseRoomFee, CheapestDishValue(placed))
             : 0;
     }
 
-    /// <summary>当前单人餐饮价（基准 + 餐位翻台 + 备料）。面板与 HUD 用它显示"再买桌椅能多收多少"。</summary>
-    public int MealValueNow => config != null
-        ? NeedMatcher.MealValue(GetSnapshot(), config.mealPrice,
-            config.mealSeatsPerBonus, config.mealSeatBonusMax, config.mealCabinetBonusMax)
-        : 0;
+    /// <summary>
+    /// 当前菜单里最便宜那道菜的到手价（菜价 + 餐位翻台 + 备料）。
+    /// 面板/HUD 用它说「单人 8 两起」—— 具体收多少看客人点了什么。
+    /// </summary>
+    public int MealValueNow => config != null ? CheapestDishValue(GetSnapshot()) : 0;
 
     /// <summary>全场餐位之和。</summary>
     public int DiningSeatsNow => NeedMatcher.TotalDiningSeats(GetSnapshot());
 
-    private int CurrentMealValue(IReadOnlyList<PlacedFurnitureInfo> placed)
+    private int CheapestDishValue(IReadOnlyList<PlacedFurnitureInfo> placed)
     {
         if (config == null)
         {
             return 0;
         }
 
-        return NeedMatcher.MealValue(
+        int cheapest = int.MaxValue;
+        for (int i = 0; i < menu.ServedIds.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(menu.ServedIds[i]);
+            if (recipe != null && recipe.price < cheapest)
+            {
+                cheapest = recipe.price;
+            }
+        }
+
+        if (cheapest == int.MaxValue)
+        {
+            cheapest = config.mealPrice;
+        }
+
+        return NeedMatcher.MealValueFor(
+            cheapest,
             placed,
-            config.mealPrice,
             config.mealSeatsPerBonus,
             config.mealSeatBonusMax,
             config.mealCabinetBonusMax);
+    }
+
+    /// <summary>
+    /// 手动采买记账（菜单面板调）。
+    /// 日营业中采买时，钱包的负向变化已被 HandleSilverChanged 记进 dayExpense，这里只补食材口径；
+    /// 日结间隙采买没人记账，得自己补一笔 —— 否则日结的支出会凭空少一截。
+    /// </summary>
+    public void NoteIngredientPurchase(int cost)
+    {
+        if (cost <= 0)
+        {
+            return;
+        }
+
+        ingredientCostToday += cost;
+        if (!dayRunning)
+        {
+            dayExpense += cost;
+        }
     }
 
     /// <summary>
@@ -948,7 +1249,12 @@ public class InnDirector : MonoBehaviour
             bedsTotal = beds.Capacity,
             reputation = reputation.Rounded,
             stolenToday = stolenToday,
-            townFlow = townFlowToday
+            townFlow = townFlowToday,
+            stockText = inventory.Describe(),
+            menuText = $"今日 {menu.ServedCount} 道：{menu.DescribeServed()}",
+            kitchenText = kitchen.Describe(),
+            hasCook = InnCook.HasCook,
+            outOfStock = outOfStockToday > 0
         };
 
         Guest focus = GetFocusGuest();
@@ -1088,6 +1394,13 @@ public class InnDirector : MonoBehaviour
         mealsServedToday = 0;
         waiterServedToday = 0;
         lostToday = 0;
+        ingredientCostToday = 0;
+        dishesSoldToday = 0;
+        outOfStockToday = 0;
+        kitchenFlushedToday = 0;
+        inventory.Reset();
+        menu.ResetToDefault();
+        kitchen.Clear();
         lostByReason.Clear();
         beds.ResetUsage();
         beds.Configure(0);
@@ -1102,6 +1415,13 @@ public class InnDirector : MonoBehaviour
         if (waiter != null)
         {
             waiter.ResetForNewSession();
+        }
+
+        // 厨子同理：回到配置里的初始雇佣状态
+        InnCook cook = InnCook.Instance;
+        if (cook != null)
+        {
+            cook.ResetForNewSession();
         }
 
         StartCoroutine(DayLoop(sessionId));

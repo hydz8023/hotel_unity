@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+
+/// <summary>
+/// 今日菜单（第 11 周）。
+/// <para>
+/// 玩家从 6 道菜里挑 3–5 道在售。菜单决定两件事：
+/// ① 客人会点什么（客群匹配的菜权重 ×<see cref="CrowdWeight"/>）；
+/// ② 今天要囤什么料 —— 卖花雕鸡就得有肉和酒。
+/// </para>
+/// 下限 3 道是**硬约束**：否则玩家把菜单清空就能让所有客人不吃饭，绕开餐饮系统。
+/// 纯 C#，随机数由调用方注入，自检可复现。
+/// </summary>
+public class InnMenu
+{
+    /// <summary>在售下限。低于它就不能再停售 —— 空菜单等于把餐饮玩法关掉。</summary>
+    public const int MinServed = 3;
+
+    /// <summary>在售上限。6 道菜里永远卖不全，选择才有代价。</summary>
+    public const int MaxServed = 5;
+
+    /// <summary>客群匹配的菜被点中的权重倍数。</summary>
+    public const int CrowdWeight = 3;
+
+    private readonly List<string> served = new List<string>();
+
+    public InnMenu()
+    {
+        ResetToDefault();
+    }
+
+    public IReadOnlyList<string> ServedIds => served;
+
+    public int ServedCount => served.Count;
+
+    public bool IsServed(string id)
+    {
+        return !string.IsNullOrEmpty(id) && served.Contains(id);
+    }
+
+    /// <summary>回到开局菜单（3 道便宜菜）。重开一局与自检用。</summary>
+    public void ResetToDefault()
+    {
+        served.Clear();
+        string[] defaults = RecipeCatalog.DefaultServedIds;
+        for (int i = 0; i < defaults.Length && served.Count < MaxServed; i++)
+        {
+            if (RecipeCatalog.ById(defaults[i]) != null && !served.Contains(defaults[i]))
+            {
+                served.Add(defaults[i]);
+            }
+        }
+
+        EnsureValid();
+    }
+
+    /// <summary>
+    /// 切换一道菜的在售状态。返回是否真的改了；改不了时给出原因（UI 直接显示）。
+    /// </summary>
+    public bool Toggle(string id, out string message)
+    {
+        message = null;
+        if (RecipeCatalog.ById(id) == null)
+        {
+            message = "没有这道菜";
+            return false;
+        }
+
+        if (served.Contains(id))
+        {
+            if (served.Count <= MinServed)
+            {
+                message = $"至少要卖 {MinServed} 道菜";
+                return false;
+            }
+
+            served.Remove(id);
+            message = $"已停售 {RecipeCatalog.ById(id).name}";
+            return true;
+        }
+
+        if (served.Count >= MaxServed)
+        {
+            message = $"最多只能卖 {MaxServed} 道，先停一道";
+            return false;
+        }
+
+        served.Add(id);
+        message = $"已上架 {RecipeCatalog.ById(id).name}";
+        return true;
+    }
+
+    /// <summary>
+    /// 修数据：丢掉目录里不存在的 id、去重、补到下限、截到上限。
+    /// 存档/改表之后调一次，避免菜单里留着幽灵菜。
+    /// </summary>
+    public void EnsureValid()
+    {
+        for (int i = served.Count - 1; i >= 0; i--)
+        {
+            if (RecipeCatalog.ById(served[i]) == null || served.IndexOf(served[i]) != i)
+            {
+                served.RemoveAt(i);
+            }
+        }
+
+        if (served.Count > MaxServed)
+        {
+            served.RemoveRange(MaxServed, served.Count - MaxServed);
+        }
+
+        // 补足到下限：按目录顺序挑还没在售的
+        for (int i = 0; i < RecipeCatalog.Count && served.Count < MinServed; i++)
+        {
+            Recipe recipe = RecipeCatalog.At(i);
+            if (recipe != null && !served.Contains(recipe.id))
+            {
+                served.Add(recipe.id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 给这位客人挑一道菜：只在「在售 **且** 料够」的菜里挑，
+    /// 客群匹配的菜权重 ×<see cref="CrowdWeight"/>。
+    /// 返回 null 表示今天做不出任何一道 —— 客人吃不上饭，由调用方按缺料处理。
+    /// 参数收 <see cref="GuestFaction"/> 而不是 GuestData：这一层不需要 Unity 类型，自检能离线跑。
+    /// </summary>
+    public Recipe PickFor(GuestFaction faction, Func<Recipe, bool> canCook, Random rng)
+    {
+        if (canCook == null || served.Count == 0)
+        {
+            return null;
+        }
+
+        int totalWeight = 0;
+        for (int i = 0; i < served.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(served[i]);
+            if (recipe == null || !canCook(recipe))
+            {
+                continue;
+            }
+
+            totalWeight += WeightOf(recipe, faction);
+        }
+
+        if (totalWeight <= 0)
+        {
+            return null;
+        }
+
+        int roll = (rng ?? SharedRandom).Next(0, totalWeight);
+        for (int i = 0; i < served.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(served[i]);
+            if (recipe == null || !canCook(recipe))
+            {
+                continue;
+            }
+
+            roll -= WeightOf(recipe, faction);
+            if (roll < 0)
+            {
+                return recipe;
+            }
+        }
+
+        return null;
+    }
+
+    private static int WeightOf(Recipe recipe, GuestFaction faction)
+    {
+        if (recipe.crowd == GuestFaction.None)
+        {
+            return 1;
+        }
+
+        return recipe.crowd == faction ? CrowdWeight : 1;
+    }
+
+    private static readonly Random SharedRandom = new Random();
+
+    /// <summary>「白粥、清炒时蔬、阳春面」。</summary>
+    public string DescribeServed()
+    {
+        if (served.Count == 0)
+        {
+            return "（无）";
+        }
+
+        string text = string.Empty;
+        for (int i = 0; i < served.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(served[i]);
+            if (i > 0)
+            {
+                text += "、";
+            }
+
+            text += recipe != null ? recipe.name : served[i];
+        }
+
+        return text;
+    }
+}

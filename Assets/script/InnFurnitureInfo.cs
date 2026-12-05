@@ -99,6 +99,12 @@ public static class InnFurnitureInfo
             parts.Add($"备料 +{data.mealBonus}");
         }
 
+        // 第 11 周：橱柜/货架同时是「食材仓」——每件 +8 份库存上限
+        if (data.providesTags != null && data.providesTags.Contains(FurnitureTag.Storage))
+        {
+            parts.Add($"库存 +{InnInventory.CapPerCabinet}");
+        }
+
         if (data.providesTags != null)
         {
             for (int i = 0; i < data.providesTags.Count; i++)

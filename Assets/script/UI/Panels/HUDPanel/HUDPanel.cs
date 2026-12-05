@@ -238,7 +238,19 @@ public class HUDPanel : HUDPanelBase
         }
 
         return $"｜床位 {director.BedsUsed}/{director.BedsTotal}｜声誉 {director.ReputationRounded}"
-               + $"｜小二 {InnWaiter.StatusText}";
+               + $"｜小二 {InnWaiter.StatusText}"
+               + KitchenSuffix(director);
+    }
+
+    /// <summary>
+    /// 「｜厨 2单」/「｜厨 未雇」/「｜缺料!」。
+    /// 库存和菜单放不进这一行（会溢出），所以 HUD 只报两个玩家必须立刻知道的状态：
+    /// 厨房有没有积压、今天有没有客人因为缺料没吃上饭。
+    /// </summary>
+    private static string KitchenSuffix(InnDirector director)
+    {
+        string cook = director.CookOnDuty ? $"｜厨 {director.Kitchen.PendingCount}单" : "｜厨 未雇";
+        return director.OutOfStockToday > 0 ? cook + "｜缺料!" : cook;
     }
 
     /// <summary>外部提示（UIToast）优先于导演提示，互不覆盖。</summary>

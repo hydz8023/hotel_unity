@@ -333,11 +333,37 @@ public class UIManager : MonoBehaviour
             return Instantiate(config.prefab, parent);
         }
 
+        // 代码搭建的面板（第 11 周起）：不维护预制体，直接建根节点再挂组件。
+        // 只有明确支持的几个面板走这条路，其余缺 prefab 仍然报错 —— 免得配置漏了却静默半残。
+        GameObject built = BuildPanelInCode(config.panelId, parent);
+        if (built != null)
+        {
+            return built;
+        }
+
         Debug.LogError($"面板 {config.panelId} 未配置 Prefab，无法实例化。");
         GameObject fallback = new GameObject(config.panelId, typeof(RectTransform));
         fallback.layer = LayerMask.NameToLayer("UI");
         fallback.transform.SetParent(parent, false);
         return fallback;
+    }
+
+    private static GameObject BuildPanelInCode(string panelId, Transform parent)
+    {
+        GameObject go = null;
+        if (panelId == ResolvePanelId(typeof(MenuPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(MenuPanel));
+        }
+
+        if (go == null)
+        {
+            return null;
+        }
+
+        go.layer = LayerMask.NameToLayer("UI");
+        go.transform.SetParent(parent, false);
+        return go;
     }
 
     private void ShowHandle(UIPanelHandle handle, object param)
@@ -433,6 +459,16 @@ public class UIManager : MonoBehaviour
             config.blockInputBelow = true;
             config.pauseGameplay = true;
             config.prefab = Instance?.questPrefab;
+            return config;
+        }
+
+        // 今日菜单（第 11 周）：整个面板由代码搭，没有预制体 —— 见 InstantiatePanel 的构造分支
+        if (panelId == ResolvePanelId(typeof(MenuPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
             return config;
         }
 

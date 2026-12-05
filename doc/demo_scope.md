@@ -196,7 +196,9 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 10 — 家具功能与商店（已完成，对应 TimeLine v0.4 第 10 周）**：家具从「有/没有的标签」升级成「有数值的功能件」—— `FurnitureData` 加 `diningSeats`（餐位）/ `roomFeeBonus`（房费加成，取全场最好的床）/ `mealBonus`（备料，累加后封顶），`NeedMatcher.MealValue` 把餐位换成单人餐费（每 3 席 +1 两、封顶 +4，备料另加、封顶 +3）。于是「买桌椅就有餐饮收入提升」第一次成立：起步 5 席 → 9 两/人，摆到 18 席 + 橱柜 → 14 两/人，8 位客人日收入 221 → 261（见 [playtest_sim.md](playtest_sim.md) 第 10 周对照）。商店 `ShopPanel` 加 6 个分类页签（全部/桌椅/床铺/厨房/陈设/器物）与每行两排文字（名字+分类 / 功能说明，数值优先）；页签搭在 `ScrollRect` 顶部并把 Viewport 顶边收进来 —— **页签不能放进 Content**，否则翻两行就滚走了。家具扩到 **17 种**（新增方桌/长凳/雕花床/刀枪架/大灶/橱柜/货架/地毯）。新增 `Ctrl+Z`/`Ctrl+Y` 撤销重做：`LayoutHistory` 用**快照对 + 银两增量**而不是逆操作，购买记 `-price`、撤销自动退钱、重做先查余额。旋转打磨：`GridSystem.ClampToGrid` 把吸附点夹进网格内，贴墙的长条家具转 90° 不再「原地变红但看不出为什么」。里程碑已达成：买桌椅直接看到日收入变化，且两段加成各自封顶，床位仍是接客上限。
 
-> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–10 周（店小二 + 预烘焙寻路、家具功能与商店）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 11 周（菜谱与食材）。
+- **Phase 11 — 菜谱与食材（已完成，对应 TimeLine v0.4 第 11 周）**：餐饮从「每人固定餐费」升级成「**今天卖哪几道菜**」。`IngredientInfo` 给 4 种食材（米/菜/肉/酒）单价与每日到货量，`RecipeCatalog` 给 6 道菜（白粥 6 两 6 秒 … 花雕鸡 15 两 16 秒，每道菜有食材配方与偏爱客群），`InnMenu` 管在售 **3–5 道**（`MinServed` 是硬下限：菜单清空等于把餐饮玩法关掉），`InnInventory` 管库存（上限 = 24 + 橱柜数 × 8），`InnKitchen` 管**串行订单队列**（一次只做一道，按菜谱秒数推进）。于是「决定卖哪几道菜」第一次成立：6 道只能上 5 道，卖花雕鸡就得先囤肉和酒，贵菜每单多 7–9 两但成本与出菜时间也更高。收入口径同步改成「**房费入住当场收、饭钱出锅才入账**」：客人只点「在售且料够」的菜，缺料时人照样住下但没有饭钱、满意度 −3，日结写「缺料 N 位」。雇厨子（`C`）厨房自动出菜（1.6 倍 + 每多一口灶 +0.15），没厨子按 `K` 自己做；打烊时 `FlushKitchenBeforeReport()` 强制清算剩余订单，不漏已入住客人的饭钱。`J` 开 `MenuPanel`（**唯一没有预制体的面板**，整屏代码搭）配菜 + 采买。里程碑已达成：开局 3 道便宜菜能跑通，想提收入必须换菜单 + 补货。
+
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–11 周（店小二 + 预烘焙寻路、家具功能与商店、菜谱与食材）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 12 周（客房标签）。
 
 ### 8.5.1 场景外观（2026-12-03）
 
@@ -210,6 +212,22 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - 预览：`Tools/preview_inn_shell.py` 读零件表画等距图（相机参数照抄 `Main Camera`），调比例不用开 Unity。
 
 ### 8.6 文件清单（预估）
+
+**新增（Phase 11 菜谱与食材，2026-12-05）**
+- `Assets/script/InnIngredients.cs`（4 种食材 + `IngredientInfo`：显示名 / 单价 / 每日到货量，纯静态）
+- `Assets/script/RecipeCatalog.cs`（6 道菜的唯一真源：菜价 / 烹饪秒数 / 偏爱客群 / 食材配方；`DefaultServedIds` = 开局 3 道）
+- `Assets/script/InnInventory.cs`（库存：报价 `RestockCost` / 到货 `RestockDaily` / 采买 `Buy` / **先校验再扣料**的 `TryConsume`；上限 = 24 + 橱柜 × 8）
+- `Assets/script/InnMenu.cs`（在售 3–5 道硬边界、`Toggle` 带拒绝原因、`PickFor(faction, canCook, rng)` 客群权重 ×3）
+- `Assets/script/InnKitchen.cs`（串行订单队列：`Tick` 只推进队首、`CompleteFront` 手动出菜、`DrainAll` 打烊清算）
+- `Assets/script/InnCook.cs`（自举厨子：`C` 雇/解雇、`K` 手动出菜、`J` 开菜单面板；不判需求不结算）
+- `Assets/script/UI/Panels/MenuPanel/MenuPanel.cs`（**代码搭建的面板，无预制体**：标题 / 库存 / 6 行菜谱 / 采买 / 关闭）
+- `Assets/Editor/InnKitchenSelfTest.cs`（菜单 **Tools/客栈/自检 菜谱与厨房**，73 条断言）
+- `InnDirector`：`Inventory` / `Menu` / `Kitchen` 三个纯 C# 子系统 + `PrepareKitchenForNewDay` / `PumpKitchen` / `SettleKitchenOrder` / `CookFrontManually` / `FlushKitchenBeforeReport` / `SyncInventoryCapacity` / `NoteIngredientPurchase`
+- `InnConfig`：`outOfStockPenalty` / `ingredientBuyBatch` / `cookOnDutyAtStart`
+- `NeedMatcher.MealValueFor(dishPrice, …)`（菜价 + 餐位 + 备料；旧 `MealValue` 保留同源）
+- `InnDayReport`：`mealIncome` / `ingredientCost` / `dishesSold` / `outOfStock` / `menuCount` / `kitchenFlushed`（**不进 CSV**，只上日结面板，避免旧日志列错位）
+- `UIManager.BuildPanelInCode`（prefab 为空时构造 `MenuPanel`，只认这一个 panelId）
+- `HUDPanel`：`GridText` 尾部加「｜厨 N单」/「｜缺料!」
 
 **新增（Phase 1 已完成）**
 - `Assets/script/FurnitureTag.cs`（枚举）
