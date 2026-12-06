@@ -681,6 +681,7 @@ public class FurniturePlacer : MonoBehaviour
         if (director != null)
         {
             layout.rooms = InnRoomBook.Export(director.RebuildRooms());
+            layout.innRank = director.RankLevel;   // 等级随布局落盘（第 13 周）
         }
 
         LayoutSaver.SaveLayout(layout);
@@ -752,6 +753,8 @@ public class FurniturePlacer : MonoBehaviour
         InnDirector director = InnDirector.Instance;
         if (director != null)
         {
+            // 等级（第 13 周）：旧档没有该字段 → 0，SetRankFromSave 会钳到 1 级
+            director.SetRankFromSave(layout.innRank);
             director.InvalidateSnapshot();
         }
 

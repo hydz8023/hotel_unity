@@ -23,3 +23,4 @@ MonoBehaviour:
   diningSeats: 4
   roomFeeBonus: 0
   mealBonus: 0
+  requiredRank: 1

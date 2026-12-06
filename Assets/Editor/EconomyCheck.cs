@@ -323,6 +323,8 @@ public class EconomyCheckWindow : EditorWindow
                 sb.AppendLine($"  ✓ 接文人后只剩 {afterScholar} 两，不够首扩 {config.expandCost} 两 → 「先摆还是先阔」的冲突成立");
             }
 
+            AppendRankCurve(sb, config, bedPrice, effectiveDayAvg, effMin, effMax);
+
             return sb.ToString();
         }
         finally
@@ -333,6 +335,106 @@ public class EconomyCheckWindow : EditorWindow
             }
         }
     }
+
+    /// <summary>
+    /// 等级曲线（第 13 周）：把「升到第 N 级最少要花多少钱」换算成天数和累计游戏时长，
+    /// 判断「1 小时能到中级客栈」这条里程碑是否成立。
+    ///
+    /// 算法是**下界**：只算扩建、升级费、床位，不含屏风/灶台/柜子这些别的东西。
+    /// 所以真实到达时间只会比这里更晚 —— 这里报「已经超了」就是真的超了。
+    /// </summary>
+    /// <summary>
+    /// 等级曲线（第 13 周）：把「升到第 N 级最少要花多少钱」换算成天数和累计游戏时长，
+    /// 判断「1 小时能到中级客栈」这条里程碑是否成立。
+    ///
+    /// 算法是**下界**：只算扩建、升级费、床位，不含屏风/灶台/柜子这些别的东西。
+    /// 所以真实到达时间只会比这里更晚 —— 这里报「已经超了」就是真的超了。
+    /// </summary>
+    private static void AppendRankCurve(
+        StringBuilder sb, InnConfig config, int bedPrice,
+        float effectiveDayAvg, int effMin, int effMax)
+    {
+        // 每天净收入 = 毛收入（已按 55% 折算）− 自动到货的食材钱。
+        // 自动到货只有米和菜：米 10 份 ×1 + 菜 8 份 ×1，见 IngredientInfo.DailyRestock。
+        int restockCost = 0;
+        for (int i = 0; i < IngredientInfo.Count; i++)
+        {
+            IngredientType type = (IngredientType)i;
+            restockCost += IngredientInfo.DailyRestock(type) * IngredientInfo.UnitPrice(type);
+        }
+
+        float netDaily = Mathf.Max(1f, effectiveDayAvg - restockCost);
+
+        // 一天实际多长：客人一位一位来，最后一位到店后还要等它做决定
+        float avgInterval = (config.spawnIntervalMin + config.spawnIntervalMax) * 0.5f;
+        float avgGuests = (effMin + effMax) * 0.5f;
+        float minutesPerDay = Mathf.Max(0.5f, (avgGuests - 1f) * avgInterval / 60f + 0.5f);
+
+        sb.AppendLine();
+        sb.AppendLine("--- 等级曲线（第 13 周：1 小时能不能到中级客栈）---");
+        sb.AppendLine($"  净日收入估算：毛 {effectiveDayAvg:0} 两 − 自动到货 {restockCost} 两 = {netDaily:0} 两/天");
+        sb.AppendLine($"  一天约 {minutesPerDay:0.0} 分钟（{avgGuests:0.#} 位客人 × 平均间隔 {avgInterval:0}s）");
+        sb.AppendLine("  累计投入只算扩建 + 升级费 + 床位，是下界（不含屏风/灶台/柜子）");
+
+        int expandTimes = 0;
+        int expandSpent = 0;
+        int upgradeSpent = 0;
+        float midMinutes = 0f;
+        int midCost = 0;
+
+        for (int level = 2; level <= InnRank.MaxLevel; level++)
+        {
+            InnRankInfo info = InnRank.Of(level);
+
+            // 扩到这个等级要求的次数（逐次累加，价格每次涨 expandCostGrowth）
+            while (expandTimes < info.minExpand)
+            {
+                expandSpent += Mathf.Max(0, config.expandCost + expandTimes * config.expandCostGrowth);
+                expandTimes++;
+            }
+
+            upgradeSpent += info.upgradeCost;
+            int bedsCost = info.minRooms * bedPrice;
+            int cumulative = expandSpent + upgradeSpent + bedsCost;
+
+            float days = cumulative / netDaily;
+            float minutes = days * minutesPerDay;
+
+            sb.AppendLine();
+            sb.AppendLine($"  {InnRank.Label(level)}：扩建 {info.minExpand} 次（{expandSpent} 两）" +
+                          $" + 升级费 {upgradeSpent} 两 + {info.minRooms} 张床（{bedsCost} 两）" +
+                          $" = 约 {cumulative} 两");
+            sb.AppendLine($"    客流 +{info.guestBonus}/日、房费 +{info.roomFeeBonus} 两、钱庄额度 {info.loanLimit} 两");
+            sb.AppendLine($"    → 约第 {days:0} 天，累计 {minutes:0} 分钟（{minutes / 60f:0.0} 小时）");
+
+            if (level == 3)
+            {
+                midMinutes = minutes;
+                midCost = cumulative;
+            }
+        }
+
+        sb.AppendLine();
+        if (midMinutes <= 70f)
+        {
+            sb.AppendLine($"  ✓ 「中级客栈」约 {midCost} 两 / {midMinutes:0} 分钟可达（目标：1 小时内），数值成立");
+        }
+        else
+        {
+            sb.AppendLine($"  ⚠ 「中级客栈」要 {midCost} 两 / {midMinutes:0} 分钟（>70），1 小时里程碑达不成。");
+            sb.AppendLine("    可选：下调 InnRank 里 3 级的 upgradeCost / minRooms，或抬 baseRoomFee。");
+        }
+
+        // 贷款：额度上限时的利息占净日收入多少 —— 超过 30% 就是「借了就翻不了身」
+        InnBank debt = new InnBank { DailyRate = Mathf.Max(0f, config.loanDailyRate) };
+        int maxLoan = InnRank.Of(3).loanLimit;
+        debt.TryBorrow(maxLoan, maxLoan);
+        float interestShare = debt.InterestDue / netDaily * 100f;
+        sb.AppendLine($"  钱庄：{InnRank.Label(3)} 满额借 {maxLoan} 两 → 每天利息 {debt.InterestDue} 两" +
+                      $"（净日收入的 {interestShare:0.#}%）" +
+                      (interestShare > 30f ? " ⚠ 太重，借了就还不上了" : ""));
+    }
+
 
     private static List<T> LoadAll<T>() where T : Object
     {

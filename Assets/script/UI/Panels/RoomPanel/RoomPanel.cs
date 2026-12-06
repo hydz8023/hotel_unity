@@ -109,6 +109,9 @@ public class RoomPanel : UIPanelBase
 
             Button button = row.GetComponent<Button>();
             button.targetGraphic = bg;
+            // 关掉颜色过渡：ColorTint 会接管 targetGraphic 的颜色，
+            // 把「已挂牌 / 入住中」的行色刷回白色，房间状态就看不出来了
+            button.transition = Selectable.Transition.None;
 
             int captured = i;
             button.onClick.AddListener(() => OnRowClicked(captured));

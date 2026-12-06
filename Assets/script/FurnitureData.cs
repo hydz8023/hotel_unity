@@ -27,6 +27,10 @@ public class FurnitureData : ScriptableObject
     [Tooltip("餐费加成（两）：仅 Storage 类有意义。多件累加，受 InnConfig.mealCabinetBonusMax 封顶")]
     public int mealBonus;
 
+    [Header("解锁（第 13 周）")]
+    [Tooltip("需要几级客栈才买得到。1 = 开局即可买；商店里未达等级的家具会灰掉并写明要求")]
+    public int requiredRank = 1;
+
     /// <summary>
     /// gridSize 的整数格版本。footprint 一律从这里取，避免各处自己 (int) 强转。
     /// </summary>

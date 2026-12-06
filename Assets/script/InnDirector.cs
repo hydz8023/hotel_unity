@@ -33,6 +33,10 @@ public struct InnHudState
     // ── 第 12 周：客房标签 ──
     public int taggedRooms;   // 挂了牌的房间数（对外出售标签的）
     public bool stewardOnDuty;// 掌柜在不在岗（分房精挑 + 标签溢价）
+
+    // ── 第 13 周：等级与钱庄 ──
+    public int innRank;       // 客栈等级 1–4（HUD 左上角显示「小店 Lv2」，名字走 InnRank.Label）
+    public int loanPrincipal;// 当前欠款（>0 时 HUD 显示「欠 N」）
 }
 
 /// <summary>
@@ -78,6 +82,12 @@ public struct InnDayReport
     public int roomTagMissed;        // 客人要标签房、只住到普通房（或没房）的位数
     public int roomTagPremium;       // 标签溢价合计（两）
     public bool stewardOnDuty;       // 当天有没有掌柜
+
+    // ── 第 13 周：等级与钱庄（同样不进 CSV）──
+    public int innRank;              // 当天结束时的客栈等级
+    public int loanPrincipal;        // 当天结束时的欠款本金
+    public int loanInterest;         // 当天扣掉的日息（滚进本金的记 0，另看 loanRolled）
+    public int loanRolled;           // 当天付不出、滚进本金的利息
 }
 
 /// <summary>
@@ -132,6 +142,15 @@ public class InnDirector : MonoBehaviour
     private int roomTagMatchedToday;
     private int roomTagMissedToday;
     private int roomTagPremiumToday;
+
+    // ── 第 13 周：等级与钱庄 ──
+    private readonly InnBank bank = new InnBank();
+    private int innRank = InnRank.MinLevel;
+    private int loanInterestToday;
+    private int loanRolledToday;
+
+    /// <summary>还款不该被算成「今日经营支出」—— 那是资产/负债的置换，不是亏钱。</summary>
+    private bool suppressExpenseTracking;
 
     private InnReputation reputation = new InnReputation();
     private InnRival rival;
@@ -286,6 +305,143 @@ public class InnDirector : MonoBehaviour
     /// <summary>当前生效的经营配置（playtest 需要读数值时用）。</summary>
     public InnConfig Config => config;
 
+    // ── 第 13 周：等级与钱庄 ──
+    /// <summary>当前等级的完整定义（加成、额度、解锁文案都从这里取）。</summary>
+    public InnRankInfo Rank => InnRank.Of(innRank);
+
+    public int RankLevel => innRank;
+
+    /// <summary>钱庄账本。面板只读展示；借钱还钱走 TryBorrow / TryRepay。</summary>
+    public InnBank Bank => bank;
+
+    public int LoanInterestToday => loanInterestToday;
+    public int LoanRolledToday => loanRolledToday;
+
+    /// <summary>当前欠款本金（HUD 用它决定要不要显示「欠 N」）。</summary>
+    public int LoanPrincipal => bank.Principal;
+
+    /// <summary>已经扩建了几次（升级门槛要看它）。取不到 InnExpansion 时按 0 算。</summary>
+    public int ExpandCount
+    {
+        get
+        {
+            InnExpansion expansion = InnExpansion.Instance;
+            return expansion != null ? Mathf.Max(0, expansion.ExpandCount) : 0;
+        }
+    }
+
+    /// <summary>能不能升到下一级（只判条件，不改任何状态）。</summary>
+    public bool CanUpgradeRank(out string reason)
+    {
+        int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
+        return InnRank.CanUpgrade(innRank, ExpandCount, Rooms.Count, silver, out reason);
+    }
+
+    /// <summary>
+    /// 升一级：先校验门槛，再扣钱，最后改等级。
+    /// 失败时**不扣钱也不改等级**，<paramref name="message"/> 是给玩家看的原因。
+    /// </summary>
+    public bool TryUpgradeRank(out string message)
+    {
+        int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
+        if (!InnRank.CanUpgrade(innRank, ExpandCount, Rooms.Count, silver, out message))
+        {
+            return false;
+        }
+
+        InnRankInfo next = InnRank.Next(innRank);
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null)
+        {
+            message = "升级失败：未找到 PlayerWallet";
+            return false;
+        }
+
+        // CanUpgrade 已经查过余额，这里失败只可能是并发扣款
+        if (!wallet.TrySpend(next.upgradeCost))
+        {
+            message = $"银两不足：升级需 {next.upgradeCost} 两";
+            return false;
+        }
+
+        innRank = next.level;
+        message = $"升到「{next.name}」：每日客流 +{next.guestBonus}、房费 +{next.roomFeeBonus}，" +
+                  $"钱庄额度 {next.loanLimit} 两，解锁 {next.unlockText}";
+        ShowToast(message, 6f);
+        return true;
+    }
+
+    /// <summary>读档恢复等级（存档里的值可能被手改，这里钳到 1–4）。</summary>
+    public void SetRankFromSave(int level)
+    {
+        innRank = InnRank.Clamp(level);
+    }
+
+    /// <summary>借一笔进钱包。额度跟着等级走。</summary>
+    public bool TryBorrow(int amount, out string message)
+    {
+        int limit = Rank.loanLimit;
+        if (!bank.TryBorrow(amount, limit))
+        {
+            int available = bank.Available(limit);
+            message = available <= 0
+                ? $"钱庄额度已用满（{limit} 两），先还一部分再借"
+                : $"超出钱庄额度：最多还能借 {available} 两";
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null)
+        {
+            // 回滚账本：钱没到账就不该记这笔债
+            bank.Repay(amount);
+            message = "借钱失败：未找到 PlayerWallet";
+            return false;
+        }
+
+        wallet.Add(amount);
+        message = $"向钱庄借了 {amount} 两（日息 {bank.InterestDue} 两，共欠 {bank.Principal} 两）";
+        return true;
+    }
+
+    /// <summary>还一笔。实际还款额可能小于请求额（欠款封顶 / 银两不够），按实际扣钱。</summary>
+    public bool TryRepay(int amount, out string message)
+    {
+        if (!bank.HasDebt)
+        {
+            message = "没有欠款";
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        int silver = wallet != null ? wallet.Silver : 0;
+
+        // 先按「欠多少」和「有多少钱」取小，再动钱包 —— 否则会扣掉一笔还不上的钱
+        int pay = Mathf.Min(Mathf.Min(amount, bank.Principal), silver);
+        if (pay <= 0)
+        {
+            message = silver <= 0 ? "银两不足，还不上" : "没有可还的金额";
+            return false;
+        }
+
+        // 还款不算当日支出：这是还债，不是今天亏的钱
+        suppressExpenseTracking = true;
+        bool spent = wallet.TrySpend(pay);
+        suppressExpenseTracking = false;
+
+        if (!spent)
+        {
+            message = "银两不足，还不上";
+            return false;
+        }
+
+        int paid = bank.Repay(pay);
+        message = bank.HasDebt
+            ? $"还了 {paid} 两，还欠 {bank.Principal} 两"
+            : $"还清欠款 {paid} 两，无债一身轻";
+        return true;
+    }
+
     private void Awake()
     {
         if (Instance != null && Instance != this)
@@ -307,6 +463,9 @@ public class InnDirector : MonoBehaviour
             config = ScriptableObject.CreateInstance<InnConfig>();
             config.name = "InnConfig(内置默认)";
         }
+
+        // 钱庄日息来自配置（面板改 Inspector 即时生效，不用重启）
+        bank.DailyRate = Mathf.Max(0f, config.loanDailyRate);
 
         if (guestPool == null || guestPool.Count == 0)
         {
@@ -442,8 +601,12 @@ public class InnDirector : MonoBehaviour
             expandBonus = Mathf.Max(0, expansion.ExpandCount) * config.expandGuestBonus;
         }
 
-        int guestMin = config.guestsPerDayMin + expandBonus;
-        int guestMax = config.guestsPerDayMax + expandBonus;
+        // 第 13 周：客栈等级也给客流（升级的第一层回报）。
+        // 刻意和扩建加成并列相加、不乘倍率 —— 乘起来会让「先升级再扩建」变成唯一正解。
+        int rankBonus = Rank.guestBonus;
+
+        int guestMin = config.guestsPerDayMin + expandBonus + rankBonus;
+        int guestMax = config.guestsPerDayMax + expandBonus + rankBonus;
         townFlowToday = Random.Range(guestMin, guestMax + 1);
 
         // 本镇客流先按声誉分账：对街分走的部分不进生成队列（不是"来了再走"，而是根本没来）。
@@ -461,18 +624,19 @@ public class InnDirector : MonoBehaviour
         lastSilver = wallet != null ? wallet.Silver : 0;
 
         string expandHint = expandBonus > 0 ? $"（扩建 +{expandBonus}）" : string.Empty;
+        string rankHint = rankBonus > 0 ? $"（{Rank.name} +{rankBonus}）" : string.Empty;
         string rivalHint = rival != null
             ? $"，{rival.DescribeSteal(stolenToday, townFlowToday, reputation.Value)}"
             : string.Empty;
-        // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）
-        string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单" : string.Empty;
+        // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）、账房（Y）
+        string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单 · Y 账房" : string.Empty;
         ShowToast(
-            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}",
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}",
             7f);
         Debug.Log(
-            $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}，" +
+            $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}{rankHint}，" +
             $"对街分走 {stolenToday}（声誉 {reputation.Rounded} vs {(rival != null ? Mathf.RoundToInt(rival.Reputation) : 0)}），" +
-            $"实际到店 {targetGuestsToday}");
+            $"实际到店 {targetGuestsToday}，等级 {InnRank.Label(innRank)}，欠款 {bank.Principal}");
     }
 
     /// <summary>
@@ -488,6 +652,8 @@ public class InnDirector : MonoBehaviour
         roomTagMatchedToday = 0;
         roomTagMissedToday = 0;
         roomTagPremiumToday = 0;
+        loanInterestToday = 0;
+        loanRolledToday = 0;
 
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         SyncInventoryCapacity(placed);
@@ -685,6 +851,10 @@ public class InnDirector : MonoBehaviour
         // 打烊前把厨房清空：剩下的单强制出菜并入账，否则日结会少一截餐饮收入
         FlushKitchenBeforeReport();
 
+        // 钱庄日息（第 13 周）：打烊时结息。付得出就扣钱进当日支出，
+        // 付不出就滚进本金（复利）—— 后者必须写进日结，否则玩家会发现欠款莫名变多。
+        AccrueLoanInterest();
+
         // 先让委托板按今天的成绩结算（可能完成「日盈利/声誉」类委托并发奖），
         // 再落报告 —— 否则报告里的委托数会永远比面板慢一天。
         InnQuestBoard board = InnQuestBoard.Instance;
@@ -738,6 +908,31 @@ public class InnDirector : MonoBehaviour
 
         day++;
         yield return new WaitForSeconds(Mathf.Max(0f, nextDayDelay));
+    }
+
+    /// <summary>
+    /// 打烊结息。付得出 → 扣钱进当日支出；付不出 → 滚进本金（复利）。
+    /// 注意这里 dayRunning 已经是 false，钱包变化不会被 HandleSilverChanged 再记一次。
+    /// </summary>
+    private void AccrueLoanInterest()
+    {
+        int due = bank.InterestDue;
+        if (due <= 0)
+        {
+            return;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet != null && wallet.Silver >= due && wallet.TrySpend(due))
+        {
+            dayExpense += due;
+            loanInterestToday = due;
+            return;
+        }
+
+        // 付不出：滚进本金。这是「不还钱会越欠越多」的唯一体现，必须让玩家在日结看到
+        bank.RollInterest(due);
+        loanRolledToday = due;
     }
 
     /// <summary>日结面板底部的一句形势：本镇客流被对街分走多少、声誉差多少。</summary>
@@ -814,6 +1009,27 @@ public class InnDirector : MonoBehaviour
             ? "\n掌柜在岗：按房间标签分房，标签房收溢价"
             : "\n掌柜未雇：客人先到先住（按 P 雇一个，标签房才卖得出价钱）");
 
+        // 等级与钱庄（第 13 周）：等级说明「今天的客流里有多少是升级换来的」，
+        // 欠款说明「明天还要付多少利息」。不写的话，玩家只会觉得钱莫名少了。
+        InnRankInfo rank = Rank;
+        string rankBonus = rank.guestBonus > 0 ? $"（客流 +{rank.guestBonus}、房费 +{rank.roomFeeBonus}）" : string.Empty;
+        sb.Append($"\n客栈 {InnRank.Label(innRank)}{rankBonus}");
+        if (!InnRank.IsMax(innRank))
+        {
+            InnRankInfo next = InnRank.Next(innRank);
+            sb.Append($"　下一级「{next.name}」需 {next.upgradeCost} 两 · 按 Y 开账房");
+        }
+
+        if (bank.HasDebt)
+        {
+            sb.Append($"\n钱庄欠 {bank.Principal} 两");
+            sb.Append(loanInterestToday > 0
+                ? $"，今日利息 {loanInterestToday} 两"
+                : loanRolledToday > 0
+                    ? $"，今日利息 {loanRolledToday} 两付不出、已滚进本金"
+                    : "，今日未结息");
+        }
+
         return sb.ToString();
     }
 
@@ -850,6 +1066,10 @@ public class InnDirector : MonoBehaviour
             roomTagMissed = roomTagMissedToday,
             roomTagPremium = roomTagPremiumToday,
             stewardOnDuty = InnSteward.HasSteward,
+            innRank = innRank,
+            loanPrincipal = bank.Principal,
+            loanInterest = loanInterestToday,
+            loanRolled = loanRolledToday,
             townFlow = townFlowToday,
             rivalStolen = stolenToday,
             reputation = reputation.Rounded,
@@ -940,7 +1160,7 @@ public class InnDirector : MonoBehaviour
     private void HandleSilverChanged(int value)
     {
         int delta = value - lastSilver;
-        if (delta < 0 && dayRunning)
+        if (delta < 0 && dayRunning && !suppressExpenseTracking)
         {
             dayExpense += -delta;
         }
@@ -1130,6 +1350,10 @@ public class InnDirector : MonoBehaviour
                 out int roomPart, out _);
 
             baseIncome = roomPart;
+
+            // 第 13 周：客栈等级带来的房费加成（「店有名号，房钱自然也贵些」）。
+            // 和家具的 roomFeeBonus 相加，不相乘 —— 乘法会让满配雕花床变成唯一解。
+            baseIncome += Mathf.Max(0, Rank.roomFeeBonus);
 
             // 第 12 周：标签房溢价。只有掌柜在岗才收得到 —— 分房是他的活，
             // 没人分房时客人只是「先到先住」，卖不出标签的价钱。
@@ -1418,6 +1642,8 @@ public class InnDirector : MonoBehaviour
             bedsTotal = roomLedger.Capacity,
             taggedRooms = InnRoomLayout.CountTagged(rooms),
             stewardOnDuty = InnSteward.HasSteward,
+            innRank = innRank,
+            loanPrincipal = bank.Principal,
             reputation = reputation.Rounded,
             stolenToday = stolenToday,
             townFlow = townFlowToday,
@@ -1572,6 +1798,10 @@ public class InnDirector : MonoBehaviour
         roomTagMatchedToday = 0;
         roomTagMissedToday = 0;
         roomTagPremiumToday = 0;
+        loanInterestToday = 0;
+        loanRolledToday = 0;
+        innRank = InnRank.MinLevel;   // F8 是「新开一局」：等级和债务一起归零
+        bank.Reset();
         inventory.Reset();
         menu.ResetToDefault();
         kitchen.Clear();

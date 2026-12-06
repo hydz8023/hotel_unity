@@ -45,6 +45,8 @@ public static class FurnitureGenerator
         public int diningSeats;
         public int roomFeeBonus;
         public int mealBonus;
+        /// <summary>需要几级客栈才买得到（0 当 1 处理）。见 InnRank。</summary>
+        public int requiredRank;
     }
 
     [MenuItem("客栈/生成基础家具")]
@@ -421,6 +423,7 @@ public static class FurnitureGenerator
         data.diningSeats = spec.diningSeats;
         data.roomFeeBonus = spec.roomFeeBonus;
         data.mealBonus = spec.mealBonus;
+        data.requiredRank = Mathf.Max(1, spec.requiredRank);
         if (data.providesTags == null)
         {
             data.providesTags = new System.Collections.Generic.List<FurnitureTag>();
@@ -447,9 +450,9 @@ public static class FurnitureGenerator
             // 改这里必须同步 Assets/Data/*.asset 的 price 字段，否则跑一次本菜单会把价格写回默认值。
             case "table_01":   return new Spec { displayName = "木桌", scale = new Vector3(1.0f, 0.5f, 1.0f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 4 };
             case "chair_01":   return new Spec { displayName = "木椅", scale = new Vector3(0.6f, 0.45f, 0.6f), gridSize = new Vector2(1, 1), price = 20, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 1 };
-            case "counter_01": return new Spec { displayName = "柜台", scale = new Vector3(2.0f, 1.0f, 0.8f), gridSize = new Vector2(2, 1), price = 260, category = FurnitureCategory.Counter };
+            case "counter_01": return new Spec { displayName = "柜台", scale = new Vector3(2.0f, 1.0f, 0.8f), gridSize = new Vector2(2, 1), price = 260, category = FurnitureCategory.Counter, requiredRank = 4 };
             case "screen_01":  return new Spec { displayName = "屏风", scale = new Vector3(2.0f, 1.6f, 0.15f), gridSize = new Vector2(2, 1), price = 40, category = FurnitureCategory.Screen, tags = new[] { FurnitureTag.Quiet } };
-            case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting };
+            case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting, requiredRank = 3 };
             case "vase_01":    return new Spec { displayName = "花瓶", scale = new Vector3(0.4f, 0.7f, 0.4f), gridSize = new Vector2(1, 1), price = 55, category = FurnitureCategory.Decoration };
             case "bed_01":     return new Spec { displayName = "木床", scale = new Vector3(1.0f, 0.45f, 2.0f), gridSize = new Vector2(1, 2), price = 25, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging } };
             case "weapon_rack_01": return new Spec { displayName = "兵器架", scale = new Vector3(1.2f, 1.5f, 0.3f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
@@ -457,13 +460,13 @@ public static class FurnitureGenerator
 
             // ── 第 10 周：功能化与扩充。价格口径：功能更强的同类件更贵，
             //    但"量"的投入（床/桌）必须便宜，否则玩家只会买关键件、不铺量。
-            case "table_02":   return new Spec { displayName = "方桌", scale = new Vector3(2.0f, 0.5f, 1.0f), gridSize = new Vector2(2, 1), price = 45, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 6 };
+            case "table_02":   return new Spec { displayName = "方桌", scale = new Vector3(2.0f, 0.5f, 1.0f), gridSize = new Vector2(2, 1), price = 45, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 6, requiredRank = 2 };
             case "bench_01":   return new Spec { displayName = "长凳", scale = new Vector3(2.0f, 0.35f, 0.5f), gridSize = new Vector2(2, 1), price = 30, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 3 };
-            case "bed_02":     return new Spec { displayName = "雕花床", scale = new Vector3(1.0f, 0.55f, 2.0f), gridSize = new Vector2(1, 2), price = 90, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging }, roomFeeBonus = 8 };
-            case "weapon_rack_02": return new Spec { displayName = "刀枪架", scale = new Vector3(2.0f, 1.5f, 0.3f), gridSize = new Vector2(2, 1), price = 70, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon } };
-            case "stove_02":   return new Spec { displayName = "大灶", scale = new Vector3(2.0f, 0.9f, 2.0f), gridSize = new Vector2(2, 2), price = 90, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen } };
-            case "cabinet_01": return new Spec { displayName = "橱柜", scale = new Vector3(1.0f, 1.4f, 2.0f), gridSize = new Vector2(1, 2), price = 60, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 2 };
-            case "shelf_01":   return new Spec { displayName = "货架", scale = new Vector3(1.0f, 1.6f, 1.0f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 1 };
+            case "bed_02":     return new Spec { displayName = "雕花床", scale = new Vector3(1.0f, 0.55f, 2.0f), gridSize = new Vector2(1, 2), price = 90, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging }, roomFeeBonus = 8, requiredRank = 2 };
+            case "weapon_rack_02": return new Spec { displayName = "刀枪架", scale = new Vector3(2.0f, 1.5f, 0.3f), gridSize = new Vector2(2, 1), price = 70, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon }, requiredRank = 3 };
+            case "stove_02":   return new Spec { displayName = "大灶", scale = new Vector3(2.0f, 0.9f, 2.0f), gridSize = new Vector2(2, 2), price = 90, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen }, requiredRank = 3 };
+            case "cabinet_01": return new Spec { displayName = "橱柜", scale = new Vector3(1.0f, 1.4f, 2.0f), gridSize = new Vector2(1, 2), price = 60, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 2, requiredRank = 2 };
+            case "shelf_01":   return new Spec { displayName = "货架", scale = new Vector3(1.0f, 1.6f, 1.0f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 1, requiredRank = 2 };
             case "rug_01":     return new Spec { displayName = "地毯", scale = new Vector3(2.0f, 0.05f, 2.0f), gridSize = new Vector2(2, 2), price = 35, category = FurnitureCategory.Decoration };
             default: throw new System.ArgumentException($"未知家具 id: {id}");
         }

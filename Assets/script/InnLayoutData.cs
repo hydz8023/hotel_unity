@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -17,6 +17,13 @@ public class InnLayoutData
 
     /// <summary>客房挂牌（第 12 周，version 3 起）。旧存档没有该字段，读出来是空表。</summary>
     public List<RoomRecord> rooms = new List<RoomRecord>();
+
+    /// <summary>
+    /// 客栈等级（第 13 周，version 4 起）。旧存档没有该字段 → 0，
+    /// 读档时统一按 1 级兜底（见 InnDirector.SetRankFromSave 里的 Clamp）。
+    /// 等级存布局档而不是另开一份：它决定哪些家具买得到，跟布局是同一件事。
+    /// </summary>
+    public int innRank = 1;
 
     public int version = CurrentVersion;
 }

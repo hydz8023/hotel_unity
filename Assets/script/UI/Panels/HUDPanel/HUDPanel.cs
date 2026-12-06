@@ -208,9 +208,12 @@ public class HUDPanel : HUDPanelBase
         Vector2Int size = expansion.CurrentSize;
         if (gridText != null)
         {
+            // 第 13 周：等级放到最前面。玩家点「扩建」前应该先知道自己是几级店
+            InnDirector director = InnDirector.Instance;
+            string rank = director != null ? InnRank.Label(director.RankLevel) + "｜" : string.Empty;
             string sizeText = expansion.IsMaxed
-                ? $"客栈 {size.x}×{size.y}｜已满级"
-                : $"客栈 {size.x}×{size.y}";
+                ? $"{rank}{size.x}×{size.y}｜已满级"
+                : $"{rank}{size.x}×{size.y}";
             gridText.text = sizeText + StatSuffix();
         }
 
@@ -238,10 +241,13 @@ public class HUDPanel : HUDPanelBase
         }
 
         string steward = InnSteward.HasSteward ? "｜掌柜 在" : string.Empty;
+        // 有欠款才显示（不欠钱时不占地方）：欠款是每天要付利息的，HUD 里必须看得见
+        string debt = director.LoanPrincipal > 0 ? $"｜欠 {director.LoanPrincipal}" : string.Empty;
         return $"｜客房 {director.BedsUsed}/{director.BedsTotal}（挂 {director.TaggedRooms}）" +
                $"｜声誉 {director.ReputationRounded}" +
                $"｜小二 {InnWaiter.StatusText}" +
                steward +
+               debt +
                KitchenSuffix(director);
     }
 

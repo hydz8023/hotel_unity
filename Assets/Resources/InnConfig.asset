@@ -35,6 +35,8 @@ MonoBehaviour:
   roomTagMatchGain: 2
   roomTagMismatchPenalty: 5
   stewardOnDutyAtStart: 0
+  loanDailyRate: 0.02
+  loanStep: 100
   bedCapacityPerDay: 1
   waiterOnDutyAtStart: 1
   waiterSpeed: 2.2

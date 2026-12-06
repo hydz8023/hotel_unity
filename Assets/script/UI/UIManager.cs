@@ -359,6 +359,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(RoomPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(LedgerPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(LedgerPanel));
+        }
 
         if (go == null)
         {
@@ -478,6 +482,16 @@ public class UIManager : MonoBehaviour
 
         // 客房挂牌（第 12 周）：同样是代码搭的面板
         if (panelId == ResolvePanelId(typeof(RoomPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 账房（第 13 周）：等级 + 钱庄，代码搭的面板
+        if (panelId == ResolvePanelId(typeof(LedgerPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

@@ -200,7 +200,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 - **Phase 12 — 客房标签（已完成，对应 TimeLine v0.4 第 12 周）**：住宿从「有床就行」升级成「**这间房卖什么**」。房间不是画出来的，而是**按距离聚类**：一张床 + 周围 2 格内的家具算一间房（`InnRoomLayout.Build`），家具归给最近的那张床，超过半径就归大堂 —— 同一套网格既能摆大堂也能隔客房，玩家不用学额外操作。每间房按**家具组合**检测候选标签：**静修**（屏风 + 床离入口 ≥4 + 房内无桌椅）、**兵器**（兵器架 + 地毯）、**雅室**（花瓶 + 雕花床），房型分**通铺**（木床）与**地字房**（雕花床）。玩家在 `T` 面板**挂牌**决定对外卖哪个标签（单候选自动挂、多候选必须手选，一间房不能同时卖静修和兵器）。分房只走 `InnRoomLayout.Plan` 一个入口：客人不挑就优先给没挂牌的房；有愿望且有空着的对应房 → 匹配；**雇掌柜（`P`）才精挑**，标签房收 4 两溢价并加满意度，没有对应房就不将就（客人走、日结归因「没有静修房」）；**没掌柜先到先住**，住不合心意扣 5 满意度、拿不到溢价。于是「同尺寸房间的差异化布置」第一次成立：同样的 5×5，摆屏风卖给文人、摆兵器架+地毯卖给侠客、摆花瓶+雕花床卖给商贾（新增第 4 类客人）。挂牌随 `InnLayoutData.rooms`（version 3）落盘，床一移动 key 就变、旧挂牌自动作废。里程碑已达成：文人住静修房满意度 +2、房费 +4；摆错家具的惩罚是明确的（有掌柜直接丢客，没掌柜掉满意度）。
 
-> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 第 9–12 周（店小二 + 预烘焙寻路、家具功能与商店、菜谱与食材、客房标签）已完成。下一段按 [TimeLine.md](TimeLine.md) 推进第 13 周（经济与升级）。
+> v0.3 全部四周（第 5–8 周）已完成，标签包 `v0.3` 与更新说明见 [release_v0.3.md](release_v0.3.md)。v0.4 全部五周（第 9–13 周：店小二 + 预烘焙寻路、家具功能与商店、菜谱与食材、客房标签、经济与升级）已完成，v0.4 版本里程碑「布置即玩法」达成。下一段按 [TimeLine.md](TimeLine.md) 推进 v0.5 第 14 周（势力好感）。
 
 ### 8.5.1 场景外观（2026-12-03）
 
@@ -214,6 +214,20 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - 预览：`Tools/preview_inn_shell.py` 读零件表画等距图（相机参数照抄 `Main Camera`），调比例不用开 Unity。
 
 ### 8.6 文件清单（预估）
+
+**新增（Phase 13 经济与升级，2026-12-06）**
+- `Assets/script/InnRank.cs`（4 档等级表：`InnRankInfo` + `Of/Clamp/Label/IsMax/Next/CanUpgrade/RequirementText`，纯 C#）
+- `Assets/script/InnBank.cs`（钱庄账本：`Principal/InterestDue/Available/TryBorrow/Repay/RollInterest`，不碰钱包）
+- `Assets/script/UI/Panels/LedgerPanel/LedgerPanel.cs`（**代码搭建，无预制体**：上半等级 + 升级按钮，下半钱庄借还）
+- `Assets/Editor/InnEconomySelfTest.cs`（菜单 **Tools/客栈/自检 经济与升级**，71 条断言）
+- `FurnitureData.requiredRank`（家具解锁等级），`bed_02/table_02/cabinet_01/shelf_01` = 2 级、`stove_02/weapon_rack_02/lantern_01` = 3 级、`counter_01` = 4 级
+- `InnLayoutData.innRank`（version 4）；`FurniturePlacer` 存档写入、读档恢复（旧档兜到 1 级）
+- `InnConfig`：`loanDailyRate` / `loanStep`
+- `InnDayReport`：`innRank` / `loanPrincipal` / `loanInterest` / `loanRolled`（**不进 CSV**）；`InnHudState`：`innRank` / `rankName` / `loanPrincipal`
+- `InnDirector`：`Rank` / `Bank` / `TryUpgradeRank` / `TryBorrow` / `TryRepay` / `SetRankFromSave`，`StartDay` 加等级客流、`TryServeGuest` 加等级房费、`EndDay` 结息
+- `ShopPanel`：未达等级的行变暗 + 右侧写「需 N 级」，标题行显示当前等级
+- `HUDPanel`：左上改「小店 Lv2｜5×5」，有欠款时多一段「｜欠 200」
+- 顺手修：`Button` 默认 ColorTint 会覆盖 `targetGraphic` 颜色 → 商店行与客房行改 `Transition.None`
 
 **新增（Phase 12 客房标签，2026-12-05）**
 - `Assets/script/InnRoomTag.cs`（`RoomTag` 位标志 + `RoomType` + `RoomTagInfo`：显示名 / 达成条件 / 客人愿望文案）

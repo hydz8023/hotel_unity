@@ -82,8 +82,13 @@ public class InnConfig : ScriptableObject
     [Tooltip("开局是否已经雇了掌柜。关闭后客人先到先住、住不合心意掉满意度，标签房也卖不出溢价")]
     public bool stewardOnDutyAtStart = false;
 
-    [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]
-    [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
+    [Header("等级与钱庄（第 13 周）")]
+    [Tooltip("钱庄日息（0.02 = 每天 2%）。欠款越多利息越重；付不出会滚进本金")]
+    public float loanDailyRate = 0.02f;
+    [Tooltip("账房面板里一次借/还的步长（两）")]
+    public int loanStep = 100;
+
+    [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]    [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
     public bool waiterOnDutyAtStart = true;
     [Tooltip("跑堂移动速度（米/秒）。比客人走路快一点，否则永远追不上")]
     public float waiterSpeed = 2.2f;

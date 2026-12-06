@@ -26,6 +26,8 @@ public class ShopPanel : ShopPanelBase
 
     private static readonly Color TabActiveColor = new Color(0.62f, 0.47f, 0.20f, 1f);
     private static readonly Color TabIdleColor = new Color(0.22f, 0.22f, 0.26f, 1f);
+    /// <summary>未解锁的行：比正常行暗一档，配合右侧的「需 N 级」才不会被当成可买。</summary>
+    private static readonly Color LockedRowColor = new Color(0.15f, 0.15f, 0.17f, 1f);
 
     private void Awake()
     {
@@ -89,8 +91,22 @@ public class ShopPanel : ShopPanelBase
 
     private void RefreshWalletDisplay()
     {
-        if (moneyText != null)
-            moneyText.text = $"银两：{(wallet != null ? wallet.Silver : 0)}";
+        if (moneyText == null)
+        {
+            return;
+        }
+
+        // 等级也挂在这一行：玩家看到「需 3 级客栈」时，能立刻知道自己现在几级
+        InnDirector director = InnDirector.Instance;
+        string rank = director != null ? $"｜{InnRank.Label(director.RankLevel)}" : string.Empty;
+        moneyText.text = $"银两：{(wallet != null ? wallet.Silver : 0)}{rank}";
+    }
+
+    /// <summary>当前等级。取不到导演时按 1 级（等于「什么都买得到」的旧行为会误导玩家，这里选严格）。</summary>
+    private static int CurrentRank()
+    {
+        InnDirector director = InnDirector.Instance;
+        return director != null ? director.RankLevel : InnRank.MinLevel;
     }
 
     private RectTransform ResolveContent()
@@ -273,10 +289,14 @@ public class ShopPanel : ShopPanelBase
         rect.sizeDelta = new Vector2(0f, 80f);
 
         Image bg = item.GetComponent<Image>();
-        bg.color = new Color(0.22f, 0.22f, 0.26f, 1f);
+        bool locked = furniture.requiredRank > CurrentRank();
+        bg.color = locked ? LockedRowColor : new Color(0.22f, 0.22f, 0.26f, 1f);
 
         Button button = item.GetComponent<Button>();
         button.targetGraphic = bg;
+        // 关掉颜色过渡：Button 的 ColorTint 会接管 targetGraphic 的颜色，
+        // 把「未解锁」的暗色刷回白色，玩家就分不出哪几行买不了。
+        button.transition = Selectable.Transition.None;
         FurnitureData captured = furniture;
         button.onClick.AddListener(() => OnBuyClicked(captured));
 
@@ -310,10 +330,11 @@ public class ShopPanel : ShopPanelBase
         nameRect.offsetMin = new Vector2(88f, -2f);
         nameRect.offsetMax = new Vector2(0f, -6f);
 
-        // 第二行：这件家具到底干什么用的（数值优先）
+        // 第二行：这件家具到底干什么用的（数值优先）；未解锁时改成「怎么解锁」
         Text functionText = CreateText(item.transform, "Function",
-            InnFurnitureInfo.FunctionText(furniture), TextAnchor.UpperLeft, 15);
-        functionText.color = new Color(0.72f, 0.78f, 0.72f);
+            locked ? LockText(furniture) : InnFurnitureInfo.FunctionText(furniture), TextAnchor.UpperLeft, 15);
+        functionText.color = locked ? new Color(0.78f, 0.6f, 0.42f) : new Color(0.72f, 0.78f, 0.72f);
+        functionText.supportRichText = true;
         RectTransform functionRect = functionText.GetComponent<RectTransform>();
         functionRect.anchorMin = new Vector2(0f, 0f);
         functionRect.anchorMax = new Vector2(0.62f, 0.5f);
@@ -321,7 +342,9 @@ public class ShopPanel : ShopPanelBase
         functionRect.offsetMax = new Vector2(0f, 2f);
 
         // 价格
-        Text priceText = CreateText(item.transform, "Price", $"{furniture.price} 两", TextAnchor.MiddleRight, 21);
+        Text priceText = CreateText(item.transform, "Price",
+            locked ? $"需 {furniture.requiredRank} 级" : $"{furniture.price} 两", TextAnchor.MiddleRight, 21);
+        priceText.color = locked ? new Color(0.86f, 0.66f, 0.46f) : Color.white;
         RectTransform priceRect = priceText.GetComponent<RectTransform>();
         priceRect.anchorMin = new Vector2(0.62f, 0f);
         priceRect.anchorMax = Vector2.one;
@@ -350,6 +373,16 @@ public class ShopPanel : ShopPanelBase
     private void OnBuyClicked(FurnitureData furniture)
     {
         ResolveDependencies();
+
+        // 等级不够（第 13 周）：先拦在这里，给一句「怎么才能买」，而不是让玩家点半天没反应
+        int rank = CurrentRank();
+        if (furniture.requiredRank > rank)
+        {
+            SetMessage($"{furniture.furnitureName} 要 {furniture.requiredRank} 级客栈才进得到货（现在 {InnRank.Label(rank)}）");
+            UIToast.ShowWarning(
+                $"{furniture.furnitureName} 需 {furniture.requiredRank} 级客栈｜按 Y 开账房升级");
+            return;
+        }
 
         if (wallet == null)
         {
@@ -381,6 +414,14 @@ public class ShopPanel : ShopPanelBase
         // 关闭商店（恢复 World 输入）后进入放置预览
         RequestClose();
         placementPreview.StartPlacement(furniture);
+    }
+
+    /// <summary>未解锁时第二行写什么：告诉玩家去哪一级、那一级还带什么好处。</summary>
+    private static string LockText(FurnitureData furniture)
+    {
+        InnRankInfo info = InnRank.Of(furniture.requiredRank);
+        return $"<color=#E0A870>未解锁：{InnRank.Label(furniture.requiredRank)}起售</color>" +
+               $"（升到这一级：客流 +{info.guestBonus}、房费 +{info.roomFeeBonus}）";
     }
 
     private void ClearItems()

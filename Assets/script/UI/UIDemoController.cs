@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 开发期辅助：按键演示 HUD 刷新与日结面板开关。
 /// 挂到场景中任意对象即可；正式经营逻辑接入后可移除此组件。
-/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店
+/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店 / Y 账房
 /// </summary>
 public class UIDemoController : MonoBehaviour
 {
@@ -113,6 +113,20 @@ public class UIDemoController : MonoBehaviour
             else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
             {
                 UIManager.ShowPanel<QuestPanel>();
+            }
+        }
+
+        // Y：账房（等级 + 钱庄）。Ctrl+Y 是重做，必须让开 —— 否则玩家按一下重做就弹面板
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (Input.GetKeyDown(KeyCode.Y) && !ctrl)
+        {
+            if (UIManager.Instance.IsOpen<LedgerPanel>())
+            {
+                UIManager.Instance.Close("Ledger");
+            }
+            else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
+            {
+                UIManager.ShowPanel<LedgerPanel>();
             }
         }
     }
