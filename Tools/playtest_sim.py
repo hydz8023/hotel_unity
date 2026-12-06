@@ -7,11 +7,14 @@ Playtest 模型仿真（不启动 Unity，不做真实输入）。
 里那些纯数值问题（要不要买这件家具、扩建值不值、日收入和家具总价的比例）。
 
 口径来源（都在代码里，改这里必须同步改代码）：
-  - InnDirector.DayLoop / StartDay / WaitForDayEnd / EndDay
+  - InnDirector.DayLoop / StartDay / WaitForDayEnd / EndDay / TryServeGuest
   - Guest.UpdateWalking / UpdateWaiting（走 1.2s 后开始扣耐心，每 0.4s 判一次需求）
   - InnDirector.OnGuestServed / OnGuestLeft（满意度与失败惩罚）
-  - NeedMatcher.Matches / CalculateIncome
-数值来源：直接解析 Assets/Resources/InnConfig.asset、Resources/Guests/*.asset、Data/*.asset
+  - InnRoomLayout.Build / Plan（第 12 周：房间聚类 + 挂牌 + 掌柜精挑）
+  - InnMenu.PickFor / InnInventory（第 11 周：点菜、扣料、缺料）
+  - NeedMatcher.MealValueFor / IncomeBreakdown
+数值来源：直接解析 Assets/Resources/InnConfig.asset、Resources/Guests/*.asset、Data/*.asset，
+菜谱表从 Assets/script/RecipeCatalog.cs 正则抓（改菜谱不用改这个脚本）。
 
 **它不是 Unity 的替代品**：射线拾取、拖拽手感、面板遮挡、帧率这些只能真跑。
 这里只负责「同样的规则、同样的数值，一天会发生什么」。
@@ -24,6 +27,7 @@ Playtest 模型仿真（不启动 Unity，不做真实输入）。
 import glob
 import os
 import random
+import re
 import statistics
 import sys
 
@@ -34,6 +38,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUEST_DIR = os.path.join(ROOT, "Assets", "Resources", "Guests")
 DATA_DIR = os.path.join(ROOT, "Assets", "Data")
 CONFIG_PATH = os.path.join(ROOT, "Assets", "Resources", "InnConfig.asset")
+RECIPE_PATH = os.path.join(ROOT, "Assets", "script", "RecipeCatalog.cs")
 
 # ── 与代码对齐的常量 ───────────────────────────────────────
 FIRST_GUEST_DELAY = 3.0      # InnDirector.firstGuestDelay
@@ -46,7 +51,28 @@ REP_GAIN_PER_SERVE = 1.5      # InnReputation.GainPerServed
 REP_LOSS_BAD_REVIEW = 3.0     # InnReputation.LossPerBadReview
 REP_LOSS_TROUBLE = 5.0        # InnReputation.LossPerTrouble
 STEAL_RATE_MIN, STEAL_RATE_MAX = 0.02, 0.40   # InnRival.MinStealRate / MaxStealRate
+
+# FurnitureTag 下标（顺序即序列化值，见 Assets/script/FurnitureTag.cs）
 TAG_LODGING, TAG_QUIET, TAG_WEAPON, TAG_KITCHEN, TAG_DINING = 0, 1, 2, 3, 4
+TAG_STORAGE, TAG_RUG, TAG_DECOR, TAG_DELUXE = 5, 6, 7, 8
+
+# RoomTag 位标志（见 Assets/script/InnRoomTag.cs）
+ROOM_NONE, ROOM_QUIET, ROOM_WEAPON, ROOM_ELEGANT = 0, 1, 2, 4
+ROOM_TAG_NAME = {ROOM_NONE: "通衢", ROOM_QUIET: "静修", ROOM_WEAPON: "兵器", ROOM_ELEGANT: "雅室"}
+
+# GuestFaction（见 Assets/script/GuestFaction.cs）
+FACTION_NAME = {0: "无门无派", 1: "正派", 2: "邪派", 3: "朝廷", 4: "商帮"}
+
+# IngredientType 下标（见 Assets/script/InnIngredients.cs）
+ING_RICE, ING_VEG, ING_MEAT, ING_WINE = 0, 1, 2, 3
+ING_NAME = {ING_RICE: "米", ING_VEG: "菜", ING_MEAT: "肉", ING_WINE: "酒"}
+ING_PRICE = {ING_RICE: 1, ING_VEG: 1, ING_MEAT: 3, ING_WINE: 2}      # IngredientInfo.UnitPrice
+ING_DAILY = {ING_RICE: 10, ING_VEG: 8, ING_MEAT: 0, ING_WINE: 0}     # IngredientInfo.DailyRestock
+INV_BASE_CAP = 24            # InnInventory.BaseCapacity
+INV_CAP_PER_CABINET = 8      # InnInventory.CapPerCabinet
+MENU_MIN_SERVED = 3          # InnMenu.MinServed
+MENU_MAX_SERVED = 5          # InnMenu.MaxServed
+MENU_CROWD_WEIGHT = 3        # InnMenu.CrowdWeight
 
 FAIL_LEAVE_FLAT, FAIL_LEAVE_WITH_PENALTY, FAIL_CAUSE_TROUBLE = 0, 1, 2
 
@@ -102,6 +128,12 @@ def load_config():
         "rivalDailyGrowth": float(raw.get("rivalDailyGrowth", 1.2)),
         "rivalStealBase": float(raw.get("rivalStealBase", 0.06)),
         "rivalStealPerPoint": float(raw.get("rivalStealPerPoint", 0.004)),
+        # 第 11 周：缺料时客人吃不上饭的满意度惩罚
+        "outOfStockPenalty": float(raw.get("outOfStockPenalty", 3)),
+        # 第 12 周：标签房溢价 / 匹配加成 / 不匹配惩罚
+        "roomTagFeeBonus": int(raw.get("roomTagFeeBonus", 4)),
+        "roomTagMatchGain": float(raw.get("roomTagMatchGain", 2)),
+        "roomTagMismatchPenalty": float(raw.get("roomTagMismatchPenalty", 5)),
     }
 
 
@@ -113,10 +145,11 @@ def load_guests():
             {
                 "id": raw["guestTypeId"],
                 "name": raw["displayName"],
+                "faction": int(raw.get("faction", 0)),
                 "mult": float(raw["roomFeeMultiplier"]),
                 "wantsMeal": bool(raw["wantsMeal"]),
-                "requiredTag": int(raw["requiredTag"]),
-                "minDistance": int(raw["minDistanceToEntry"]),
+                # 第 12 周：愿望从「某件家具 + 距离」变成「某个房间标签」
+                "wish": int(raw.get("desiredRoomTag", 0)),
                 "patience": float(raw["patienceSeconds"]),
                 "failBehavior": int(raw["failBehavior"]),
                 "failSilver": int(raw["failSilverPenalty"]),
@@ -126,9 +159,32 @@ def load_guests():
     return guests
 
 
+# providesTags 是 List<FurnitureTag>，Unity 序列化成「每个元素 4 字节小端 uint32」的十六进制串。
+# 不能交给 YAML 读：`01000000` 会被 YAML 1.1 当成八进制整数，前导零一丢位宽就错了。
+_TAG_LINE = re.compile(r"^\s*providesTags:\s*([0-9a-fA-F]+)\s*$", re.M)
+
+
+def parse_tag_mask(text):
+    match = _TAG_LINE.search(text)
+    if not match:
+        return []
+    hexs = match.group(1)
+    tags = []
+    for i in range(0, len(hexs), 8):
+        chunk = hexs[i:i + 8]
+        if len(chunk) < 8:
+            break
+        # 小端：字节倒过来拼
+        value = int(chunk[6:8] + chunk[4:6] + chunk[2:4] + chunk[0:2], 16)
+        tags.append(value)
+    return tags
+
+
 def load_furniture():
     items = {}
     for path in sorted(glob.glob(os.path.join(DATA_DIR, "*.asset"))):
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
         raw = load_mono(path)
         fid = raw.get("furnitureId")
         if not fid:
@@ -138,7 +194,7 @@ def load_furniture():
             "name": raw.get("furnitureName", fid),
             "price": int(raw.get("price", 0)),
             "cells": int(raw["gridSize"]["x"]) * int(raw["gridSize"]["y"]),
-            "tags": [int(t) for t in (raw.get("providesTags") or [])],
+            "tags": parse_tag_mask(text),
             "seats": int(raw.get("diningSeats", 0)),
             "roomBonus": int(raw.get("roomFeeBonus", 0)),
             "mealBonus": int(raw.get("mealBonus", 0)),
@@ -146,23 +202,83 @@ def load_furniture():
     return items
 
 
+# `new Recipe(Congee, "白粥", 10, 6f, GuestFaction.None, new[] { IngredientType.Rice }, new[] { 2 }),`
+_RECIPE_LINE = re.compile(
+    r'new\s+Recipe\(\s*(\w+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*([\d.]+)f\s*,\s*'
+    r'GuestFaction\.(\w+)\s*,\s*new\[\]\s*\{([^}]*)\}\s*,\s*new\[\]\s*\{([^}]*)\}',
+    re.S,
+)
+_FACTION_BY_NAME = {"None": 0, "Orthodox": 1, "Evil": 2, "Court": 3, "Guild": 4}
+_ING_BY_NAME = {"Rice": ING_RICE, "Vegetable": ING_VEG, "Meat": ING_MEAT, "Wine": ING_WINE}
+
+
+def load_recipes():
+    """从 RecipeCatalog.cs 抓菜谱，避免脚本里再抄一份价格表。"""
+    with open(RECIPE_PATH, encoding="utf-8") as f:
+        source = f.read()
+
+    recipes = []
+    for m in _RECIPE_LINE.finditer(source):
+        rid, name, price, cook, crowd, types, counts = m.groups()
+        type_list = [t.strip().split(".")[-1] for t in types.split(",") if t.strip()]
+        count_list = [int(c) for c in counts.split(",") if c.strip()]
+        recipes.append(
+            {
+                "id": rid,
+                "name": name,
+                "price": int(price),
+                "cook": float(cook),
+                "crowd": _FACTION_BY_NAME.get(crowd, 0),
+                "types": [_ING_BY_NAME[t] for t in type_list],
+                "counts": count_list,
+            }
+        )
+    return recipes
+
+
+# ── 房间与分房（InnRoomLayout.Plan 的等价实现）──────────────
+# 房间在模拟里是预先聚好的：每张床一间房，tag 是「家具组合检测 + 玩家挂牌」之后的对外标签。
+# 真实游戏里 Build() 按「家具离床 ≤2 格」自动归并，这里不重跑聚类 ——
+# 那属于摆放几何，由 Assets/Editor/InnRoomSelfTest.cs 覆盖。
+def make_room(tag=ROOM_NONE):
+    return {"tag": tag}
+
+
+def rooms_of(*tags):
+    return [make_room(t) for t in tags]
+
+
+def plan_room(rooms, occupied, wish, steward):
+    """对齐 InnRoomLayout.Plan：返回 {canServe, roomIndex, matched, reason}。"""
+    if not rooms:
+        return {"canServe": False, "roomIndex": None, "matched": False, "reason": "没有床"}
+
+    free = [i for i in range(len(rooms)) if i not in occupied]
+    if not free:
+        return {"canServe": False, "roomIndex": None, "matched": False, "reason": "床位已满"}
+
+    if wish == ROOM_NONE:
+        # 不挑的客人优先住没挂牌的房，把标签房留给识货的
+        plain = next((i for i in free if rooms[i]["tag"] == ROOM_NONE), None)
+        pick = plain if plain is not None else free[0]
+        return {"canServe": True, "roomIndex": pick, "matched": plain is not None, "reason": None}
+
+    matched = next((i for i in free if rooms[i]["tag"] == wish), None)
+    if matched is not None:
+        return {"canServe": True, "roomIndex": matched, "matched": True, "reason": None}
+
+    if steward:
+        # 有掌柜：不将就，客人直接走 —— 摆错家具的明确惩罚
+        return {"canServe": False, "roomIndex": None, "matched": False,
+                "reason": f"没有{ROOM_TAG_NAME[wish]}房"}
+
+    # 没掌柜：先到先住，住下但不合心意（满意度掉，无溢价）
+    return {"canServe": True, "roomIndex": free[0], "matched": False, "reason": None}
+
+
 # ── NeedMatcher 的等价实现 ────────────────────────────────
 def has_tag(layout, tag):
     return any(tag in f["tags"] for f in layout)
-
-
-def has_qualifying(layout, tag, min_distance):
-    return any(tag in f["tags"] and f["distance"] >= min_distance for f in layout)
-
-
-def matches(guest, layout):
-    if not layout:
-        return False
-    if not has_tag(layout, TAG_LODGING):
-        return False
-    if guest["requiredTag"] == TAG_LODGING:
-        return True
-    return has_qualifying(layout, guest["requiredTag"], guest["minDistance"])
 
 
 def make_owned(furniture, fid, distance):
@@ -173,48 +289,116 @@ def make_owned(furniture, fid, distance):
             "mealBonus": item["mealBonus"]}
 
 
-def meal_value(layout, cfg):
-    """餐费 = 基准 + 翻台加成（每 mealSeatsPerBonus 个餐位 +1，封顶）+ 备料加成（橱柜累加，封顶）。
+def meal_value_for(dish_price, layout, cfg):
+    """餐价 = 菜价 + 翻台加成（每 mealSeatsPerBonus 个餐位 +1，封顶）+ 备料加成（橱柜累加，封顶）。
 
-    与 NeedMatcher.MealValue 同口径：第一件餐饮家具不算加成，所以是 (seats-1)/per。
+    与 NeedMatcher.MealValueFor 同口径：第一件餐饮家具不算加成，所以是 (seats-1)/per。
     """
     seats = sum(max(0, f.get("seats", 0)) for f in layout)
     per = max(1, cfg["mealSeatsPerBonus"])
     seat_bonus = 0 if seats <= 0 else min(max(0, cfg["mealSeatBonusMax"]), (seats - 1) // per)
     cabinet = min(max(0, cfg["mealCabinetBonusMax"]), sum(max(0, f.get("mealBonus", 0)) for f in layout))
-    return max(0, cfg["mealPrice"]) + seat_bonus + cabinet
+    return max(0, dish_price) + seat_bonus + cabinet
+
+
+def meal_value(layout, cfg):
+    """第 10 周口径：固定餐费（cfg.mealPrice）加上翻台与备料加成。"""
+    return meal_value_for(cfg["mealPrice"], layout, cfg)
+
+
+def room_fee_of(guest, layout, cfg, rank_bonus=0):
+    """房费 = 基准 × 倍率（四舍五入 AwayFromZero）+ 全场最好的床的加成 + 客栈等级加成。"""
+    room = cfg["baseRoomFee"] * guest["mult"]
+    room = int(room + 0.5) if room >= 0 else -int(-room + 0.5)
+    room += max([f.get("roomBonus", 0) for f in layout] or [0])
+    return room + max(0, rank_bonus)
 
 
 def income_of(guest, layout, cfg):
-    # (int)Math.Round(x, MidpointRounding.AwayFromZero)
-    room = cfg["baseRoomFee"] * guest["mult"]
-    room = int(room + 0.5) if room >= 0 else -int(-room + 0.5)
-    # 房费加成取全场最好的那张床（NeedMatcher.BestRoomFeeBonus）
-    room += max([f.get("roomBonus", 0) for f in layout] or [0])
+    """第 10 周口径的单客收入（固定餐费），餐饮对照段用。"""
     meal = 0
     if guest["wantsMeal"] and has_tag(layout, TAG_KITCHEN) and has_tag(layout, TAG_DINING):
         meal = meal_value(layout, cfg)
-    return room + meal
+    return room_fee_of(guest, layout, cfg) + meal
+
+
+# ── 点菜（InnMenu.PickFor + InnInventory 的等价实现）─────
+def can_cook(recipe, stock):
+    return all(stock.get(t, 0) >= c for t, c in zip(recipe["types"], recipe["counts"]))
+
+
+def pick_dish(faction, menu_ids, recipes, stock, rng):
+    """只在「在售 且 料够」里挑，客群匹配的菜权重 ×MENU_CROWD_WEIGHT。返回 None = 今天做不出任何一道。"""
+    candidates = []
+    for rid in menu_ids:
+        recipe = recipes.get(rid)
+        if recipe is not None and can_cook(recipe, stock):
+            candidates.append(recipe)
+    if not candidates:
+        return None
+
+    weights = [
+        MENU_CROWD_WEIGHT if (r["crowd"] != 0 and r["crowd"] == faction) else 1
+        for r in candidates
+    ]
+    roll = rng.randrange(sum(weights))
+    for recipe, weight in zip(candidates, weights):
+        roll -= weight
+        if roll < 0:
+            return recipe
+    return candidates[-1]
+
+
+def consume(recipe, stock):
+    for t, c in zip(recipe["types"], recipe["counts"]):
+        stock[t] -= c
+
+
+def restock_daily(stock, capacity):
+    """每日开门自动到货（只给米和菜），返回花掉的钱。"""
+    cost = 0
+    for ing, amount in ING_DAILY.items():
+        room = capacity - stock.get(ing, 0)
+        add = min(amount, max(0, room))
+        if add <= 0:
+            continue
+        stock[ing] = stock.get(ing, 0) + add
+        cost += ING_PRICE[ing] * add
+    return cost
+
+
+def buy_ingredient(stock, ing, amount, capacity):
+    """手动采买（受上限截断），返回实际花费。"""
+    room = capacity - stock.get(ing, 0)
+    add = min(amount, max(0, room))
+    if add <= 0:
+        return 0
+    stock[ing] = stock.get(ing, 0) + add
+    return ING_PRICE[ing] * add
 
 
 # ── 单日 ──────────────────────────────────────────────────
-def bed_slots(layout, cfg):
-    """本日总铺位 = 床数 × 每床每日接待数（InnDirector.GetSnapshot → BedLedger.Configure）。"""
-    beds = sum(1 for f in layout if TAG_LODGING in f["tags"])
-    return beds * max(1, cfg["bedCapacityPerDay"])
+def bed_slots(rooms, cfg):
+    """本日总铺位 = 房间数 × 每房每日接待数（InnDirector.GetSnapshot → InnRoomLedger.Configure）。"""
+    return len(rooms) * max(1, cfg["bedCapacityPerDay"])
 
 
-def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonus=0, target=None,
-                 town_flow=None, rival_stolen=0):
+def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, guest_bonus=0,
+                 target=None, town_flow=None, rival_stolen=0, steward=False,
+                 menu_ids=None, recipes=None, stock=None, capacity=INV_BASE_CAP,
+                 rank_room_bonus=0):
     # target 由调用方算好（本镇客流先被对街分走一部分）；不传则按旧口径自己摇
     if target is None:
         target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
     if town_flow is None:
         town_flow = target + rival_stolen
 
-    slots_total = bed_slots(layout, cfg)
-    slots_used = 0
+    slots_total = bed_slots(rooms, cfg)
+    occupied = set()
     served = lost = income = 0
+    room_income = meal_income = tag_premium = 0
+    tag_matched = tag_missed = out_of_stock = 0
+    dish_counts = {}
     rep_delta = 0.0
     spawn_at = FIRST_GUEST_DELAY
     events = []
@@ -227,26 +411,61 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
         spawn_at += rng.uniform(cfg["spawnIntervalMin"], cfg["spawnIntervalMax"])
         spawn_at = max(spawn_at, FIRST_GUEST_DELAY)
 
-    # 按「判定时刻」先后分配铺位：先到先得，且当日内不释放（一张床每天只接一位）
+    # 按「判定时刻」先后分配房间：先到先得，且当日内不释放（一间房每天只接一位）
     events.sort(key=lambda e: e[0])
 
     lost_breakdown = {}
     last_end = 0.0
     for check_at, walk_done, guest in events:
-        tags_ok = matches(guest, layout)
-        if tags_ok and slots_used < slots_total:
-            slots_used += 1
+        decision = plan_room(rooms, occupied, guest["wish"], steward)
+        if decision["canServe"]:
+            occupied.add(decision["roomIndex"])
             served += 1
-            gain = income_of(guest, layout, cfg)
-            income += gain
-            silver += gain
+
+            room_part = room_fee_of(guest, layout, cfg, rank_room_bonus)
+            # 标签房溢价：只有掌柜在岗才收得到（分房是他的活）
+            if decision["matched"] and guest["wish"] != ROOM_NONE and steward:
+                premium = cfg["roomTagFeeBonus"]
+                room_part += premium
+                tag_premium += premium
+                tag_matched += 1
+                satisfaction = min(100.0, satisfaction + cfg["roomTagMatchGain"])
+            elif guest["wish"] != ROOM_NONE and not decision["matched"]:
+                # 想要标签房却只住到普通房：人住下了，但住得不合心意
+                tag_missed += 1
+                satisfaction = max(0.0, satisfaction - cfg["roomTagMismatchPenalty"])
+
+            room_income += room_part
+            income += room_part
+
+            # 餐饮：厨房出锅才入账，但 EndDay 前 FlushKitchenBeforeReport 会把剩下的强制出菜，
+            # 所以当天下的单当天都能结算 —— 这里直接计入，不必模拟队列
+            meal_part = 0
+            if guest["wantsMeal"] and has_tag(layout, TAG_KITCHEN) and has_tag(layout, TAG_DINING):
+                if menu_ids is None:
+                    meal_part = meal_value(layout, cfg)
+                else:
+                    dish = pick_dish(guest["faction"], menu_ids, recipes, stock, rng)
+                    if dish is None:
+                        # 缺料：人住得下，这顿饭没有
+                        out_of_stock += 1
+                        meal_part = 0
+                        satisfaction = max(0.0, satisfaction - cfg["outOfStockPenalty"])
+                    else:
+                        consume(dish, stock)
+                        meal_part = meal_value_for(dish["price"], layout, cfg)
+                        dish_counts[dish["id"]] = dish_counts.get(dish["id"], 0) + 1
+                meal_income += meal_part
+                income += meal_part
+
+            silver += room_part + meal_part
             satisfaction = min(100.0, satisfaction + SERVE_SATISFACTION_GAIN)
             rep_delta += REP_GAIN_PER_SERVE
             last_end = max(last_end, check_at)
             continue
 
         lost += 1
-        reason = describe_missing(guest, layout, bed_full=tags_ok and slots_used >= slots_total)
+        reason = decision["reason"]
         key = f'{guest["name"]}:{reason}'
         lost_breakdown[key] = lost_breakdown.get(key, 0) + 1
         last_end = max(last_end, walk_done + guest["patience"])
@@ -273,10 +492,17 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
         "served": served,
         "lost": lost,
         "income": income,
+        "roomIncome": room_income,
+        "mealIncome": meal_income,
+        "tagPremium": tag_premium,
+        "tagMatched": tag_matched,
+        "tagMissed": tag_missed,
+        "outOfStock": out_of_stock,
+        "dishCounts": dish_counts,
         "silverEnd": silver,
         "satisfaction": satisfaction,
         "seconds": seconds,
-        "bedsUsed": slots_used,
+        "bedsUsed": len(occupied),
         "bedsTotal": slots_total,
         "lostBreakdown": lost_breakdown,
         "repDelta": rep_delta,
@@ -285,31 +511,22 @@ def simulate_day(day, layout, silver, satisfaction, cfg, guests, rng, guest_bonu
     }
 
 
-def describe_missing(guest, layout, bed_full=False):
-    if not layout or not has_tag(layout, TAG_LODGING):
-        return "没有床"
-    if bed_full:
-        return "床位已满"
-    if guest["requiredTag"] == TAG_LODGING:
-        return "需求已满足"
-    name = {TAG_QUIET: "屏风", TAG_WEAPON: "兵器架", TAG_KITCHEN: "灶台", TAG_DINING: "桌椅"}.get(
-        guest["requiredTag"], str(guest["requiredTag"])
-    )
-    if not has_tag(layout, guest["requiredTag"]):
-        return "缺少" + name
-    return f"{name}离入口太近（需≥{guest['minDistance']}格）"
-
-
 # ── 一轮（连续 N 天，每天开始按策略买家具 / 扩建）───────
 def expand_price(cfg, expand_count):
     return cfg["expandCost"] + expand_count * cfg["expandCostGrowth"]
 
 
-def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=20261202):
+def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=20261202,
+                   room_tags=None, steward=False, menu_ids=None, recipes=None, daily_buy=None):
     """plan(day, silver, owned_ids, expand_count) -> (buys, expand_times)
 
     buys: [(furnitureId, distanceToEntry), ...]  当天想买的东西（钱不够就跳过）
     expand_times: 当天想扩建几次（同样受银两与次数上限约束）
+
+    room_tags: 第 i 张床的对外标签（缺省全通铺）。真实游戏里由家具组合自动检测 + 玩家挂牌，
+               模拟里直接给定，等价于「玩家已经摆对了」。
+    menu_ids / recipes: 传了就按菜谱点菜（第 11 周口径），不传走固定餐费（第 10 周口径）。
+    daily_buy: {IngredientType: 份数}，每天开门手动补的料。
     """
     results = []
 
@@ -321,6 +538,8 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         rival_rep = cfg["rivalReputation"]
         rival_carry = 0.0
         owned = []          # [{'id','tags','distance'}]
+        rooms = []          # [{'tag'}]
+        stock = {i: 0 for i in range(4)}
         expand_count = 0
         day_rows = []
 
@@ -339,6 +558,10 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                     owned.append({"id": fid, "tags": item["tags"], "distance": distance,
                                   "seats": item["seats"], "roomBonus": item["roomBonus"],
                                   "mealBonus": item["mealBonus"]})
+                    if TAG_LODGING in item["tags"]:
+                        idx = len(rooms)
+                        tag = room_tags[idx] if room_tags and idx < len(room_tags) else ROOM_NONE
+                        rooms.append(make_room(tag))
 
             for _ in range(expand_times):
                 price = expand_price(cfg, expand_count)
@@ -346,6 +569,20 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                     silver -= price
                     spent += price
                     expand_count += 1
+
+            # 食材：先自动到货，再手动补货；钱不够就买不到（与 InnInventory 同口径）
+            ing_spent = 0
+            if menu_ids is not None:
+                cabinets = sum(1 for f in owned if TAG_STORAGE in f["tags"])
+                capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
+                ing_spent += restock_daily(stock, capacity)
+                if daily_buy:
+                    for ing, target in daily_buy.items():
+                        # 补到目标库存，不是每天固定买 N 份 —— 固定买会在库存里堆钱，把「卖贵菜」
+                        # 的毛利全压成存货，模拟出来的结论就不是玩家的真实选择
+                        need = max(0, target - stock.get(ing, 0))
+                        affordable = min(need, silver // max(1, ING_PRICE[ing]))
+                        ing_spent += buy_ingredient(stock, ing, affordable, capacity)
 
             bonus = expand_count * cfg["expandGuestBonus"]
             town_flow = rng.randint(cfg["guestsPerDayMin"] + bonus, cfg["guestsPerDayMax"] + bonus)
@@ -357,16 +594,19 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
             stolen = min(stolen, max(0, town_flow - 1))
             rival_carry = max(0.0, min(1.0, want - stolen))
 
-            row = simulate_day(day, owned, silver, satisfaction, cfg, guests, rng, bonus,
-                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen)
+            row = simulate_day(day, owned, rooms, silver, satisfaction, cfg, guests, rng, bonus,
+                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
+                               steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
             rival_rep += cfg["rivalDailyGrowth"]
             row["reputation"] = reputation
             row["rivalRep"] = rival_rep
-            row["expense"] = spent
+            row["expense"] = spent + ing_spent
+            row["ingExpense"] = ing_spent
             row["furniture"] = len(owned)
+            row["rooms"] = len(rooms)
             row["expands"] = expand_count
             day_rows.append(row)
 
@@ -391,9 +631,12 @@ def aggregate(name, results):
             )
 
         breakdown = {}
+        dish_counts = {}
         for r in results:
             for k, v in r[i]["lostBreakdown"].items():
                 breakdown[k] = breakdown.get(k, 0) + v
+            for k, v in r[i].get("dishCounts", {}).items():
+                dish_counts[k] = dish_counts.get(k, 0) + v
 
         rows.append(
             {
@@ -402,11 +645,19 @@ def aggregate(name, results):
                 "served": stat("served"),
                 "lost": stat("lost"),
                 "income": stat("income"),
+                "roomIncome": stat("roomIncome"),
+                "mealIncome": stat("mealIncome"),
+                "tagPremium": stat("tagPremium"),
+                "tagMatched": stat("tagMatched"),
+                "tagMissed": stat("tagMissed"),
+                "outOfStock": stat("outOfStock"),
                 "expense": stat("expense"),
+                "ingExpense": stat("ingExpense"),
                 "silverEnd": stat("silverEnd"),
                 "satisfaction": stat("satisfaction"),
                 "seconds": stat("seconds"),
                 "furniture": stat("furniture"),
+                "rooms": stat("rooms"),
                 "expands": stat("expands"),
                 "bedsUsed": stat("bedsUsed"),
                 "bedsTotal": stat("bedsTotal"),
@@ -415,9 +666,71 @@ def aggregate(name, results):
                 "reputation": stat("reputation"),
                 "rivalRep": stat("rivalRep"),
                 "breakdown": dict(sorted(breakdown.items(), key=lambda kv: -kv[1])),
+                "dishCounts": dict(sorted(dish_counts.items(), key=lambda kv: -kv[1])),
             }
         )
     return {"name": name, "days": rows, "trials": len(results)}
+
+
+def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False,
+                   menu_ids=None, recipes=None, daily_buy=None, seed=20261202):
+    """固定布局跑 N 天：不买东西、不扩建，只回答「这套摆法一天能挣多少」。
+
+    菜谱模式与客房标签模式都用它 —— 那两块的变量是菜单和挂牌，不是攒钱节奏。
+    """
+    results = []
+
+    for t in range(trials):
+        rng = random.Random(seed + t)
+        silver = 150
+        satisfaction = INITIAL_SATISFACTION
+        reputation = INITIAL_REPUTATION
+        rival_rep = cfg["rivalReputation"]
+        rival_carry = 0.0
+        stock = {i: 0 for i in range(4)}
+        cabinets = sum(1 for f in layout if TAG_STORAGE in f["tags"])
+        capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
+        day_rows = []
+
+        for day in range(1, days + 1):
+            ing_spent = 0
+            if menu_ids is not None:
+                ing_spent += restock_daily(stock, capacity)
+                if daily_buy:
+                    for ing, target in daily_buy.items():
+                        # 补到目标库存，不是每天固定买 N 份 —— 固定买会在库存里堆钱，把「卖贵菜」
+                        # 的毛利全压成存货，模拟出来的结论就不是玩家的真实选择
+                        need = max(0, target - stock.get(ing, 0))
+                        affordable = min(need, silver // max(1, ING_PRICE[ing]))
+                        ing_spent += buy_ingredient(stock, ing, affordable, capacity)
+
+            town_flow = rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"])
+            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
+            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
+            want = town_flow * steal_rate + rival_carry
+            stolen = min(int(want), max(0, town_flow - 1))
+            rival_carry = max(0.0, min(1.0, want - stolen))
+
+            row = simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng,
+                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
+                               steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock,
+                               capacity=capacity)
+            silver = row["silverEnd"]
+            satisfaction = row["satisfaction"]
+            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            rival_rep += cfg["rivalDailyGrowth"]
+            row["reputation"] = reputation
+            row["rivalRep"] = rival_rep
+            row["expense"] = ing_spent
+            row["ingExpense"] = ing_spent
+            row["furniture"] = len(layout)
+            row["rooms"] = len(rooms)
+            row["expands"] = 0
+            day_rows.append(row)
+
+        results.append(day_rows)
+
+    return aggregate(name, results)
 
 
 def fmt(triple, unit=""):
@@ -464,8 +777,16 @@ def main():
           f"{(cfg['rivalStealBase'] + (cfg['rivalReputation'] - INITIAL_REPUTATION) * cfg['rivalStealPerPoint']) * 100:.0f}%")
     print()
     print("客人：" + "、".join(
-        f'{g["name"]}(×{g["mult"]}, 耐心{g["patience"]:.0f}s, 需{TAG_LODGING if g["requiredTag"] == TAG_LODGING else g["requiredTag"]})'
+        f'{g["name"]}(×{g["mult"]}, {FACTION_NAME[g["faction"]]}, 耐心{g["patience"]:.0f}s, '
+        f'要{ROOM_TAG_NAME[g["wish"]]})'
         for g in guests))
+    faction_owners = {}
+    for g in guests:
+        faction_owners.setdefault(g["faction"], []).append(g["name"])
+    for faction, names in faction_owners.items():
+        if len(names) > 1:
+            print(f'  ⚠ {FACTION_NAME[faction]} 名下有多类客人（{"、".join(names)}）'
+                  f'—— 客群菜谱加成会撞在一起，确认是不是有意的')
     gameplay = {k: v for k, v in furniture.items() if v["tags"]}
     print()
     print("单件各一的玩法家具（床可以重复买，见下方满配打法）：")
@@ -490,6 +811,11 @@ def main():
                 buys.append((fid, dist))
         return buys
 
+    # 第 12 周起「买了屏风」不等于「有静修房」：还得把屏风摆进某间房并挂上牌。
+    # 按愿望单的顺序，第 2 张床（离入口 5 格）配屏风 → 静修房，第 3 张配兵器架 → 兵器房。
+    # 商贾要的雅室（花瓶 + 雕花床）不在愿望单里，所以这条线始终没有匹配房。
+    WISH_ROOM_TAGS = [ROOM_NONE, ROOM_QUIET, ROOM_WEAPON] + [ROOM_NONE] * 5
+
     # 第 1 轮：裸开，什么都不买
     r1 = simulate_round("第 1 轮 · 裸开（不买）", 3, lambda d, s, o, e: ([], 0), cfg, guests, furniture, trials)
 
@@ -503,7 +829,8 @@ def main():
     def plan_a(day, silver, owned, expands):
         return (plan_from_wishlist(owned), 0)
 
-    r3a = simulate_round("第 3a 轮 · 补家具优先（不扩建）", 4, plan_a, cfg, guests, furniture, trials)
+    r3a = simulate_round("第 3a 轮 · 补家具优先（不扩建）", 4, plan_a, cfg, guests, furniture, trials,
+                         room_tags=WISH_ROOM_TAGS)
 
     # 第 3b 轮：开局先扩建一次，剩下的钱再补家具（对照 3a：扩建到底值不值）
     def plan_b(day, silver, owned, expands):
@@ -511,7 +838,8 @@ def main():
             return ([("bed_01", 3)], 1)
         return (plan_from_wishlist(owned), 0)
 
-    r3b = simulate_round("第 3b 轮 · 开局先扩建一次（床+扩建）", 4, plan_b, cfg, guests, furniture, trials)
+    r3b = simulate_round("第 3b 轮 · 开局先扩建一次（床+扩建）", 4, plan_b, cfg, guests, furniture, trials,
+                         room_tags=WISH_ROOM_TAGS)
 
     # 第 4 轮：5 天完整局 —— 愿望单买齐后把钱全部投进扩建，看扩建的正回报从第几天开始
     def plan_full(day, silver, owned, expands):
@@ -520,7 +848,8 @@ def main():
             return (buys, 0)
         return ([], 1)
 
-    r4 = simulate_round("第 4 轮 · 买齐后全力扩建（5 天）", 5, plan_full, cfg, guests, furniture, trials)
+    r4 = simulate_round("第 4 轮 · 买齐后全力扩建（5 天）", 5, plan_full, cfg, guests, furniture, trials,
+                        room_tags=WISH_ROOM_TAGS)
 
     for r in (r1, r2, r3a, r3b, r4):
         print_round(r)
@@ -556,6 +885,121 @@ def main():
     print()
     print("结论：桌椅从「有/没有」变成「有几桌」以后，多摆一张方桌能直接看到日收入变化；")
     print("      翻台与备料各自封顶，所以摆满椅子不会盖过房费 —— 床位仍是接客上限。")
+    print()
+
+    # ── 菜谱模式（第 11 周）─────────────────────────────────
+    recipes_list = load_recipes()
+    recipes = {r["id"]: r for r in recipes_list}
+
+    menu_layout = [make_owned(furniture, "bed_01", 3) for _ in range(8)]
+    menu_layout += [make_owned(furniture, "screen_01", 5), make_owned(furniture, "weapon_rack_01", 3),
+                    make_owned(furniture, "stove_01", 3)]
+    menu_layout += [make_owned(furniture, "table_01", 2) for _ in range(2)]
+    menu_layout += [make_owned(furniture, "chair_01", 2) for _ in range(2)]
+    menu_layout += [make_owned(furniture, "cabinet_01", 2)]
+    menu_rooms = rooms_of(*[ROOM_NONE] * 8)
+
+    seats = sum(f["seats"] for f in menu_layout)
+    seat_bonus = min(cfg["mealSeatBonusMax"], (seats - 1) // max(1, cfg["mealSeatsPerBonus"]))
+    cabinet_bonus = min(cfg["mealCabinetBonusMax"], furniture["cabinet_01"]["mealBonus"])
+
+    print("## 菜谱模式（第 11 周：菜单 × 囤货）")
+    print()
+    print(f"固定布局：8 间通铺 + 屏风 + 兵器架 + 灶台 + 2 木桌 + 2 木椅 + 1 橱柜"
+          f"（餐位 {seats}、翻台 +{seat_bonus}、备料 +{cabinet_bonus}）")
+    print(f"每日自动到货：米 {ING_DAILY[ING_RICE]} 份、菜 {ING_DAILY[ING_VEG]} 份"
+          f"（成本 {ING_DAILY[ING_RICE] * ING_PRICE[ING_RICE] + ING_DAILY[ING_VEG] * ING_PRICE[ING_VEG]} 两）；"
+          f"肉与酒不自动到货 —— 卖贵菜就得自己买。")
+    print()
+    print("菜谱（从 RecipeCatalog.cs 解析）：")
+    for r in recipes_list:
+        ing = " + ".join(f"{ING_NAME[t]}×{c}" for t, c in zip(r["types"], r["counts"]))
+        cost = sum(ING_PRICE[t] * c for t, c in zip(r["types"], r["counts"]))
+        print(f'  - {r["name"]}（{r["id"]}）{r["price"]} 两 / {ing} / 料钱 {cost} 两 / 毛利 {r["price"] - cost} 两'
+              f' / 出菜 {r["cook"]:.0f}s / {"家常" if r["crowd"] == 0 else FACTION_NAME[r["crowd"]] + "偏爱"}')
+    print()
+
+    menu_plans = [
+        ("A 默认三道（白粥·清炒时蔬·阳春面），不补货", ["Congee", "Greens", "Noodle"], None),
+        ("B 加红烧肉，肉补到 8", ["Congee", "Greens", "Noodle", "Pork"], {ING_MEAT: 8}),
+        ("C 五道（+红烧肉 +醉鱼），肉酒各补到 8",
+         ["Congee", "Greens", "Noodle", "Pork", "DrunkenFish"], {ING_MEAT: 8, ING_WINE: 8}),
+        ("D 五道偏贵（去白粥加花雕鸡），肉酒各补到 10",
+         ["Noodle", "Greens", "Pork", "DrunkenFish", "WineChicken"], {ING_MEAT: 10, ING_WINE: 10}),
+        ("E 三道全贵菜（红烧肉·醉鱼·花雕鸡），只买肉 4",
+         ["Pork", "DrunkenFish", "WineChicken"], {ING_MEAT: 4}),
+    ]
+
+    print("| 菜单打法 | 入住/日 | 餐饮/日 | 食材/日 | 净餐饮/日 | 缺料/日 | 第 3 天卖出的菜 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    menu_rows = []
+    for label, ids, buy in menu_plans:
+        # InnMenu 的硬约束：少于 3 道等于把餐饮玩法关掉，多于 5 道根本设不出来
+        assert MENU_MIN_SERVED <= len(ids) <= MENU_MAX_SERVED, \
+            f"{label}：菜单 {len(ids)} 道，必须在 {MENU_MIN_SERVED}–{MENU_MAX_SERVED} 道之间"
+        r = simulate_fixed(label, 3, menu_layout, menu_rooms, cfg, guests, trials,
+                           menu_ids=ids, recipes=recipes, daily_buy=buy)
+        menu_rows.append((label, r))
+        d = r["days"][2]
+        net = d["mealIncome"][0] - d["ingExpense"][0]
+        sold = "、".join(
+            f'{recipes[k]["name"]}×{v / trials:.1f}' for k, v in list(d["dishCounts"].items())[:4]
+        ) or "（一道没卖出）"
+        print(f'| {label} | {fmt(d["served"])} | {fmt(d["mealIncome"])} | {fmt(d["ingExpense"])} | '
+              f'{net:+.0f} 两 | {fmt(d["outOfStock"])} | {sold} |')
+    print()
+    # 取「最高一档」而不是「最高那一条」：B 与 C 差 0–1 两，是采样噪声，
+    # 报单条会让文档每跑一次就换一个最优解，读的人以为数值在乱跳
+    nets = {label: r["days"][2]["mealIncome"][0] - r["days"][2]["ingExpense"][0] for label, r in menu_rows}
+    top = max(nets.values())
+    tied = [label for label, v in nets.items() if top - v < 1.0]
+    worst_label = min(nets, key=nets.get)
+    print(f'结论：净餐饮最高的一档是「{"」「".join(tied)}」（{top:+.0f} 两/日，彼此差在噪声内），'
+          f'最低的是「{worst_label}」（{nets[worst_label]:+.0f} 两/日）。')
+    print("      菜单决定「能点什么」，囤货决定「点得到吗」—— 只上贵菜不补货，缺料次数会把毛利吃掉。")
+    print()
+
+    # ── 客房标签模式（第 12 周）────────────────────────────
+    room_layout = [make_owned(furniture, "bed_01", 3) for _ in range(8)]
+    tagged = rooms_of(ROOM_QUIET, ROOM_QUIET, ROOM_WEAPON, ROOM_WEAPON,
+                      ROOM_ELEGANT, ROOM_ELEGANT, ROOM_NONE, ROOM_NONE)
+    plain8 = rooms_of(*[ROOM_NONE] * 8)
+
+    print("## 客房标签模式（第 12 周：挂牌 × 掌柜）")
+    print()
+    print(f"固定布局：8 间房、无餐饮家具（只看房费）。标签房溢价 {cfg['roomTagFeeBonus']} 两/位，"
+          f"匹配满意度 +{cfg['roomTagMatchGain']:.0f}，不匹配 −{cfg['roomTagMismatchPenalty']:.0f}。")
+    print("客人愿望：普通旅人 通衢、文人 静修、侠客 兵器、商贾 雅室（四类等概率）。")
+    print()
+    print("| 房间配置 | 掌柜 | 入住/日 | 流失/日 | 标签溢价/日 | 房费/日 | 满意度 | 主要流失原因 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    room_rows = []
+    for label, rooms, steward in (
+        ("8 间全通铺", plain8, False),
+        ("8 间全通铺", plain8, True),
+        ("2 静修 + 2 兵器 + 2 雅室 + 2 通铺", tagged, False),
+        ("2 静修 + 2 兵器 + 2 雅室 + 2 通铺", tagged, True),
+    ):
+        r = simulate_fixed(f"{label}｜掌柜{'在' if steward else '无'}", 3, room_layout, rooms,
+                           cfg, guests, trials, steward=steward)
+        room_rows.append((label, steward, r))
+        d = r["days"][2]
+        top = "、".join(f"{k}×{v}" for k, v in list(d["breakdown"].items())[:2]) or "—"
+        print(f'| {label} | {"在岗" if steward else "未雇"} | {fmt(d["served"])} | {fmt(d["lost"])} | '
+              f'{fmt(d["tagPremium"])} | {fmt(d["roomIncome"])} | {fmt(d["satisfaction"])} | {top} |')
+    print()
+
+    plain_no = room_rows[0][2]["days"][2]
+    plain_yes = room_rows[1][2]["days"][2]
+    tagged_no = room_rows[2][2]["days"][2]
+    tagged_yes = room_rows[3][2]["days"][2]
+    print(f'结论：全通铺时雇掌柜是**净亏** —— 入住从 {plain_no["served"][0]:.1f} 掉到 '
+          f'{plain_yes["served"][0]:.1f}（客人要的房没有，掌柜直接放走），溢价还是 0。')
+    print(f'      摆对标签房以后反过来：不雇掌柜入住 {tagged_no["served"][0]:.1f}、溢价 0、'
+          f'房费 {tagged_no["roomIncome"][0]:.0f} 两/日；雇了掌柜入住 {tagged_yes["served"][0]:.1f}、'
+          f'溢价 {tagged_yes["tagPremium"][0]:.1f}、房费 {tagged_yes["roomIncome"][0]:.0f} 两/日。')
+    print(f'      所以「雇掌柜」不是一个独立的正收益按钮，它是「摆对房」的放大器 —— '
+          f'顺序错了（先雇人后摆房）当天就开始亏。')
     print()
 
     print("## 结论")
@@ -610,6 +1054,28 @@ def main():
           f'与「好好接客能把份额抢回来」形成对照。')
     print(f'  声誉结算：接待 +{REP_GAIN_PER_SERVE:g} / 差评 -{REP_LOSS_BAD_REVIEW:g} / 闹事 -{REP_LOSS_TROUBLE:g}；'
           f'床位不够也算差评（客人到店却接不下），所以「先买床」同时也是「保声誉」。')
+
+    # 菜谱：边际收益曲线
+    menu_net = {label: r["days"][2]["mealIncome"][0] - r["days"][2]["ingExpense"][0]
+                for label, r in menu_rows}
+    menu_sold = {label: r["days"][2]["outOfStock"][0] for label, r in menu_rows}
+    a_label, b_label, c_label, d_label, e_label = [label for label, _ in menu_rows]
+    print(f'- 菜谱（第 11 周）：同样 8 间房 6 位客人，净餐饮 A 默认三道 {menu_net[a_label]:+.0f} 两/日'
+          f' → B 加一道红烧肉 {menu_net[b_label]:+.0f} → C 五道 {menu_net[c_label]:+.0f}'
+          f' → D 全贵菜 {menu_net[d_label]:+.0f}；E 只上贵菜又不补货只剩 {menu_net[e_label]:+.0f}'
+          f'（缺料 {menu_sold[e_label]:.1f} 次/日）。')
+    print(f'  边际收益最高的是「多加一道中档菜」；再往上涨的是收入不是净利 —— 六道菜的毛利都在 8–10 两，'
+          f'贵菜多出来的料钱刚好把溢价吃平。想让「卖贵菜」真有回报，得抬 RecipeCatalog 里的溢价（当前 0–2 两）。')
+
+    # 客房标签：掌柜的净账
+    tag_yes_total = tagged_yes["roomIncome"][0] + tagged_yes["tagPremium"][0]
+    tag_no_total = tagged_no["roomIncome"][0]
+    print(f'- 客房标签（第 12 周）：全通铺雇掌柜是净亏（入住 {plain_no["served"][0]:.1f} → '
+          f'{plain_yes["served"][0]:.1f}，溢价 0，满意度 {plain_no["satisfaction"][0]:.0f} → '
+          f'{plain_yes["satisfaction"][0]:.0f}）；摆对 6 间标签房后雇掌柜总收入 '
+          f'{tag_yes_total:.0f} 两/日 vs 不雇 {tag_no_total:.0f} 两/日，净 +{tag_yes_total - tag_no_total:.0f}。')
+    print(f'  账是「少接 {tagged_no["served"][0] - tagged_yes["served"][0]:.1f} 位，换每位多 {cfg["roomTagFeeBonus"]} 两」。'
+          f'客人越挑剔（愿望着多）这笔账越划算 —— 全通铺时它反过来是纯亏。')
 
 
 if __name__ == "__main__":

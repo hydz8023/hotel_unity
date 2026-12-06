@@ -60,7 +60,7 @@ public static class InnDialogue
 
     private static readonly string[] SwordsmanComplaints =
     {
-        "连个兵器架都没有，还敢接镖师的生意？",
+        "连个兵器架都没有，也敢留我这样的江湖人？",
         "我这把刀放哪儿，搁你柜台上？",
         "没兵器架，夜里刀被人顺了，你赔？",
         "走江湖的，家伙什总得有个落脚处。"

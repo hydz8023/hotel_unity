@@ -2,7 +2,7 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// 生成 demo 的经营数值与三类客人数据。
+/// 生成 demo 的经营数值与四类客人数据。
 /// 输出到 Assets/Resources/（InnConfig.asset、Guests/*.asset），InnDirector 运行时自动 Resources.Load，
 /// 无需在场景里拖引用。
 /// 菜单：客栈/生成客人数据
@@ -33,11 +33,13 @@ public static class GuestGenerator
             GuestFaction.Orthodox,
             "无屏风遮隔，如何静得下心读书？");
 
+        // 侠客挂邪派（江湖游侠），商帮留给商贾 —— 四类客人分属四条势力，
+        // 菜谱「客群偏爱」才不是三个人共用一张表
         UpsertGuest("swordsman", "侠客", 1.4f, 25f, RoomTag.Weapon,
             "兵器：兵器架 + 地毯",
             GuestFailBehavior.CauseTrouble, 12f, 0, true,
-            GuestFaction.Guild,
-            "连个兵器架都没有，还敢接镖师的生意？");
+            GuestFaction.Evil,
+            "连个兵器架都没有，也敢留我这样的江湖人？");
 
         UpsertGuest("merchant", "商贾", 1.5f, 22f, RoomTag.Elegant,
             "雅室：花瓶 + 雕花床",

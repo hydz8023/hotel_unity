@@ -80,7 +80,7 @@
   - `PlayerWallet.cs`：银两单例，`TrySpend` / `Add` + `OnSilverChanged`；`ShopPanel` 购买时校验余额，`PlacementPreview` 落位成功后扣款。
   - **当前数值口径（2026-12-03 按仿真定，含床位上限 / 对街分流 / 家具功能数值）**：起始银两 150；房费基准 15、餐饮 8（**再加餐位翻台与备料加成，见下**）、**本镇客流 6–8（对街再分走 0–1 位，玩家到手 6–7）**；家具 17 种 —— 床 25 / 雕花床 90 / 桌 20 / 椅 20 / 方桌 45 / 长凳 30 / 灶台 40 / 大灶 90 / 屏风 40 / 兵器架 40 / 刀枪架 70 / 橱柜 60 / 货架 40 / 地毯 35，装饰 柜台 260 / 灯笼 70 / 花瓶 55。
     **家具功能数值**（第 10 周起）挂在 `FurnitureData` 上：`diningSeats`（餐位）→ 影响单人餐费、`roomFeeBonus`（房费加成，取全场最好的床）、`mealBonus`（备料加成，累加后封顶）。餐费 = `mealPrice + clamp((餐位−1)/mealSeatsPerBonus, 0, mealSeatBonusMax) + clamp(ΣmealBonus, 0, mealCabinetBonusMax)`，默认 3 / 4 / 3 → 餐饮从 8 最多涨到 15。
-    **床可重复买**：`bedCapacityPerDay = 1` → 接客上限 = 床数，满配 = 8 床 + 全套 ≈ **360 两 / 23 格**（5×5 占 92%），满配日收入实测 ≈158 两 → 约 **2.3 天回本**；网格基准 **5×5**，扩建 80 起、每次 +40、最多 4 次、每次 +1 格且**当日客流 +2**。改任一处都要同步 `Assets/Data/*.asset`、`Assets/Editor/FurnitureGenerator.cs` 的 `GetSpec`、`Assets/Resources/InnConfig.asset`、`doc/demo_tuning.csv`，并用 `python Tools/playtest_sim.py` 复核。
+    **床可重复买**：`bedCapacityPerDay = 1` → 接客上限 = 床数，满配 = 8 床 + 全套 ≈ **360 两 / 23 格**（5×5 占 92%），满配日收入实测 ≈175 两 → 约 **2.1 天回本**；网格基准 **5×5**，扩建 80 起、每次 +40、最多 4 次、每次 +1 格且**当日客流 +2**。改任一处都要同步 `Assets/Data/*.asset`、`Assets/Editor/FurnitureGenerator.cs` 的 `GetSpec`、`Assets/Resources/InnConfig.asset`、`doc/demo_tuning.csv`，并用 `python Tools/playtest_sim.py` 复核。
 - **经营玩法（demo Phase 1–3）**
   - `FurnitureTag.cs`：玩法标签枚举（`Lodging` / `Quiet` / `Weapon` / `Kitchen` / `Dining`），与分类枚举 `FurnitureCategory` 语义独立。
   - `GuestData.cs`：客人类型（SO，纯数据）+ `GuestFailBehavior`（差评/扣钱/闹事）+ `faction`（势力，本阶段只展示）+ `complaintLine`（**兜底**抱怨台词；正常走 `InnDialogue` 的池子）。
@@ -226,7 +226,7 @@
 | HUD 经营信息 | **已接通**：`HUDPanel` 每 0.05s 从 `InnDirector.GetHudState()` 拉「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」，无 `InnDirector` 时回退旧参数刷新（F1 仍可用）；HUD 预制体由 240×110 白底改为 480×200 深色面板（原白字压白底不可见的问题一并修掉） |
 | HUD 床位显示 | **已接通**：`GridText` 拼成「客栈 5×5｜床位 2/4」，读 `InnDirector.BedsUsed/BedsTotal`；床位满 + 还有客人流失时，日结 `lostBreakdown` 会出现「床位已满」 |
 | 床位上限（信号 C） | **已实现**：一床一天一位客人。`InnRoomLedger` 记账，`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成原子操作（避免两位客人同时看到最后一张空床），铺位在新的一天 `ResetUsage()`。效果：满配 8 床 + 全套占 23/25 格（92%），把「空间」第一次变成硬约束 |
-| 江湖客人（v0.3 第 5 周） | **已完成**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction`，本阶段**只做展示**（气泡 + HUD「文人·正派」），好感度联动留 v0.5 第 14 周；缺需求离场时客人先抱怨一句再走（第 8 周起改由 `InnDialogue` 按客型挑，`complaintLine` 退为兜底） |
+| 江湖客人（v0.3 第 5 周） | **已完成**：`GuestFaction`（无门派/正派/邪派/朝廷/商帮）+ `GuestData.faction`，本阶段**只做展示**（气泡 + HUD「文人·正派」），好感度联动留 v0.5 第 14 周。**四类客人各挂一条势力**（旅人无门派 / 文人正派 / 侠客邪派 / 商贾商帮）—— 第 11 周的「客群偏爱」才有四条分支，否则侠客与商贾会共用商帮那张表；缺需求离场时客人先抱怨一句再走（第 8 周起改由 `InnDialogue` 按客型挑，`complaintLine` 退为兜底） |
 | 需求气泡 | **已实现**：`GuestBubble` 给每位等待中的客人头顶挂一块 World Space Canvas（名字·势力 / 缺什么），绿=可入住、红=缺家具、橙=**床位已满**（和「缺家具」必须分开色，否则玩家会以为还得再买屏风）。排队时按 3 个高度槽错开；气泡只读 `DescribeMissing` 的输出，不新增判定真源 |
 | 风闻簿（v0.3 第 6 周） | **已实现**：`RumorCatalog` 10 条指南文案（每条只讲一条已实现规则）+ `RumorBook` 已读状态（`PlayerPrefs`，跨局保留）+ `RumorBookPanel`（单条翻阅、打开即算读过、首尾置灰）。**先按 Popup 落地**，未等 UI 第二阶段 Normal 层（理由见 [ui-system.md](doc/ui-system.md) 新增 panelId 表下方） |
 | 对街对手（v0.3 第 7 周） | **已实现**：`InnRival` 只争白日客流，份额按声誉差算并带 carry 小数池；**客流口径改成「本镇 6–8 → 玩家到手 6–7」**，难度与改动前持平，多出来的是可解释性（日结/toast 直说分走几位） |
@@ -240,7 +240,7 @@
 | 客房标签（v0.4 第 12 周） | **已完成**：房间 = 一张床 + 周围 2 格内的家具（无墙，按距离聚类）；房型 通铺（木床）/ 地字房（雕花床）；三标签 **静修 / 兵器 / 雅室** 由家具组合检测，玩家在 `T` 面板**挂牌**决定这间房卖哪个；`P` 雇掌柜后按标签精挑客人、标签房收 `roomTagFeeBonus` 溢价，没掌柜则先到先住、住不合心意扣满意度。挂牌随布局存档（`InnLayoutData.rooms`，version 3），床移动即失效。天字房 / 小院 / 暖阁留 v0.5 |
 | 菜谱与食材（v0.4 第 11 周） | **已完成**：4 种食材（米/菜/肉/酒）+ 6 道菜（白粥 6 两 … 花雕鸡 15 两），菜单在售 **3–5 道**；客人只点「在售且料够」的菜，客群匹配的菜被点率约 ×3；每日开门自动进货（先问价，钱不够就不进），`J` 面板可手动采买、库存上限 = 24 + 橱柜数 × 8。**餐饮收入从「入住即收」改成「下单 → 出菜 → 入账」**：房费当场收，饭钱等 `InnKitchen` 串行做完才进钱包；雇厨子（`C`）自动出菜（1.6 倍 + 每多一口灶 +0.15），没厨子按 `K` 自己做；打烊强制清算剩余订单，不漏饭钱。缺料时客人照样入住但没有饭钱、满意度 −3，日结写「缺料 N 位」。 |
 | 接待来源 | **已收敛**：`InnServeSource`（Self/Waiter/Player）只影响「小费」与「日结计数」，判定仍只有 `InnRoomLayout.Plan` + 客房账本两个真源。日结底部显示「小二引路 N/M 位」 |
-| 家具功能化（v0.4 第 10 周） | **已实现**：`FurnitureData` 加 `diningSeats` / `roomFeeBonus` / `mealBonus`，`NeedMatcher.MealValue` 把「餐位 → 翻台加成」「备料 → 餐饮加成」算进单人餐费（两段各自封顶），`BestRoomFeeBonus` 取全场最好的床。桌椅因此从「有/没有」变成「有几桌」：日收入 221 → 261 两（8 位客人），见 [playtest_sim.md](doc/playtest_sim.md) 第 10 周对照 |
+| 家具功能化（v0.4 第 10 周） | **已实现**：`FurnitureData` 加 `diningSeats` / `roomFeeBonus` / `mealBonus`，`NeedMatcher.MealValue` 把「餐位 → 翻台加成」「备料 → 餐饮加成」算进单人餐费（两段各自封顶），`BestRoomFeeBonus` 取全场最好的床。桌椅因此从「有/没有」变成「有几桌」：日收入 230 → 270 两（8 位客人），见 [playtest_sim.md](doc/playtest_sim.md) 第 10 周对照 |
 | 家具商店分类 | **已实现**：`InnFurnitureInfo.ShopTabs` 6 个页签（全部/桌椅/床铺/厨房/陈设/器物），`ShopPanel` 在 `ScrollRect` 顶部现搭页签行并把 Viewport 顶边收进来（页签**不能**放进 Content，否则翻两行就滚走了）；每行两排文字 —— 名字+分类、功能说明（数值优先）。每个 FurnitureCategory 必须**正好**落在一个页签里，数据完整性检查会验 |
 | 撤销 / 重做（v0.4 第 10 周） | **已实现**：`LayoutHistory`（快照法，上限 30 步）+ `FurniturePlacer.CaptureLayout/ApplyLayout`，`Ctrl+Z` 撤销、`Ctrl+Y` 重做。购买记录 `silverDelta = -price`，撤销自动退钱；重做前先查余额，钱不够整条不执行（不出现「布局改了钱没扣」）。拖动、读档、重开一局都会清掉对应状态 |
 | 旋转碰撞打磨 | **已实现**：`GridSystem.ClampToGrid` 把吸附点夹到「footprint 完全在网格内」的最接近位置 —— 长条家具贴墙转 90° 会多占出一格，不夹回来的话玩家只看到凭空变红，读不出是越界。界内位置原样返回，不引入浮点抖动 |
@@ -264,8 +264,8 @@
 | 日结归因 | **已接通**：`DailyReportPanel` 除收支/盈亏/满意度，还显示「到店 / 入住 / 流失」与逐条流失原因（`InnDayReport.lostBreakdown`），玩家当场看到「文人：缺少屏风×2」而不用等 CSV |
 | 占用表口径（原 P2） | **已收敛**：`FurniturePlacer.placedFurnitures` 是唯一真源，`GridSystem.occupiedGrid` 改为派生物 —— 增删改后一律 `RebuildGridOccupancy()` 整表重建（`GridSystem.RebuildOccupancy(IList<GridOccupancy>)`），`OccupyCells` 已私有化/移除，不再有「加一处必须配一处释放」的成对维护；`InnLayoutData` 只在磁盘边界出现（写入来自列表、读入先灌列表再重建）。拖动改为「占用表全程不动 + 校验时把自己原格子视作空闲」（`IsPositionAvailable(pos, size, ignorePos, ignoreSize)`），取消/落位失败不再回写占用；顺带修掉「落位失败回退时按新朝向占用原格子」的错配 |
 | 占用表自检 | 菜单 **Tools/客栈/自检 占用表**（`Assets/Editor/GridOccupancySelfTest.cs`，35 条断言）：几何往返、footprint 旋转、单件占用/越界、拖动忽略自己、重建幂等与释放、重叠冲突计数、扩建/缩回后左下角不变且旧占用保留 |
-| 家具标签资产格式 | **已修正（第二遍）**：`Assets/Data/*.asset` 的 `providesTags` 之前又变回 `01000000` 这种 hex 形态，Unity 读不成 `List<FurnitureTag>` 会**静默丢空**，表现为「所有客人永远没有床」。现已全部改为标准序列化（`providesTags:` + `  - 0`，空列表写 `[]`），并用带 Unity tag 的 pyyaml loader 做过**语义**校验（不只是能解析）。根治手段：跑 **客栈/生成基础家具**，让 Unity 自己写 YAML，不要手改 |
-| 数值仿真 | **已跑四版（模型，非引擎）**：`Tools/playtest_sim.py` 读真实资产数值复刻日循环、`NeedMatcher` 与床位账本，500 次采样（第 12 周的客房标签尚未进模型）。前两版结论是「A 过、B/C/D 不全过」（空间只占 9/25 格）。**加入床位上限（一床一天一位客人）并重新配平后，A/B/C/D 首次全部通过**：满配 8 床 + 全套 360 两 / 23 格（92%），满配日收入 153 两（2.4 天回本，第 4 天才买齐），扩建首扩 1.5 天回本但必须与买床同步。第 7 周加对街分流后重跑仍全过：本镇客流 6–8 位、对街按声誉分走 0–1 位、玩家到手 6–7 位，与改动前难度持平。详见 [doc/playtest_sim.md](doc/playtest_sim.md) |
+| 家具标签资产格式 | **`providesTags` 是紧凑 hex，这是 Unity 的正常输出**：`List<FurnitureTag>` 被序列化成「每个元素 4 字节小端 uint32」的十六进制串 —— `01000000` = 一个元素 [Quiet]、`0000000008000000` = 两个元素 [Lodging, Deluxe]、空列表写成空值。**不要**手改成 `- 0` 列表或 `[0, 8]` 数组：与 Unity 实际输出不一致时会被**静默丢空**，表现为「所有客人永远没有床」。改标签一律跑 **客栈/生成基础家具** 让 Unity 自己写；`Tools/playtest_sim.py` 用正则抓原文再按小端还原，不能交给 YAML（`01000000` 会被 YAML 1.1 当成八进制） |
+| 数值仿真 | **已跑六版（模型，非引擎）**：`Tools/playtest_sim.py` 读真实资产数值复刻日循环、`InnRoomLayout.Plan` 分房、`InnMenu.PickFor` 点菜与食材库存，500 次采样。第 11 周加**菜谱模式**（菜单组合 × 囤货，5 种打法：净餐饮 +74/+75/+75/+74/+14 两/日，**边际收益最高的是「多加一道中档菜」**，全贵菜收入涨但净利不涨 —— 六道菜毛利都在 8–10 两）；第 12 周加**客房标签模式**（全通铺雇掌柜是净亏、摆对 6 间标签房后净 +18 两/日，「少接 0.7 位换每位多 4 两」）。历史：前两版「A 过、B/C/D 不全过」（空间只占 9/25 格）；**加入床位上限（一床一天一位客人）并重新配平后A/B/C/D 首次全过**；第 7 周加对街分流后重跑仍全过（本镇 6–8 位、对街分走 0–1 位、玩家到手 6–7 位）。**最新一次 500 次复跑（第 12 周口径）**：满配 8 床 + 全套 360 两 / 23 格（92%），满配日收入 175 两（2.1 天回本，第 4 天才买齐），扩建首扩 80 两 ≈ 1.4 天回本但必须与买床同步。**第 13 周的等级与钱庄尚未进模型**。详见 [doc/playtest_sim.md](doc/playtest_sim.md) |
 
 **demo 进度**：[doc/demo_scope.md](doc/demo_scope.md) 第 8 节的 Phase 0（前置修复）、Phase 1（数据 + 标签匹配）、Phase 2（客人 + 日循环）、Phase 3（经济闭合）、Phase 5（江湖客人）、Phase 6（风闻与小乞丐）、Phase 7（对街对手 + 5 条委托）、Phase 8（声音与台词）、Phase 9（店小二 + 预烘焙寻路）已完成。Phase 4（playtest）的观测工具已就绪，**[模型仿真已出结论](doc/playtest_sim.md)**：加入床位上限后 A/B/C/D 首次全过；第 7 周加对街分流后重跑仍全过，玩家到手客流与改动前持平（6–7 位）；第 8 周按 500 次复跑，各轮表格与配平结论**完全一致**（无漂移）。**v0.3 已打标签包**，更新说明见 [release_v0.3.md](doc/release_v0.3.md)。实跑主要验手感：玩家能否在前 3 分钟 get 到「床位 = 接客上限」、「每天少来一位」是被理解为压力还是被忽略，以及音效/台词会不会烦。**银两真源已定案**：按代码实际采用 `PlayerWallet` 单例，详见该文 8.2。
 
@@ -290,7 +290,7 @@
 | `doc/playtest.md` | Playtest 操作手册：快捷键、CSV 列含义、三轮跑法、失败信号判定表 |
 | `doc/release_v0.3.md` | **v0.3 更新说明**（面向试玩者）：怎么开一局、这版多了什么、已知限制、怎么验 |
 | `doc/nav-and-staff.md` | **寻路与员工口径**：为什么预烘焙而不是运行时烘焙、烘焙范围与 agent 参数、家具 Obstacle 的三个坑、跑堂职责边界、客人被接待的三条路径、体力与休息。新增岗位前先看这份 |
-| `doc/playtest_sim.md` | 数值仿真结论（真实资产数值 + 规则复刻，500 次采样）：调整前的基线、本次改了什么、调整后 A/B/D 过、C 未过及其解法；脚本 `Tools/playtest_sim.py` |
+| `doc/playtest_sim.md` | 数值仿真结论（真实资产数值 + 规则复刻，500 次采样）：第 3 节五轮日循环表、第 10/11/12 周三个追加对照（餐饮升级、菜谱模式、客房标签模式）、A–G 七个信号的判定、四条要注意的事（满意度是空指标；侠客已从商帮改挂邪派，四类客人分属四条势力）；脚本 `Tools/playtest_sim.py` |
 | `doc/demo_tuning.csv` | demo 数值表（家具价格 / 网格 / 扩建均为**已定值**，仍标注 `[PLACEHOLDER]` 的项是待实跑确认的手感项） |
 | `THIRD_PARTY_NOTICES.md` | 第三方资源与许可（当前：Noto Sans CJK SC，OFL 1.1） |
 

@@ -1884,7 +1884,7 @@ public class InnDirector : MonoBehaviour
                 GuestFaction.Orthodox, "无屏风遮隔，如何静得下心读书？"),
             MakeGuest("swordsman", "侠客", 1.4f, 25f, RoomTag.Weapon,
                 "兵器：兵器架 + 地毯", GuestFailBehavior.CauseTrouble, 12f,
-                GuestFaction.Guild, "连个兵器架都没有，还敢接镖师的生意？"),
+                GuestFaction.Evil, "连个兵器架都没有，也敢留我这样的江湖人？"),
             MakeGuest("merchant", "商贾", 1.5f, 22f, RoomTag.Elegant,
                 "雅室：花瓶 + 雕花床", GuestFailBehavior.BadReview, 10f,
                 GuestFaction.Guild, "这屋子粗陋得像柴房，谈生意岂不让人笑话？")

@@ -14,8 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   guestTypeId: swordsman
   displayName: "\u4FA0\u5BA2"
-  faction: 4
-  complaintLine: "\u8FDE\u4E2A\u5175\u5668\u67B6\u90FD\u6CA1\u6709\uFF0C\u8FD8\u6562\u63A5\u9556\u5E08\u7684\u751F\u610F\uFF1F"
+  faction: 2
+  complaintLine: "\u8FDE\u4E2A\u5175\u5668\u67B6\u90FD\u6CA1\u6709\uFF0C\u4E5F\u6562\u7559\u6211\u8FD9\u6837\u7684\u6C5F\u6E56\u4EBA\uFF1F"
   roomFeeMultiplier: 1.4
   wantsMeal: 1
   desiredRoomTag: 2

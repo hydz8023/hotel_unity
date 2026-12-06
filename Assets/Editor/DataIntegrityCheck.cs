@@ -226,7 +226,7 @@ public class DataIntegrityWindow : EditorWindow
         sb.AppendLine($"--- 客人（{guests.Count} 型）---");
         if (guests.Count == 0)
         {
-            warnings.Add("没有 GuestData 资产，运行时会用 InnDirector 内置默认三型");
+            warnings.Add("没有 GuestData 资产，运行时会用 InnDirector 内置默认四型");
         }
 
         for (int i = 0; i < guests.Count; i++)

@@ -68,6 +68,10 @@ Tools/furniture_preview.svg
 # 客栈建筑预览图（Tools/preview_inn_shell.py 生成，随时可重画）
 Tools/inn_shell_preview.svg
 
+# Python 字节码（Tools/*.py 跑一次就会生成）
+__pycache__/
+*.pyc
+
 # 例外：这个小工具的工程文件是仓库的一部分（离线编译 InnShellLayout.cs 导出零件表），
 # 上面的 *.csproj 是给 Unity 自动生成的工程用的
 !Tools/InnShellDump/InnShellDump.csproj
