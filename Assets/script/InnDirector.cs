@@ -74,7 +74,8 @@ public struct InnDayReport
     public int dishesSold;           // 当天实际端出去的菜数（≠ 入住人数：缺料时有人吃不上）
     public int outOfStock;           // 当天因为缺料没吃上饭的人数
     public int menuCount;            // 当天在售菜数
-    public int kitchenFlushed;       // 打烊时还压在厨房、被强制出掉的单数
+    public int kitchenFlushed;       // 打烊时还压在厨房的单数
+    public int kitchenLateLost;      // 其中没赶上（做到六成以下）、菜钱没收的单数
 
     // ── 第 12 周：客房标签（同样不进 CSV）──
     public int roomsTagged;          // 当天挂了牌的房间数
@@ -139,6 +140,8 @@ public class InnDirector : MonoBehaviour
     private int dishesSoldToday;
     private int outOfStockToday;
     private int kitchenFlushedToday;
+    private int kitchenLateLostToday;    // 打烊没赶上、菜钱没收的单数
+    private int kitchenLateRefundToday;  // 这些单少收了多少钱
     private int roomTagMatchedToday;
     private int roomTagMissedToday;
     private int roomTagPremiumToday;
@@ -151,6 +154,53 @@ public class InnDirector : MonoBehaviour
 
     /// <summary>还款不该被算成「今日经营支出」—— 那是资产/负债的置换，不是亏钱。</summary>
     private bool suppressExpenseTracking;
+
+    // ── 第 14 周：势力好感 ──
+    // 和声誉正交：声誉决定「本镇客流分你几成」，好感决定「来的是哪一路客人」。
+    private readonly InnFavor favor = new InnFavor();
+
+    /// <summary>PickGuest 用的临时权重表。复用同一个数组，避免每位客人分配一次。</summary>
+    private float[] pickWeights;
+
+    // 事件：谁演过（要存档）、今天是不是正等着玩家回话（决定放不放客人进门）
+    private readonly FactionEventBook factionEvents = new FactionEventBook();
+    private bool factionEventPending;
+
+    /// <summary>正挂着的那个事件（面板被外力关掉时按它兜底结算）。</summary>
+    private FactionEvent pendingFactionEvent;
+
+    // ── 第 15 周：雇工成本 ──
+    // 最初三个岗位都是一键免费切换，免费的东西没法取舍：玩家不会关心招谁，
+    // 后面的武功词条 / 说书人 / 护院 / 招聘 UI 也就全都立不住。这里先给「用人」定价。
+    private readonly bool[] wagePaidToday = new bool[InnPayroll.RoleCount];
+    private int wagePaidTodayTotal;
+    private int hireCostToday;
+
+    // ── 第 15 周第 5 步：招聘候选池 ──
+    // 不落盘：每天天亮按「天数 + 客栈等级 + 声望」确定性重刷，F8 重开自动回到第一批。
+    private readonly List<InnCandidate> candidatesToday = new List<InnCandidate>();
+
+    // ── 第 15 周：武功词条 ──
+    // 词条跟着**岗位**走（现在没有「张师傅 / 李师傅」这种个体），随存档落盘。
+    private readonly InnStaffSkillBook skills = new InnStaffSkillBook();
+    private int skillCostToday;
+    private int kitchenBusyToday;
+
+    // ── 第 15 周：说书人 ──
+    // 他是唯一一个「不碰店里任何流程」的岗位：不进厨房、不迎客、不分房，
+    // 只在开门时改三个数（客流 / 声望增速 / 江湖传闻触发率）。
+    // 所以状态就一个 bool，不像跑堂厨子那样要挂场景对象。
+    private bool storytellerOnDuty;
+    private int storytellerScholarsToday;     // 今天还欠几位文人没来（PickGuest 递减）
+    private int storytellerScholarsSpawned;   // 今天实际来了几位（日结显示）
+    private float storytellerRepToday;        // 今天靠开讲多攒的声望
+
+    // ── 第 15 周：护院 ──
+    // 半个岗位：他真正的活（拦踢馆）排在 v0.6 第 17 周，现在只压「闹事」的声誉扣分。
+    // 和说书人一样没有场景对象，状态就是本类里一个 bool。
+    private bool guardOnDuty;
+    private int guardCurbedToday;             // 今天他压下几起闹事（日结显示）
+    private float guardSavedRepToday;         // 今天替店里挡下多少点声誉
 
     private InnReputation reputation = new InnReputation();
     private InnRival rival;
@@ -305,6 +355,213 @@ public class InnDirector : MonoBehaviour
     /// <summary>当前生效的经营配置（playtest 需要读数值时用）。</summary>
     public InnConfig Config => config;
 
+    // ── 第 15 周：雇工成本 ──
+    /// <summary>
+    /// 雇工费率。config 缺失时全 0 —— 自检里没有 asset 也能跑，不会因为一个 null 直接崩。
+    /// 负数一律夹到 0：工钱是负的等于倒贴，比「雇不起」更难查。
+    /// </summary>
+    public InnPayrollRates PayrollRates => config == null
+        ? default
+        : new InnPayrollRates(
+            waiterHire: Mathf.Max(0, config.waiterHireCost),
+            waiterWage: Mathf.Max(0, config.waiterDailyWage),
+            cookHire: Mathf.Max(0, config.cookHireCost),
+            cookWage: Mathf.Max(0, config.cookDailyWage),
+            stewardHire: Mathf.Max(0, config.stewardHireCost),
+            stewardWage: Mathf.Max(0, config.stewardDailyWage),
+            storytellerHire: Mathf.Max(0, config.storytellerHireCost),
+            storytellerWage: Mathf.Max(0, config.storytellerDailyWage),
+            guardHire: Mathf.Max(0, config.guardHireCost),
+            guardWage: Mathf.Max(0, config.guardDailyWage));
+
+    /// <summary>今日已付工钱合计（日结显示，也用于委托的日盈利判定）。</summary>
+    public int WagePaidToday => wagePaidTodayTotal;
+
+    /// <summary>今天谁在岗（给日结与自检看，顺序同 <see cref="InnStaffRole"/>）。</summary>
+    public bool IsStaffOnDuty(InnStaffRole role)
+    {
+        switch (role)
+        {
+            case InnStaffRole.Waiter: return InnWaiter.HasOnDuty;
+            case InnStaffRole.Cook: return InnCook.HasCook;
+            case InnStaffRole.Steward: return InnSteward.HasSteward;
+            case InnStaffRole.Storyteller: return storytellerOnDuty;
+            case InnStaffRole.Guard: return guardOnDuty;
+            default: return false;
+        }
+    }
+
+    // ── 第 15 周：说书人 ──
+
+    /// <summary>大堂当前有多少个餐位（桌椅的 diningSeats 之和，茶座就是这么算的）。</summary>
+    public int TeaSeats => NeedMatcher.TotalDiningSeats(GetSnapshot());
+
+    /// <summary>
+    /// 说书人**现在**在不在开讲：在岗 + 有茶座。
+    /// 判定在 <see cref="InnStoryteller.CanPerform"/> 里只写一遍，这里只负责把布局递进去 ——
+    /// 玩家白天搬走桌椅，他的效果应当立刻停，而不是等第二天。
+    /// </summary>
+    public bool StorytellerPerforming => InnStoryteller.CanPerform(storytellerOnDuty, TeaSeats);
+
+    /// <summary>今天实际来了几位说书人招的文人（日结显示）。</summary>
+    public int StorytellerScholarsToday => storytellerScholarsSpawned;
+
+    /// <summary>今天靠开讲多攒的声望合计（日结显示）。</summary>
+    public float StorytellerReputationToday => storytellerRepToday;
+
+    // ── 第 15 周：护院 ──
+
+    /// <summary>
+    /// 护院在不在岗。**在岗就等于在干活** —— 他没有前置条件（不像说书人要茶座），
+    /// 站在门口本身就是他的岗位；第 17 周做踢馆时才会需要判「拦不拦得住」。
+    /// </summary>
+    public bool GuardOnDuty => guardOnDuty;
+
+    /// <summary>今天他压下几起闹事（日结显示）。</summary>
+    public int GuardCurbedToday => guardCurbedToday;
+
+    /// <summary>今天替店里挡下多少点声誉（一起闹事省 2 点）。</summary>
+    public float GuardReputationSavedToday => guardSavedRepToday;
+
+    // ── 第 15 周：武功词条 ──
+
+    /// <summary>词条等级簿（面板读、存档写、自检断言都从这里来）。</summary>
+    public InnStaffSkillBook Skills => skills;
+
+    /// <summary>今天来应聘的几位（面板只读；请走的那位仍在列表里，taken = true）。</summary>
+    public IReadOnlyList<InnCandidate> CandidatesToday => candidatesToday;
+
+    /// <summary>候选池数值。config 缺失时给一份和 InnConfig 默认值一致的兜底。</summary>
+    public InnCandidateRules CandidateRules => config == null
+        ? new InnCandidateRules(3, 5, 0.8f, 60f, 85f)
+        : new InnCandidateRules(
+            basePoolSize: Mathf.Max(1, config.candidateBasePoolSize),
+            maxPoolSize: Mathf.Max(1, config.candidateMaxPoolSize),
+            premiumRate: config.candidatePremiumRate,
+            skill1Reputation: config.candidateSkill1Reputation,
+            skill2Reputation: config.candidateSkill2Reputation);
+
+
+    /// <summary>词条数值。config 缺失时给一份和 InnConfig 默认值一致的兜底，自检无 asset 也能跑。</summary>
+    public InnSkillRates SkillRates => config == null
+        ? new InnSkillRates(20, 45, 15, 35, 1.3f, 1.6f, 0.4f, 0.8f)
+        : new InnSkillRates(
+            qinggongCost1: Mathf.Max(0, config.qinggongCost1),
+            qinggongCost2: Mathf.Max(0, config.qinggongCost2),
+            daofaCost1: Mathf.Max(0, config.daofaCost1),
+            daofaCost2: Mathf.Max(0, config.daofaCost2),
+            qinggongMul1: config.qinggongSpeedMul1,
+            qinggongMul2: config.qinggongSpeedMul2,
+            daofaBonus1: config.daofaSpeedBonus1,
+            daofaBonus2: config.daofaSpeedBonus2);
+
+    /// <summary>跑堂移速倍率（轻功）。**未学必须是 1**，否则没学词条的跑堂和旧版本不一样。</summary>
+    public float WaiterSpeedMultiplier =>
+        InnStaffSkill.MoveSpeedMultiplier(skills.LevelOf(InnStaffRole.Waiter), SkillRates);
+
+    /// <summary>刀法给厨房的出菜速度加成（直接加在基速上）。</summary>
+    public float SkillKitchenBonus =>
+        InnStaffSkill.KitchenBonus(skills.LevelOf(InnStaffRole.Cook), SkillRates);
+
+    /// <summary>今天有几位客人因为厨房排满没吃上饭（日结归因）。</summary>
+    public int KitchenBusyToday => kitchenBusyToday;
+
+    /// <summary>
+    /// 现在能不能教这一级。给面板决定按钮灰不灰 —— 判定理在这里，
+    /// 面板只显示 <paramref name="reason"/>，不自己再写一遍门槛。
+    /// </summary>
+    public bool CanLearnSkill(InnStaffRole role, out int cost, out string reason)
+    {
+        cost = 0;
+        StaffSkillId id = InnStaffSkill.SkillOf(role);
+        if (id == StaffSkillId.None)
+        {
+            reason = $"{InnPayroll.RoleName(role)}没有可教的功夫";
+            return false;
+        }
+
+        int level = skills.LevelOf(role);
+        if (level >= InnStaffSkill.MaxLevel)
+        {
+            reason = $"「{InnStaffSkill.SkillName(id)}」已经练到{InnStaffSkill.LevelName(level)}了";
+            return false;
+        }
+
+        if (!IsStaffOnDuty(role))
+        {
+            // 人不在，教给谁？这条限制不是为了刁难：词条挂在岗位上，
+            // 空着岗位升一级只会让玩家付了钱却看不到任何变化
+            reason = $"{InnPayroll.RoleName(role)}不在店里，先雇人再请教";
+            return false;
+        }
+
+        cost = InnStaffSkill.CostOf(id, level + 1, SkillRates);
+        int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
+        if (silver < cost)
+        {
+            reason = $"请师傅要 {cost} 两，手上只有 {silver} 两";
+            return false;
+        }
+
+        reason = string.Empty;
+        return true;
+    }
+
+    /// <summary>
+    /// 花钱请师傅教一级。**扣钱与失败提示只在这一处** ——
+    /// 和 TryHire 同一条原则：等级涨了钱没扣，比「学不了」难查得多。
+    /// 词条不随雇人重置：换人不退钱，也不清等级（教的是这家店的手艺）。
+    /// </summary>
+    public bool TryLearnSkill(InnStaffRole role, out string message)
+    {
+        if (!CanLearnSkill(role, out int cost, out string reason))
+        {
+            message = reason;
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null || !wallet.TrySpend(cost))
+        {
+            message = "银两不够";
+            return false;
+        }
+
+        StaffSkillId id = InnStaffSkill.SkillOf(role);
+        int before = skills.LevelOf(role);
+        skills.SetLevel(role, before + 1);
+        if (skills.LevelOf(role) != before + 1)
+        {
+            // 等级没真的涨（岗位没有词条 / 已到顶）：钱退回去。
+            // CanLearnSkill 已经挡过这两种情况，这里是最后一道保险 ——
+            // 「扣了钱等级没动」是玩家最难自己发现的一类 bug
+            wallet.Add(cost);
+            message = "学艺失败（已退回银两）";
+            Debug.LogError($"[InnDirector] {InnStaffSkill.FullName(role)} 升级未生效，已退款 {cost} 两");
+            return false;
+        }
+
+        skillCostToday += cost;
+        dayExpense += cost;
+        message = $"{InnPayroll.RoleName(role)}的{InnStaffSkill.SkillName(id)}练到" +
+                  $"「{InnStaffSkill.LevelName(skills.LevelOf(role))}」（{cost} 两）：" +
+                  $"{InnStaffSkill.Describe(id, skills.LevelOf(role), SkillRates)}";
+        Debug.Log($"[InnDirector] 第 {day} 日教{InnStaffSkill.FullName(role)}：{before} → {skills.LevelOf(role)}，{cost} 两");
+        return true;
+    }
+
+    /// <summary>把武功词条等级写进布局档（由 FurniturePlacer 在落盘时调用）。</summary>
+    public void ExportSkillsTo(InnLayoutData layout)
+    {
+        skills.Export(layout);
+    }
+
+    /// <summary>读档恢复词条等级。旧档没有这两个字段 → 都是 0 = 还没教过。</summary>
+    public void SetSkillsFromSave(InnLayoutData layout)
+    {
+        skills.Import(layout);
+    }
+
     // ── 第 13 周：等级与钱庄 ──
     /// <summary>当前等级的完整定义（加成、额度、解锁文案都从这里取）。</summary>
     public InnRankInfo Rank => InnRank.Of(innRank);
@@ -319,6 +576,141 @@ public class InnDirector : MonoBehaviour
 
     /// <summary>当前欠款本金（HUD 用它决定要不要显示「欠 N」）。</summary>
     public int LoanPrincipal => bank.Principal;
+
+    // ── 第 14 周：势力好感 ──
+    /// <summary>势力好感（账房第三段、事件结算、独家菜解锁都从这里读）。</summary>
+    public InnFavor Favor => favor;
+
+    /// <summary>势力事件簿：演过哪几条、上次是哪天（同一条至少隔 CooldownDays 天）。</summary>
+    public FactionEventBook FactionEvents => factionEvents;
+
+    /// <summary>今天是不是正等玩家回话。等回话期间不放客人进门（见 WaitForDayEnd）。</summary>
+    public bool FactionEventPending => factionEventPending;
+
+    /// <summary>把好感与已触发事件写进布局档（由 FurniturePlacer 在落盘时调用）。</summary>
+    public void ExportFavorTo(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+
+        layout.favorOrthodox = favor.Get(GuestFaction.Orthodox);
+        layout.favorEvil = favor.Get(GuestFaction.Evil);
+        layout.favorCourt = favor.Get(GuestFaction.Court);
+        layout.favorGuild = favor.Get(GuestFaction.Guild);
+        factionEvents.Export(layout.favorEventsSeen);
+    }
+
+    /// <summary>
+    /// 读档恢复好感与已触发事件。旧档没有这些字段 → 四个 0 + 空表，即「四面中立、一件都没演过」，
+    /// 正是新开一局的状态，不需要额外兼容分支。
+    /// </summary>
+    public void SetFavorFromSave(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+
+        favor.Set(GuestFaction.Orthodox, layout.favorOrthodox);
+        favor.Set(GuestFaction.Evil, layout.favorEvil);
+        favor.Set(GuestFaction.Court, layout.favorCourt);
+        favor.Set(GuestFaction.Guild, layout.favorGuild);
+        factionEvents.Import(layout.favorEventsSeen);
+    }
+
+    /// <summary>这条选项现在付得起吗（面板据此禁用按钮）。免费选项恒为 true。</summary>
+    public bool CanAffordFactionEventOption(FactionEventOption option)
+    {
+        if (option == null || !option.CostsSilver)
+        {
+            return true;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        return wallet != null && wallet.Silver >= option.silverCost;
+    }
+
+    /// <summary>
+    /// 结算一个事件选项：扣钱 → 好感 → 声誉 → 收尾（恢复放客、写盘、关面板）。
+    /// 付不起时**不改任何状态**并返回 false，面板只负责把按钮置灰。
+    /// </summary>
+    public bool TryResolveFactionEvent(FactionEvent raised, int optionIndex, out string message)
+    {
+        message = string.Empty;
+
+        FactionEventOption option = raised != null ? raised.OptionAt(optionIndex) : null;
+        if (option == null)
+        {
+            message = "这个选项已经不存在了";
+            return false;
+        }
+
+        if (!CanAffordFactionEventOption(option))
+        {
+            message = $"银两不足：这项要 {option.silverCost} 两";
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (option.CostsSilver && (wallet == null || !wallet.TrySpend(option.silverCost)))
+        {
+            message = $"银两不足：这项要 {option.silverCost} 两";
+            return false;
+        }
+
+        // 好感是这条事件的正菜；声誉只有「打点」那类选项才动
+        for (int i = 0; i < option.DeltaCount; i++)
+        {
+            FavorDelta delta = option.DeltaAt(i);
+            favor.Add(delta.faction, delta.amount);
+        }
+
+        if (option.reputation != 0)
+        {
+            AddReputation(option.reputation);
+        }
+
+        message = $"{raised.title}：{option.EffectText()}";
+        FinishFactionEvent(message, true);
+        return true;
+    }
+
+    /// <summary>
+    /// 收尾：恢复放客、提示、落盘。
+    /// <paramref name="closePanel"/> 由调用方决定 —— 面板自己关的时候不必再 Close 一次。
+    /// </summary>
+    private void FinishFactionEvent(string message, bool closePanel)
+    {
+        factionEventPending = false;
+        pendingFactionEvent = null;
+
+        // 事件期间一个客人都没放（见 WaitForDayEnd），选完立刻开始进人，别让玩家干等
+        nextSpawnTime = Mathf.Min(nextSpawnTime, Time.time + 0.5f);
+
+        if (!string.IsNullOrEmpty(message))
+        {
+            ShowToast(message, 6f);
+            Debug.Log($"[InnDirector] 第 {day} 日势力事件：{message}");
+        }
+
+        // 好感与已触发记录都要立刻落盘：玩家可能选完事件就直接关游戏，
+        // 防抖写盘（拖家具才用）等不到那一刻。
+        if (furniturePlacer != null)
+        {
+            furniturePlacer.SaveAllFurniture();
+        }
+
+        if (closePanel)
+        {
+            UIManager ui = UIManager.Instance;
+            if (ui != null)
+            {
+                ui.Close("FactionEvent");
+            }
+        }
+    }
 
     /// <summary>已经扩建了几次（升级门槛要看它）。取不到 InnExpansion 时按 0 算。</summary>
     public int ExpandCount
@@ -480,6 +872,10 @@ public class InnDirector : MonoBehaviour
         satisfaction = initialSatisfaction;
         reputation = new InnReputation();
         rival = CreateRival(config);
+
+        // 独家菜解锁（第 14 周）：菜单本身不看好感，由这里把「该势力够不够敬重」塞进去。
+        // 判定写在一处，上架 / 补菜 / 点菜三条路径就都跑同一个口径，不会出现「面板能上架、客人点不到」。
+        menu.SetUnlockCheck(recipe => recipe.UnlockMet(favor.Get(recipe.requiredFaction)));
     }
 
     /// <summary>按配置建对街对手（阶段一只争白日客流）。</summary>
@@ -574,12 +970,346 @@ public class InnDirector : MonoBehaviour
         }
     }
 
+    // ── 第 15 周：雇工成本 ─────────────────────────────
+    //
+    // 三件事只有在这里才有一个口径：谁在岗、雇一个人多少钱、付不出工钱砍谁。
+    // 有场景组件的三个岗位（InnWaiter / InnCook / InnSteward）不自己判钱、不自己改 onDuty。
+
+    /// <summary>
+    /// 现在雇这个人要一次扣多少：「雇金 + 当天工钱」（当天已付过工钱就只剩雇金）。
+    /// 面板按钮上写的就是这个数 —— 如果只写雇金，玩家按下去会发现少了几两。
+    /// </summary>
+    public int HireQuote(InnStaffRole role)
+    {
+        InnPayrollRates rates = PayrollRates;
+        int hire = InnPayroll.HireCostOf(role, rates);
+        bool wageDue = !wagePaidToday[(int)role];
+        return hire + (wageDue ? InnPayroll.WageOf(role, rates) : 0);
+    }
+
+    /// <summary>
+    /// 雇一个岗位（H / C / P 键与伙计面板的普通雇人按钮）。
+    /// 失败提示由这里 toast —— 候选人那条路自己 toast，别弹两遍。
+    /// </summary>
+    public bool TryHire(InnStaffRole role)
+    {
+        bool ok = TryHireInternal(role, 0, null, out string message);
+        if (!ok && !string.IsNullOrEmpty(message))
+        {
+            UIToast.ShowWarning(message);
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// 雇人的**唯一扣钱处**。extraHire 是候选人自带手艺折进雇金的溢价；
+    /// 工钱部分一律从 HireQuote 反推，不另写一份「报价 vs 实扣」的算法。
+    /// </summary>
+    private bool TryHireInternal(InnStaffRole role, int extraHire, string label, out string message)
+    {
+        message = null;
+        if (IsStaffOnDuty(role))
+        {
+            return true;   // 已经在岗，不重复扣钱
+        }
+
+        InnPayrollRates rates = PayrollRates;
+        int hire = InnPayroll.HireCostOf(role, rates) + extraHire;
+        int total = HireQuote(role) + extraHire;
+        int wage = total - hire;
+        bool wageDue = !wagePaidToday[(int)role];
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        int silver = wallet != null ? wallet.Silver : 0;
+        string who = string.IsNullOrEmpty(label) ? InnPayroll.RoleName(role) : label;
+        if (wallet == null || silver < total)
+        {
+            message = $"雇不起{who}：雇金 {hire} 两"
+                + (wageDue && wage > 0 ? $" + 今日工钱 {wage} 两" : string.Empty)
+                + $"（共 {total} 两），手上只有 {silver} 两";
+            return false;
+        }
+
+        if (!wallet.TrySpend(total))
+        {
+            message = "银两不够";
+            return false;
+        }
+
+        if (wageDue)
+        {
+            wagePaidToday[(int)role] = true;
+            wagePaidTodayTotal += wage;
+        }
+
+        hireCostToday += hire;
+        dayExpense += total;
+        SetStaffOnDuty(role, true);
+        Debug.Log($"[InnDirector] 第 {day} 日雇{who}：雇金 {hire} + 工钱 {wage}");
+        return true;
+    }
+
+    /// <summary>面板上那位候选人的实际扣款额：HireQuote（含当天工钱）+ 手艺溢价。</summary>
+    public int CandidateHireQuote(int index)
+    {
+        if (index < 0 || index >= candidatesToday.Count)
+        {
+            return 0;
+        }
+
+        return HireQuote(candidatesToday[index].role) + candidatesToday[index].hirePremium;
+    }
+
+    /// <summary>
+    /// 这一位现在能不能请。面板只读这里的结论（按钮灰不灰 + 为什么），
+    /// 不自己再判一遍钱够不够、人在不在。
+    /// </summary>
+    public bool CanHireCandidate(int index, out string reason)
+    {
+        reason = null;
+        if (index < 0 || index >= candidatesToday.Count)
+        {
+            reason = "这位已经走了";
+            return false;
+        }
+
+        InnCandidate c = candidatesToday[index];
+        if (c.taken)
+        {
+            reason = "今天已经请走了";
+            return false;
+        }
+
+        if (IsStaffOnDuty(c.role))
+        {
+            reason = $"{InnPayroll.RoleName(c.role)}已经有人，先解雇";
+            return false;
+        }
+
+        // 白身候选人永远可雇；只有「带手艺却买不到提升」才拦下，
+        // 免得玩家为一条店里已经有的手艺多付一笔溢价
+        if (c.skillLevel > 0 && InnCandidates.UpgradeGain(c, skills.LevelOf(c.role)) <= 0)
+        {
+            reason = "手艺已到顶";
+            return false;
+        }
+
+        int quote = CandidateHireQuote(index);
+        int silver = PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0;
+        if (silver < quote)
+        {
+            reason = $"差 {quote - silver} 两";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 请走一位候选人。**手艺买断进店**：自带的等级写进岗位词条簿，
+    /// 和「请师傅」买的是同一种资产 —— 解雇他手艺仍在，存档仍是 v7。
+    /// </summary>
+    public bool TryHireCandidate(int index, out string message)
+    {
+        if (!CanHireCandidate(index, out message))
+        {
+            return false;
+        }
+
+        InnCandidate c = candidatesToday[index];
+        string label = $"{c.name}（{InnPayroll.RoleName(c.role)}）";
+        if (!TryHireInternal(c.role, c.hirePremium, label, out message))
+        {
+            return false;
+        }
+
+        int before = skills.LevelOf(c.role);
+        int gain = InnCandidates.UpgradeGain(c, before);
+        if (gain > 0)
+        {
+            skills.SetLevel(c.role, before + gain);
+        }
+
+        c.taken = true;
+        message = gain > 0
+            ? $"{c.name}上工了，{InnStaffSkill.SkillName(InnStaffSkill.SkillOf(c.role))}带到" +
+              $"{InnStaffSkill.LevelName(skills.LevelOf(c.role))}（手艺留在店里）"
+            : $"{c.name}上工了";
+        return true;
+    }
+
+    /// <summary>天亮换一批。纯函数生成，同参同果；不落盘、不进存档。</summary>
+    private void RefreshCandidates()
+    {
+        candidatesToday.Clear();
+        List<InnCandidate> batch = InnCandidates.Generate(
+            day, innRank, reputation.Value, CandidateRules, SkillRates);
+        for (int i = 0; i < batch.Count; i++)
+        {
+            candidatesToday.Add(batch[i]);
+        }
+    }
+
+    /// <summary>解雇：只切状态，**不退雇金、不退当天工钱**。退了就能「雇—解雇—再雇」反复套利。</summary>
+    public void Fire(InnStaffRole role)
+    {
+        if (!IsStaffOnDuty(role))
+        {
+            return;
+        }
+
+        SetStaffOnDuty(role, false);
+        Debug.Log($"[InnDirector] 第 {day} 日解雇{InnPayroll.RoleName(role)}");
+    }
+
+    /// <summary>
+    /// 雇/解雇的唯一开关。有场景组件的三个岗位不自己改 onDuty —— 免得出现「钱扣了人没在岗」
+    /// 或「人在岗没扣钱」两套口径（和需求判定、分房判定同一条原则）。
+    ///
+    /// 说书人没有场景组件，状态就落在本类的 <c>storytellerOnDuty</c> 上；
+    /// 所以这个方法从 static 改成了实例方法（其余三个岗位仍然转发给各自的组件）。
+    /// </summary>
+    private void SetStaffOnDuty(InnStaffRole role, bool value)
+    {
+        switch (role)
+        {
+            case InnStaffRole.Waiter:
+                if (InnWaiter.Instance != null)
+                {
+                    InnWaiter.Instance.SetOnDuty(value);
+                }
+
+                break;
+
+            case InnStaffRole.Cook:
+                if (InnCook.Instance != null)
+                {
+                    InnCook.Instance.SetOnDuty(value);
+                }
+
+                break;
+
+            case InnStaffRole.Steward:
+                if (InnSteward.Instance != null)
+                {
+                    InnSteward.Instance.SetOnDuty(value);
+                }
+
+                break;
+
+            case InnStaffRole.Storyteller:
+                storytellerOnDuty = value;
+                break;
+
+            case InnStaffRole.Guard:
+                guardOnDuty = value;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// 开工结工钱（第 15 周）。**预付**而不是打烊再扣，两个理由：
+    /// ① 开门就知道今天养人花多少，钱不够可以当场看明白谁走了，而不是干了一天再发现付不出；
+    /// ② 门一开就没法「下午雇人、晚上解雇」白用半天 —— 当天工钱在雇的那一刻已经收过。
+    ///
+    /// 返回一句拼进开门 toast 的话（空串 = 都付得起）。
+    /// </summary>
+    private string PayDailyWages()
+    {
+        wagePaidTodayTotal = 0;
+        for (int i = 0; i < wagePaidToday.Length; i++)
+        {
+            wagePaidToday[i] = false;
+        }
+
+        InnPayrollRates rates = PayrollRates;
+        bool waiter = IsStaffOnDuty(InnStaffRole.Waiter);
+        bool cook = IsStaffOnDuty(InnStaffRole.Cook);
+        bool steward = IsStaffOnDuty(InnStaffRole.Steward);
+        bool storyteller = IsStaffOnDuty(InnStaffRole.Storyteller);
+        bool guard = IsStaffOnDuty(InnStaffRole.Guard);
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null)
+        {
+            // 没有钱包就无从结算（编辑器自检 / 场景缺对象）。
+            // 这时候**一个都别解雇** —— 「以为是 0 两」会把人全赶走，比不收钱严重得多。
+            return string.Empty;
+        }
+
+        int silver = wallet.Silver;
+
+        string left = string.Empty;
+        List<InnStaffRole> cuts = InnPayroll.WhoToCut(waiter, cook, steward, silver, rates, storyteller, guard);
+        for (int i = 0; i < cuts.Count; i++)
+        {
+            InnStaffRole role = cuts[i];
+            SetStaffOnDuty(role, false);
+            switch (role)
+            {
+                case InnStaffRole.Waiter: waiter = false; break;
+                case InnStaffRole.Cook: cook = false; break;
+                case InnStaffRole.Steward: steward = false; break;
+                case InnStaffRole.Storyteller: storyteller = false; break;
+                case InnStaffRole.Guard: guard = false; break;
+            }
+
+            left += $"（工钱付不出，{InnPayroll.RoleName(role)}走了）";
+            Debug.Log($"[InnDirector] 第 {day} 日工钱不够，{InnPayroll.RoleName(role)}离店");
+        }
+
+        int owed = InnPayroll.TotalWage(waiter, cook, steward, rates, storyteller, guard);
+        if (owed <= 0)
+        {
+            return left;
+        }
+
+        if (wallet.TrySpend(owed))
+        {
+            wagePaidTodayTotal = owed;
+            dayExpense += owed;
+            if (waiter)
+            {
+                wagePaidToday[(int)InnStaffRole.Waiter] = true;
+            }
+
+            if (cook)
+            {
+                wagePaidToday[(int)InnStaffRole.Cook] = true;
+            }
+
+            if (steward)
+            {
+                wagePaidToday[(int)InnStaffRole.Steward] = true;
+            }
+
+            if (storyteller)
+            {
+                wagePaidToday[(int)InnStaffRole.Storyteller] = true;
+            }
+
+            if (guard)
+            {
+                wagePaidToday[(int)InnStaffRole.Guard] = true;
+            }
+        }
+
+        return left;
+    }
+
     private void StartDay()
     {
         dayIncome = 0;
         dayExpense = 0;
+        skillCostToday = 0;
         spawnedToday = 0;
         servedToday = 0;
+        storytellerScholarsToday = 0;
+        storytellerScholarsSpawned = 0;
+        storytellerRepToday = 0f;
+        guardCurbedToday = 0;
+        guardSavedRepToday = 0f;
         mealIncomeToday = 0;
         mealsServedToday = 0;
         waiterServedToday = 0;
@@ -587,6 +1317,16 @@ public class InnDirector : MonoBehaviour
         dayStartedAt = Time.time;
         lostByReason.Clear();
         roomLedger.ResetUsage();   // 新的一天：所有客房空出来（一间房每天只接一位客人）
+        favor.BeginDay();          // 新的一天：各势力的接待额度（+3）重新算
+
+        // 第 15 周第 5 步：天亮换一批应聘的。用「天 + 等级 + 声望」当种子，
+        // 同一天反复开面板看到的是同一批人（不落盘，重开自动回第一批）。
+        RefreshCandidates();
+
+        // ── 第 15 周：先付人，再备料 ──
+        // 顺序有意：人是今天能不能开门的前提，菜钱排在后面。
+        // 反过来的话，自动采买把银两花光，工钱就永远付不出、伙计天天走。
+        string wageHint = PayDailyWages();
 
         // ── 第 11 周：开门前先备料 ──
         // 库存上限跟着橱柜走（每件 +8），所以先按当前布置同步一次容量，再进货
@@ -616,6 +1356,17 @@ public class InnDirector : MonoBehaviour
             : 0;
         targetGuestsToday = Mathf.Max(1, townFlowToday - stolenToday);
 
+        // ── 第 15 周：说书人开讲 ──
+        // 他招来的是**增量客流**（镇上本来不来的人，听说了才来），所以接在声誉分账之后加，
+        // 不去动 townFlowToday / stolenToday 这两个数 —— 那两个是「本镇有多少人、对街抢走多少」的口径。
+        // 但正派被打成敌对（≤ −35）时招不来：说书人再会说，也没人敢进一家的门。
+        // 这条不能省 —— 否则一个岗位就能绕过「敌对客人不来」这条硬规则。
+        if (StorytellerPerforming && !favor.IsHostile(GuestFaction.Orthodox))
+        {
+            storytellerScholarsToday = InnStoryteller.ScholarGuests(true);
+            targetGuestsToday += storytellerScholarsToday;
+        }
+
         nextSpawnTime = Time.time + Mathf.Max(0.5f, firstGuestDelay);
         kitchenEmptySince = -1f;
         dayRunning = true;
@@ -631,12 +1382,52 @@ public class InnDirector : MonoBehaviour
         // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）、账房（Y）
         string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单 · Y 账房" : string.Empty;
         ShowToast(
-            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}",
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}{wageHint}",
             7f);
         Debug.Log(
             $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}{rankHint}，" +
             $"对街分走 {stolenToday}（声誉 {reputation.Rounded} vs {(rival != null ? Mathf.RoundToInt(rival.Reputation) : 0)}），" +
-            $"实际到店 {targetGuestsToday}，等级 {InnRank.Label(innRank)}，欠款 {bank.Principal}");
+            $"实际到店 {targetGuestsToday}，等级 {InnRank.Label(innRank)}，欠款 {bank.Principal}，工钱 {wagePaidTodayTotal}");
+
+        // 第 14 周：开门时的势力事件（50%/天，同一条至少隔 3 天）。
+        // 放在开门提示之后：先让玩家看到「今天来几位」，再被敲门 —— 节奏上像「开门才出事」。
+        TryRaiseFactionEvent();
+    }
+
+    /// <summary>
+    /// 抽今天出事没有，出哪一件，弹出对应面板。
+    /// **同一条事件至少隔 CooldownDays 天**（见 FactionEventBook 类注释），不是一局一次 ——
+    /// 一局一次会让四股势力最多各被压 −30 上下，「冷淡 / 敌对」两档永远走不到。
+    /// 面板打不开就当日跳过（**不标记已演**，明天还有机会），不让一个 UI 故障吃掉一条事件。
+    /// </summary>
+    private void TryRaiseFactionEvent()
+    {
+        // 第 15 周：说书人开讲 → 江湖传闻传得更快（0.5 → 0.65）。
+        // 概率算在 InnStoryteller.RumorChance 里，这里只把「开讲中」递进去；
+        // 阈值走 Pick 的参数而不是改 FactionEventBook.TriggerChance 常量，
+        // 免得自检里那两条「0.49 出 / 0.5 不出」的边界跟着漂。
+        float chance = InnStoryteller.RumorChance(FactionEventBook.TriggerChance, StorytellerPerforming);
+        FactionEvent raised = factionEvents.Pick(Random.value, Random.value, day, chance);
+        if (raised == null)
+        {
+            return;
+        }
+
+        if (UIManager.Instance == null)
+        {
+            return;
+        }
+
+        if (UIManager.ShowPanel<FactionEventPanel>(raised) == null)
+        {
+            Debug.LogWarning($"[InnDirector] 事件「{raised.title}」的面板打不开，今日跳过");
+            return;
+        }
+
+        factionEvents.MarkSeen(raised.id, day);
+        pendingFactionEvent = raised;
+        factionEventPending = true;
+        Debug.Log($"[InnDirector] 第 {day} 日势力事件：{raised.title}（{raised.speaker}上门）");
     }
 
     /// <summary>
@@ -648,7 +1439,10 @@ public class InnDirector : MonoBehaviour
         ingredientCostToday = 0;
         dishesSoldToday = 0;
         outOfStockToday = 0;
+        kitchenBusyToday = 0;
         kitchenFlushedToday = 0;
+        kitchenLateLostToday = 0;
+        kitchenLateRefundToday = 0;
         roomTagMatchedToday = 0;
         roomTagMissedToday = 0;
         roomTagPremiumToday = 0;
@@ -694,11 +1488,15 @@ public class InnDirector : MonoBehaviour
     private void SyncInventoryCapacity(IReadOnlyList<PlacedFurnitureInfo> placed)
     {
         inventory.SetCapacityByCabinets(NeedMatcher.CountTag(placed, FurnitureTag.Storage));
+
+        // 第 15 周：厨房同时能排几单。跟着配置走，至少 1（设成 0 会让厨房永远接不了单）
+        kitchen.Capacity = config != null ? Mathf.Max(1, config.kitchenQueueLimit) : 3;
     }
 
     /// <summary>
-    /// 出菜速度：一个厨子 1.6 倍，每多一口灶 +0.15；没厨子返回 0（厨房不会自己转，只能玩家按 K 手动做）。
-    /// 上限压住，别让「摆满灶台」比雇人还划算。
+    /// 出菜速度：一个厨子 1.6 倍，每多一口灶 +0.15，**再加刀法加成**（第 15 周）；
+    /// 没厨子返回 0（厨房不会自己转，只能玩家按 K 手动做）。
+    /// 上限从 3 提到 4：刀法是花银子买来的，不该被「满灶台」的天花板吃掉。
     /// </summary>
     private float KitchenSpeed(IReadOnlyList<PlacedFurnitureInfo> placed)
     {
@@ -708,8 +1506,8 @@ public class InnDirector : MonoBehaviour
         }
 
         int stoves = NeedMatcher.CountTag(placed, FurnitureTag.Kitchen);
-        float speed = 1.6f + Mathf.Max(0, stoves - 1) * 0.15f;
-        return Mathf.Min(speed, 3f);
+        float speed = 1.6f + Mathf.Max(0, stoves - 1) * 0.15f + SkillKitchenBonus;
+        return Mathf.Min(speed, 4f);
     }
 
     /// <summary>
@@ -776,35 +1574,76 @@ public class InnDirector : MonoBehaviour
     }
 
     /// <summary>
-    /// 打烊清算：还压在厨房的单全部做完入账。
-    /// 不做的话，已经入住的客人那顿饭菜钱就凭空消失了。
+    /// 打烊清算：厨房里还剩的单，按「做了几成」决定收不收钱（第 15 周末改）。
+    /// <para>
+    /// 以前这里把剩余单统统标成已出锅、全额入账，等于「打烊压着的菜白送钱」——
+    /// 厨子快慢、刀法几级在账面上只差个数字。现在：
+    /// 做到 <see cref="kitchenLateDoneRatio"/> 以上的算**赶上**（客人肯等，菜钱照收、计一道菜）；
+    /// 不到的就是**没赶上**（客人上路了，这顿白做：菜钱不收、料已扣、满意度扣一笔）。
+    /// </para>
+    /// 为了让「没赶上」不是纯数字，这里同时把没收到的钱记进日结，玩家才知道厨房值多少钱。
     /// </summary>
     private void FlushKitchenBeforeReport()
     {
+        // 已经出锅的照常入账：这些菜真的端上桌了
         KitchenOrder ready;
         while ((ready = kitchen.TakeReady()) != null)
         {
             SettleKitchenOrder(ready);
         }
 
-        List<KitchenOrder> rest = kitchen.DrainAll();
+        List<KitchenOrder> rest = kitchen.TakeRemaining();
         kitchenFlushedToday = rest.Count;
+
+        float doneRatio = config != null ? Mathf.Clamp01(config.kitchenLateDoneRatio) : 0.6f;
         for (int i = 0; i < rest.Count; i++)
         {
-            SettleKitchenOrder(rest[i]);
+            KitchenOrder order = rest[i];
+            if (InnKitchenClose.Caught(order, doneRatio))
+            {
+                // 差一口气但赶上了：菜端上桌，钱照收
+                order.ready = true;
+                order.remaining = 0f;
+                SettleKitchenOrder(order);
+            }
+            else
+            {
+                AbandonKitchenOrder(order);
+            }
         }
 
-        if (rest.Count > 0)
+        if (kitchenFlushedToday > 0)
         {
-            Debug.Log($"[InnDirector] 打烊时厨房还有 {rest.Count} 单，已强制出菜并入账");
+            Debug.Log(
+                $"[InnDirector] 打烊时厨房还有 {kitchenFlushedToday} 单：赶上 {kitchenFlushedToday - kitchenLateLostToday} 单，" +
+                $"没赶上 {kitchenLateLostToday} 单（少收 {kitchenLateRefundToday} 两）");
         }
+    }
+
+    /// <summary>
+    /// 打烊没赶上的单：客人已经上路，这顿饭白做。
+    /// 菜钱不收（本来也没入账，这里只是别把它算成售出）、料已经扣掉了、满意度扣一笔。
+    /// </summary>
+    private void AbandonKitchenOrder(KitchenOrder order)
+    {
+        if (order == null)
+        {
+            return;
+        }
+
+        kitchenLateLostToday++;
+        kitchenLateRefundToday += Mathf.Max(0, order.income);
+        satisfaction = Mathf.Clamp(
+            satisfaction - Mathf.Max(0f, config != null ? config.kitchenLatePenalty : 4f), 0f, 100f);
     }
 
     private IEnumerator WaitForDayEnd(int sid)
     {
         while (sid == sessionId)
         {
-            if (spawnedToday < targetGuestsToday && Time.time >= nextSpawnTime)
+            // 正等玩家回话时不放客人进来：弹窗只是挡住输入，时间照常在走，
+            // 这时候放人进来玩家根本来不及接待，等于事件额外罚了一笔流失。
+            if (!factionEventPending && spawnedToday < targetGuestsToday && Time.time >= nextSpawnTime)
             {
                 SpawnGuest();
                 spawnedToday++;
@@ -829,7 +1668,9 @@ public class InnDirector : MonoBehaviour
                     kitchenEmptySince = Time.time;
                 }
 
-                float limit = InnCook.HasCook ? 20f : 6f;
+                float limit = config != null
+                    ? Mathf.Max(0f, InnCook.HasCook ? config.kitchenClosingWaitWithCook : config.kitchenClosingWaitNoCook)
+                    : (InnCook.HasCook ? 20f : 6f);
                 if (Time.time - kitchenEmptySince >= limit)
                 {
                     yield break;
@@ -983,12 +1824,99 @@ public class InnDirector : MonoBehaviour
             sb.Append($"\n缺料 {outOfStockToday} 位没吃上饭（按 J 换菜单或补货）");
         }
 
+        if (kitchenBusyToday > 0)
+        {
+            // 单列一行、和「缺料」分开写：一种是没备够料，一种是来不及做，改法不一样
+            sb.Append($"\n厨房忙不过来，{kitchenBusyToday} 位的菜没接（雇个刀法好的厨子，或多摆一口灶）");
+        }
+
         if (kitchenFlushedToday > 0)
         {
-            sb.Append($"\n打烊时厨房还压着 {kitchenFlushedToday} 单，已强制出菜");
+            // 第 15 周末：打烊压单不再白给钱 —— 赶上的照收，没赶上的这顿白做。
+            // 分两种写法，玩家才分得清「差一口气」和「根本来不及」
+            int caught = kitchenFlushedToday - kitchenLateLostToday;
+            if (caught > 0)
+            {
+                sb.Append($"\n打烊时厨房还压着 {kitchenFlushedToday} 单，赶上 {caught} 单（客人肯等，菜钱照收）");
+            }
+            else
+            {
+                sb.Append($"\n打烊时厨房还压着 {kitchenFlushedToday} 单");
+            }
+
+            if (kitchenLateLostToday > 0)
+            {
+                sb.Append(
+                    $"\n　其中 {kitchenLateLostToday} 道没赶上，客人上路了：少收 {kitchenLateRefundToday} 两、料白扣" +
+                    $"（满意度 −{kitchenLateLostToday * Mathf.Max(0f, config != null ? config.kitchenLatePenalty : 4f):F0}）");
+            }
         }
 
         sb.Append($"\n食材支出 {ingredientCostToday} 两｜库存 {inventory.Describe()}");
+
+        // 工钱（第 15 周）：开门时就预付了，这里只报到明细。
+        // 明细按「今天真的付过谁」来写（wagePaidToday），不是按当前谁在岗 ——
+        // 玩家午间解雇了伙计，钱照付，日结也得照写，否则对不上账。
+        if (wagePaidTodayTotal > 0 || hireCostToday > 0)
+        {
+            string who = InnPayroll.DescribeWages(
+                wagePaidToday[(int)InnStaffRole.Waiter],
+                wagePaidToday[(int)InnStaffRole.Cook],
+                wagePaidToday[(int)InnStaffRole.Steward],
+                PayrollRates,
+                wagePaidToday[(int)InnStaffRole.Storyteller],
+                wagePaidToday[(int)InnStaffRole.Guard]);
+            sb.Append($"\n工钱 {wagePaidTodayTotal} 两（{who}）");
+            if (hireCostToday > 0)
+            {
+                sb.Append($"｜今日雇金 {hireCostToday} 两");
+            }
+        }
+        else
+        {
+            sb.Append("\n今日没雇人开工（按 H 店小二 / C 厨子 / P 掌柜，说书人与护院在 N 伙计面板里）");
+        }
+
+        // 说书人（第 15 周）：只在真雇了人时提。
+        // 「雇了但闲着」必须写出来 —— 这是本作唯一一个「花了钱、什么都看不到」的状态，
+        // 不写清楚缺什么，玩家只会以为他坏了。
+        if (storytellerOnDuty)
+        {
+            if (StorytellerPerforming)
+            {
+                sb.Append($"\n说书人开讲：招来 {storytellerScholarsSpawned} 位文人，多攒声望 +{storytellerRepToday:0.0}");
+            }
+            else
+            {
+                sb.Append($"\n说书人闲着：大堂只有 {TeaSeats} 个餐位，摆够 {InnStoryteller.TeaSeatsRequired} 个（一桌两椅）才开得了讲");
+            }
+        }
+
+        // 护院（第 15 周）：只在真雇了人时提。
+        // 和说书人同一条理由 —— 「雇了但一次都没用上」必须写出来，否则玩家
+        // 只会觉得那 3 两工钱凭空消失了（布局配齐之后闹事几乎为零，这正是常态）。
+        if (guardOnDuty)
+        {
+            if (guardCurbedToday > 0)
+            {
+                sb.Append($"\n护院压住 {guardCurbedToday} 起闹事，声誉少扣 {guardSavedRepToday:0} 点");
+            }
+            else
+            {
+                sb.Append("\n护院站了一天，没人闹事（他只在侠客饿着走人时有用）");
+            }
+        }
+
+        // 武功词条（第 15 周）：学过的功夫常驻，所以每天都要提一句 ——
+        // 不然玩家花了 20 两请师傅，第二天就忘了自己买过什么
+        if (skillCostToday > 0)
+        {
+            sb.Append($"\n今日请师傅 {skillCostToday} 两｜{skills.Describe()}");
+        }
+        else
+        {
+            sb.Append($"\n功夫：{skills.Describe()}（按 N 请师傅）");
+        }
 
         // 客房标签（第 12 周）：先报「有几间、挂了几间」，再报今天的匹配结果。
         // 不写这两行，玩家看不出「挂牌 + 雇掌柜」到底换来了什么。
@@ -1082,7 +2010,8 @@ public class InnDirector : MonoBehaviour
             dishesSold = dishesSoldToday,
             outOfStock = outOfStockToday,
             menuCount = menu.ServedCount,
-            kitchenFlushed = kitchenFlushedToday
+            kitchenFlushed = kitchenFlushedToday,
+            kitchenLateLost = kitchenLateLostToday
         };
     }
 
@@ -1151,6 +2080,31 @@ public class InnDirector : MonoBehaviour
         {
             waitingForReport = false;
         }
+
+        // 事件面板被外力关掉（F8 重开、或以后加了「关闭全部」）：不能让 pending 一直挂着 ——
+        // 那会让当天一个客人都不放进来。按第一条付得起的选项结掉，然后照常开门。
+        if (panelId == "FactionEvent" && factionEventPending)
+        {
+            ResolvePendingEventSilently();
+        }
+    }
+
+    private void ResolvePendingEventSilently()
+    {
+        FactionEvent raised = pendingFactionEvent;
+        if (raised != null)
+        {
+            for (int i = 0; i < raised.OptionCount; i++)
+            {
+                if (TryResolveFactionEvent(raised, i, out _))
+                {
+                    return;
+                }
+            }
+        }
+
+        // 兜底中的兜底：一个选项都结不成（每条事件都有免费项，正常走不到）
+        FinishFactionEvent(string.Empty, false);
     }
 
     /// <summary>
@@ -1198,7 +2152,60 @@ public class InnDirector : MonoBehaviour
             return null;
         }
 
-        return guestPool[Random.Range(0, guestPool.Count)];
+        // 第 15 周：说书人招来的文人**先安排**。他们不参与下面的势力加权 ——
+        // 是「专门请来听书的」，不是按好感到访的过路人。
+        // 客池里找不到文人（删了资产 / 改了 id）就把欠账清零：
+        // 否则 targetGuests 已经多算了一位，这位却永远不来，一天就白白少接一位客人。
+        if (storytellerScholarsToday > 0)
+        {
+            for (int i = 0; i < guestPool.Count; i++)
+            {
+                GuestData candidate = guestPool[i];
+                if (candidate != null && candidate.guestTypeId == InnStoryteller.ScholarGuestId)
+                {
+                    storytellerScholarsToday--;
+                    storytellerScholarsSpawned++;
+                    return candidate;
+                }
+            }
+
+            storytellerScholarsToday = 0;
+            Debug.LogWarning($"[InnDirector] 客池里没有文人（{InnStoryteller.ScholarGuestId}），说书人今天白开一场");
+        }
+
+        // 第 14 周：按势力好感加权抽客（原来是无差别等概率）。
+        // 权重：敌对 0（不来）、冷淡 0.5、中立 1.0、友善/敬重 1.5；旅人恒 1.0。
+        // 注意这里改的是「来的是哪一路」，不是「来几位」—— 客流总量仍由声誉与等级决定，
+        // 所以三势力被压低时不会没人来，只是店里慢慢只剩过路客。
+        int count = guestPool.Count;
+        if (pickWeights == null || pickWeights.Length < count)
+        {
+            pickWeights = new float[count];
+        }
+
+        float total = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float weight = GuestWeight(guestPool[i]);
+            pickWeights[i] = weight;
+            total += weight;
+        }
+
+        // 总权重为 0 只可能出现在「客池里没有旅人 + 全部势力敌对」这种脏配置下。
+        // 这时退化成等概率：宁可破一次「敌对不来」，也不让整局一个客人都没有。
+        if (total <= 0f)
+        {
+            return guestPool[Random.Range(0, count)];
+        }
+
+        // 加权抽取本身是纯函数（InnFavor.PickIndex），自检能传固定 roll 断言结果
+        int index = InnFavor.PickIndex(pickWeights, Random.Range(0f, total));
+        return index >= 0 ? guestPool[index] : null;
+    }
+
+    private float GuestWeight(GuestData data)
+    {
+        return data != null ? favor.WeightOf(data.faction) : 0f;
     }
 
     /// <summary>由 Guest 在离场/入住时回调，从活跃列表摘掉（日结靠它判断当天是否跑完）。</summary>
@@ -1240,8 +2247,26 @@ public class InnDirector : MonoBehaviour
             : source == InnServeSource.Player ? "（你亲自招呼）" : string.Empty;
         ShowToast($"{name} 满意入住 +{income}{via}{mealNote}");
 
-        // 声誉是长期账：接一位客人涨 1 点，慢慢把对街的份额抢回来
-        reputation.OnServed();
+        // 声誉是长期账：接一位客人涨 1.5 点，慢慢把对街的份额抢回来。
+        // 第 15 周：说书人开讲时每位多攒 0.5（判定在 InnStoryteller.CanPerform 里，
+        // 这里只把「开讲中」这一个 bool 递进去）——
+        // 声望只走这一个入口，不要为加成另开一条 Add 的岔路，否则两处会慢慢走偏。
+        float storytellerBonus = InnStoryteller.ReputationBonus(StorytellerPerforming);
+        float gained = reputation.OnServed(storytellerBonus);
+        if (storytellerBonus > 0f)
+        {
+            // 只把「开讲带来的那一份」记进日报。声望到 100 顶了的时候实际没吃满，
+            // 所以取二者较小值，别让日结写一个没到账的数字
+            storytellerRepToday += Mathf.Min(storytellerBonus, gained);
+        }
+
+        // 势力好感同理，但每条势力单独记、每天每势力封顶 +3（见 InnFavor 类注释第 2 条）。
+        // 旅人没有势力，OnServed 内部会直接忽略。
+        if (guest != null && guest.Data != null)
+        {
+            favor.OnServed(guest.Data.faction);
+        }
+
         GuestServed?.Invoke(guest != null ? guest.Data : null);
     }
 
@@ -1283,8 +2308,16 @@ public class InnDirector : MonoBehaviour
 
         lostToday++;
 
-        // 差评/闹事都算在声誉上：闹事扣得更狠（5 点 vs 3 点），对应「侠客饿着走人会传遍江湖」
-        reputation.OnLost(data.failBehavior);
+        // 差评/闹事都算在声誉上：闹事扣得更狠（5 点 vs 3 点），对应「侠客饿着走人会传遍江湖」。
+        // 第 15 周：护院在岗时闹事只按差评那一档扣（换算在 InnGuard.TroubleLoss 一处），
+        // **满意度照扣** —— 他护的是店的名声，不是这位客人的脾气。
+        bool calmTrouble = data.failBehavior == GuestFailBehavior.CauseTrouble && guardOnDuty;
+        float repLost = reputation.OnLost(data.failBehavior, calmTrouble);
+        if (calmTrouble)
+        {
+            guardCurbedToday++;
+            guardSavedRepToday += InnReputation.LossPerTrouble - repLost;
+        }
 
         // 按「客人:原因」聚合，日结时能直接看出是缺哪件家具导致的流失
         string key = $"{data.displayName}:{(string.IsNullOrEmpty(reason) ? "需求未满足" : reason)}";
@@ -1386,6 +2419,15 @@ public class InnDirector : MonoBehaviour
                     satisfaction = Mathf.Clamp(
                         satisfaction - Mathf.Max(0f, config.outOfStockPenalty), 0f, 100f);
                     mealNote = "，厨房缺料没吃上饭";
+                }
+                else if (kitchen.IsFull)
+                {
+                    // 第 15 周：厨房排满了。**料不扣**（没做就不耗），这顿就是没吃上。
+                    // 这是「出菜慢」唯一的真实代价 —— 没有它，刀法几级都一分钱不差
+                    kitchenBusyToday++;
+                    satisfaction = Mathf.Clamp(
+                        satisfaction - Mathf.Max(0f, config.kitchenBusyPenalty), 0f, 100f);
+                    mealNote = "，厨房忙不过来，这顿没吃上";
                 }
                 else
                 {
@@ -1766,8 +2808,18 @@ public class InnDirector : MonoBehaviour
         UIManager ui = UIManager.Instance;
         if (ui != null)
         {
+            // 先清事件标志再关面板：Close 会回调 HandlePanelClosed，
+            // 那时若 pending 还在，就会被当成「被外力关掉」自动结算一次。
+            factionEventPending = false;
+            pendingFactionEvent = null;
             ui.Close("DailyReport");
             ui.Close("Shop");
+            ui.Close("FactionEvent");
+        }
+        else
+        {
+            factionEventPending = false;
+            pendingFactionEvent = null;
         }
 
         PlayerWallet wallet = PlayerWallet.Instance;
@@ -1794,14 +2846,30 @@ public class InnDirector : MonoBehaviour
         ingredientCostToday = 0;
         dishesSoldToday = 0;
         outOfStockToday = 0;
+        kitchenBusyToday = 0;
         kitchenFlushedToday = 0;
+        kitchenLateLostToday = 0;
+        kitchenLateRefundToday = 0;
         roomTagMatchedToday = 0;
         roomTagMissedToday = 0;
         roomTagPremiumToday = 0;
         loanInterestToday = 0;
         loanRolledToday = 0;
+        skillCostToday = 0;
+        // 雇工账目不跨局：新的一局所有岗位回到 config 的初始雇佣状态，
+        // 「今天付过谁」的记录必须一起清，否则第 1 天会少收一份工钱
+        wagePaidTodayTotal = 0;
+        hireCostToday = 0;
+        for (int i = 0; i < wagePaidToday.Length; i++)
+        {
+            wagePaidToday[i] = false;
+        }
+
         innRank = InnRank.MinLevel;   // F8 是「新开一局」：等级和债务一起归零
         bank.Reset();
+        favor.Reset();                // 好感同理，不跨局（含当日接待额度）
+        factionEvents.Reset();        // 冷却记录也清空：新的一局八条事件重新排得上
+        skills.Reset();               // 词条是最贵的一笔花销，新局不该带着上一局的手艺
         inventory.Reset();
         menu.ResetToDefault();
         kitchen.Clear();
@@ -1836,6 +2904,21 @@ public class InnDirector : MonoBehaviour
         {
             steward.ResetForNewSession();
         }
+
+        // 说书人没有场景对象，状态就在本类里：新局一律未雇（他是最贵的那一位，
+        // 不该像跑堂那样默认在岗），三个日报计数也一起清
+        storytellerOnDuty = false;
+        storytellerScholarsToday = 0;
+        storytellerScholarsSpawned = 0;
+        storytellerRepToday = 0f;
+
+        // 护院同理（默认未雇，新开一局要重新决定雇不雇）
+        guardOnDuty = false;
+        guardCurbedToday = 0;
+        guardSavedRepToday = 0f;
+
+        // 候选池不落盘：清掉旧局那批，DayLoop 第一次 StartDay 会按新局重刷
+        candidatesToday.Clear();
 
         StartCoroutine(DayLoop(sessionId));
         ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);
@@ -1887,7 +2970,10 @@ public class InnDirector : MonoBehaviour
                 GuestFaction.Evil, "连个兵器架都没有，也敢留我这样的江湖人？"),
             MakeGuest("merchant", "商贾", 1.5f, 22f, RoomTag.Elegant,
                 "雅室：花瓶 + 雕花床", GuestFailBehavior.BadReview, 10f,
-                GuestFaction.Guild, "这屋子粗陋得像柴房，谈生意岂不让人笑话？")
+                GuestFaction.Guild, "这屋子粗陋得像柴房，谈生意岂不让人笑话？"),
+            MakeGuest("official", "官差", 1.25f, 26f, RoomTag.None,
+                "通衢：有床即可", GuestFailBehavior.BadReview, 9f,
+                GuestFaction.Court, "公差在身，连间空房都腾不出？")
         };
     }
 

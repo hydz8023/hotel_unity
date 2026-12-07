@@ -31,6 +31,12 @@ MonoBehaviour:
   outOfStockPenalty: 3
   ingredientBuyBatch: 5
   cookOnDutyAtStart: 1
+  kitchenQueueLimit: 3
+  kitchenBusyPenalty: 2
+  kitchenLateDoneRatio: 0.6
+  kitchenLatePenalty: 4
+  kitchenClosingWaitWithCook: 20
+  kitchenClosingWaitNoCook: 6
   roomTagFeeBonus: 4
   roomTagMatchGain: 2
   roomTagMismatchPenalty: 5
@@ -38,6 +44,29 @@ MonoBehaviour:
   loanDailyRate: 0.02
   loanStep: 100
   bedCapacityPerDay: 1
+  waiterHireCost: 15
+  waiterDailyWage: 6
+  cookHireCost: 10
+  cookDailyWage: 4
+  stewardHireCost: 25
+  stewardDailyWage: 8
+  storytellerHireCost: 20
+  storytellerDailyWage: 6
+  guardHireCost: 8
+  guardDailyWage: 3
+  candidateBasePoolSize: 3
+  candidateMaxPoolSize: 5
+  candidatePremiumRate: 0.8
+  candidateSkill1Reputation: 60
+  candidateSkill2Reputation: 85
+  qinggongCost1: 20
+  qinggongCost2: 45
+  daofaCost1: 15
+  daofaCost2: 35
+  qinggongSpeedMul1: 1.3
+  qinggongSpeedMul2: 1.6
+  daofaSpeedBonus1: 0.4
+  daofaSpeedBonus2: 0.8
   waiterOnDutyAtStart: 1
   waiterSpeed: 2.2
   waiterTip: 2

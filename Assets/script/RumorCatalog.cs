@@ -42,7 +42,7 @@ public static class RumorCatalog
         new RumorEntry(
             "tags",
             "什么客认什么家具",
-            "文人是正派读书人，要屏风隔出静处；侠客受雇于商帮，认兵器架。\n灶台配桌椅，客人才肯点菜，多收一份饭钱。"),
+            "文人是正派读书人，要屏风隔出静处；侠客是江湖游侠，认兵器架。\n灶台配桌椅，客人才肯点菜，多收一份饭钱。"),
 
         new RumorEntry(
             "quiet",

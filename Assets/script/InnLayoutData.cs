@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 7;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -24,6 +24,32 @@ public class InnLayoutData
     /// 等级存布局档而不是另开一份：它决定哪些家具买得到，跟布局是同一件事。
     /// </summary>
     public int innRank = 1;
+
+    /// <summary>
+    /// 四势力好感（第 14 周，version 5 起）。旧存档没有这几个字段 → 0，即「四面中立」。
+    /// 分成四个 int 而不是数组：JsonUtility 对数组支持没问题，但四个具名字段
+    /// 出问题时一眼能看出是哪一路坏了，手改存档也不用数下标。
+    /// </summary>
+    public int favorOrthodox;
+    public int favorEvil;
+    public int favorCourt;
+    public int favorGuild;
+
+    /// <summary>
+    /// 势力事件的冷却记录（第 14 周，version 5 起）。旧存档为空 → 八条都还没演过。
+    /// 每项格式 **`事件id:最近一次演出的天数`**（version 6 起带天数；
+    /// version 5 只存裸 id，读档时当成「很久以前」立即可以再演，见 FactionEventBook.Import）。
+    /// 存 id 不存下标：事件表以后插一条新事件，下标会整体后移，旧存档就会「多演一次」。
+    /// </summary>
+    public List<string> favorEventsSeen = new List<string>();
+
+    /// <summary>
+    /// 武功词条等级（第 15 周，version 7 起）。0 = 未学、1 = 入门、2 = 精通。
+    /// 旧存档没有这两个字段 → 0，即「都还没教过」，正是新开一局的状态。
+    /// 存等级不存「学过的词条集合」：词条一共两条、等级只有三档，一个 int 说得完。
+    /// </summary>
+    public int skillWaiter;
+    public int skillCook;
 
     public int version = CurrentVersion;
 }

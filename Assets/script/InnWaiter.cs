@@ -156,6 +156,13 @@ public class InnWaiter : MonoBehaviour
             EnsureAgent();
         }
 
+        // 第 15 周：营业中请师傅学了轻功，速度要当场变 ——
+        // agent.speed 是建 agent 那一刻写死的，不会自己跟着词条走
+        if (agent != null && !Mathf.Approximately(agent.speed, Speed()))
+        {
+            agent.speed = Speed();
+        }
+
         stamina.Regenerate(dt, resting, IsWalking());
         UpdateRestState();
 
@@ -171,7 +178,7 @@ public class InnWaiter : MonoBehaviour
     // ── 招聘 / 解雇 ──────────────────────────────────────
 
     /// <summary>
-    /// H 键临时开关（正式招聘 UI 排在第 10 周的商店面板）。
+    /// H 键雇 / 解雇（完整界面是第 15 周的 N 键伙计面板；这里留一个快捷键方便 playtest 来回切）。
     /// 放在按键上而不是配置里，是为了让 playtest 能在一局里对比「有/没有跑堂」的差别。
     ///
     /// 这里**不做节流**：Input.GetKeyDown 只在按下的那一帧为 true，
@@ -184,19 +191,32 @@ public class InnWaiter : MonoBehaviour
             return;
         }
 
-        SetOnDuty(!onDuty);
+        // 第 15 周：雇人开始收钱（雇金 + 当天工钱），扣钱与失败提示都在
+        // InnDirector.TryHire 里。这里只管按结果给岗位自己的文案。
+        InnDirector director = InnDirector.Instance;
+        if (director == null)
+        {
+            return;
+        }
 
         if (onDuty)
+        {
+            director.Fire(InnStaffRole.Waiter);
+            UIToast.Show("店小二走了，客人改成自己进屋", 4f);
+            return;
+        }
+
+        if (director.TryHire(InnStaffRole.Waiter))
         {
             UIToast.Show("雇了个店小二（H 键解雇）", 4f);
             InnAudio.Play(InnSfx.Coin);
         }
-        else
-        {
-            UIToast.Show("店小二走了，客人改成自己进屋", 4f);
-        }
     }
 
+    /// <summary>
+    /// 切在岗状态。**只由 InnDirector.SetStaffOnDuty 调用** ——
+    /// 第 15 周起雇人是要扣钱的，绕开导演直接改这里就会出现「人在岗但没扣钱」。
+    /// </summary>
     public void SetOnDuty(bool value)
     {
         onDuty = value;
@@ -488,7 +508,7 @@ public class InnWaiter : MonoBehaviour
         agent.radius = 0.26f;
         agent.height = 1.55f;
         agent.baseOffset = 0f;
-        agent.speed = director != null && director.Config != null ? director.Config.waiterSpeed : 2.2f;
+        agent.speed = Speed();
         agent.acceleration = 12f;
         agent.angularSpeed = 720f;
         agent.stoppingDistance = 0.75f;
@@ -542,7 +562,14 @@ public class InnWaiter : MonoBehaviour
 
     private float Speed()
     {
-        return director != null && director.Config != null ? director.Config.waiterSpeed : 2.2f;
+        if (director == null || director.Config == null)
+        {
+            return 2.2f;
+        }
+
+        // 第 15 周：轻功。倍率在 InnDirector 里算（词条等级 × 配置倍率），
+        // 这里只管乘上去 —— 跑堂自己不判「学没学轻功」
+        return director.Config.waiterSpeed * director.WaiterSpeedMultiplier;
     }
 
     private void FaceTowards(Vector3 worldPos)

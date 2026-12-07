@@ -11,7 +11,17 @@ public class KitchenOrder
     /// <summary>这一单能收多少钱（菜价 + 餐位翻台 + 备料，已含封顶）。</summary>
     public readonly int income;
 
+    /// <summary>这道菜正常速度下要几秒。<see cref="DoneRatio"/> 的基数。</summary>
+    public readonly float cookSeconds;
+
     public float remaining;
+
+    /// <summary>
+    /// 已经做掉的秒数（按速度倍率累计，2 倍速 1 秒记 2）。第 15 周末加：
+    /// 打烊清算时靠它区分「差一点就好了」和「刚下锅」—— 前者客人肯等，后者这顿白做。
+    /// </summary>
+    public float cooked;
+
     public bool ready;
 
     public KitchenOrder(string recipeId, string recipeName, string guestName, int income, float cookSeconds)
@@ -20,8 +30,25 @@ public class KitchenOrder
         this.recipeName = recipeName;
         this.guestName = guestName;
         this.income = income;
+        this.cookSeconds = cookSeconds;
         remaining = cookSeconds;
+        cooked = 0f;
         ready = false;
+    }
+
+    /// <summary>做完了几成（0–1）。配方没写时长时按「已做好」算，免得变成除零。</summary>
+    public float DoneRatio
+    {
+        get
+        {
+            if (cookSeconds <= 0f)
+            {
+                return 1f;
+            }
+
+            float ratio = cooked / cookSeconds;
+            return ratio <= 0f ? 0f : (ratio >= 1f ? 1f : ratio);
+        }
     }
 }
 
@@ -41,6 +68,17 @@ public class InnKitchen
     /// <summary>出菜速度倍率：1 = 一个厨子一口灶的正常速度。</summary>
     public float Speed { get; set; } = 1f;
 
+    /// <summary>
+    /// 同时能排几单（第 15 周）。排满了 <see cref="Enqueue"/> 直接拒单 ——
+    /// 这是「出菜慢」唯一的真实代价。不设上限的话，做不完的单只会堆到打烊，
+    /// 于是厨子快慢、刀法几级都只影响面板上那个数字，一分钱不差。
+    /// 默认 int.MaxValue 是为了让不设上限的调用方（自检里的纯队列测试）行为不变。
+    /// </summary>
+    public int Capacity { get; set; } = int.MaxValue;
+
+    /// <summary>厨房排满了，新单接不了。</summary>
+    public bool IsFull => queue.Count >= Capacity;
+
     public int PendingCount => queue.Count;
 
     public bool IsEmpty => queue.Count == 0;
@@ -50,9 +88,10 @@ public class InnKitchen
 
     public IReadOnlyList<KitchenOrder> Orders => queue;
 
+    /// <summary>下单。配方为空或**厨房排满**时返回 null（调用方据此判断这顿没接）。</summary>
     public KitchenOrder Enqueue(Recipe recipe, string guestName, int income)
     {
-        if (recipe == null)
+        if (recipe == null || IsFull)
         {
             return null;
         }
@@ -77,6 +116,7 @@ public class InnKitchen
         }
 
         front.remaining -= deltaSeconds * (Speed > 0f ? Speed : 1f);
+        front.cooked += deltaSeconds * (Speed > 0f ? Speed : 1f);
         if (front.remaining <= 0f)
         {
             front.remaining = 0f;
@@ -111,24 +151,23 @@ public class InnKitchen
         KitchenOrder order = queue[0];
         order.ready = true;
         order.remaining = 0f;
+        order.cooked = order.cookSeconds;
         queue.RemoveAt(0);
         return order;
     }
 
     /// <summary>
-    /// 打烊清算：剩下的单全部交出（返回订单列表，由调用方入账）。
-    /// 不做这一步，日结会漏掉已经入住客人的餐饮收入 —— 玩家看到的是「明明住满了却没收到饭钱」。
+    /// 打烊清算：把队列里**还没做完**的单原样交出来（返回订单列表，由调用方按 <see cref="KitchenOrder.DoneRatio"/> 决定收不收钱）。
+    /// <para>
+    /// 第 15 周末改：这里以前叫 `DrainAll`，会把剩余单统统标成「已出锅」、全额入账 ——
+    /// 等于「打烊压着的菜白送钱」，厨子快慢、刀法几级在账面上只差个数字。
+    /// 现在交出来的单保持原状（`ready` 不变、`remaining` 不变），没做够的不再算钱。
+    /// </para>
     /// </summary>
-    public List<KitchenOrder> DrainAll()
+    public List<KitchenOrder> TakeRemaining()
     {
         List<KitchenOrder> rest = new List<KitchenOrder>(queue);
         queue.Clear();
-        for (int i = 0; i < rest.Count; i++)
-        {
-            rest[i].ready = true;
-            rest[i].remaining = 0f;
-        }
-
         return rest;
     }
 
@@ -137,7 +176,7 @@ public class InnKitchen
         queue.Clear();
     }
 
-    /// <summary>「厨房 2 单（红烧肉 8s）」，HUD 一行用。</summary>
+    /// <summary>「厨房 2 单（红烧肉 8s）」，HUD 一行用。排满时补一个「·满」—— 玩家才知道下一位客人吃不上。</summary>
     public string Describe()
     {
         if (queue.Count == 0)
@@ -146,9 +185,10 @@ public class InnKitchen
         }
 
         KitchenOrder front = queue[0];
+        string full = IsFull ? "·满" : string.Empty;
         return queue.Count == 1
-            ? $"厨房 {front.recipeName} {front.remaining:F0}s"
-            : $"厨房 {queue.Count} 单（{front.recipeName} {front.remaining:F0}s）";
+            ? $"厨房 {front.recipeName} {front.remaining:F0}s{full}"
+            : $"厨房 {queue.Count} 单（{front.recipeName} {front.remaining:F0}s）{full}";
     }
 
     /// <summary>完整队列，菜单面板/日结用。</summary>
@@ -170,5 +210,33 @@ public class InnKitchen
         }
 
         return sb.ToString();
+    }
+}
+
+/// <summary>
+/// 打烊清算的判定（第 15 周末）。
+/// <para>
+/// 判定只做一处：`InnDirector.FlushKitchenBeforeReport` 用它分流「赶上 / 没赶上」，
+/// 自检直接测它 —— 不然这条规则会散在导演和自检两边，改一边就静默不一致。
+/// </para>
+/// </summary>
+public static class InnKitchenClose
+{
+    /// <summary>配置缺省时的门槛：做到六成算赶上。</summary>
+    public const float DefaultDoneRatio = 0.6f;
+
+    /// <summary>
+    /// 打烊时这一单做够了没有。<paramref name="doneRatio"/> 是配置里的门槛（0.6 = 六成）。
+    /// 门槛 ≤0 一律算赶上（配置误填时不至于把菜全扔了），空单永远算没赶上。
+    /// </summary>
+    public static bool Caught(KitchenOrder order, float doneRatio)
+    {
+        if (order == null)
+        {
+            return false;
+        }
+
+        float need = doneRatio <= 0f ? 0f : (doneRatio >= 1f ? 1f : doneRatio);
+        return order.DoneRatio >= need;
     }
 }

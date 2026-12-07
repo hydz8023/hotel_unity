@@ -42,15 +42,36 @@ public class InnReputation
         Value = Clamp(Value + delta);
     }
 
-    public void OnServed()
+    /// <summary>
+    /// 接待一位客人涨多少。返回值是**实际涨了多少**（钳顶时会变小）。
+    /// 第 15 周加了 <paramref name="bonus"/>：说书人开讲时每接待一位多攒一点（见 <see cref="InnStoryteller"/>）。
+    /// 加成走参数而不是另开一个入口 —— 声望的增长点只有这一处，多一个入口就有两处会走偏。
+    /// </summary>
+    public float OnServed(float bonus = 0f)
     {
-        Add(GainPerServed);
+        float before = Value;
+        Add(GainPerServed + bonus);
+        return Value - before;
     }
 
-    /// <summary>按失败方式扣分：闹事扣得比差评狠。</summary>
-    public void OnLost(GuestFailBehavior behavior)
+    /// <summary>
+    /// 按失败方式扣分：闹事扣得比差评狠。
+    /// 第 15 周加了 <paramref name="calmTrouble"/>：护院在岗时闹事只按差评那一档扣
+    /// （见 <see cref="InnGuard"/>）。判定在 <see cref="InnGuard.TroubleLoss"/> 里只写一处，
+    /// 这里只负责「把算好的数扣掉」—— 多一个扣分入口就多一处会走偏的账。
+    /// 返回**名义**扣分（5 或 3），封底的钳制不算在里面：日报要写「他替你挡下多少」，
+    /// 那是 5 与 3 的差，不是「离 0 还有多远」。
+    /// </summary>
+    public float OnLost(GuestFailBehavior behavior, bool calmTrouble = false)
     {
-        Add(-(behavior == GuestFailBehavior.CauseTrouble ? LossPerTrouble : LossPerBadReview));
+        bool trouble = behavior == GuestFailBehavior.CauseTrouble;
+        // 5 与 3 的换算只写在 InnGuard.TroubleLoss 一处：这里不重新判一遍「护院在不在」，
+        // 只把「闹事有没有被压住」这个事实递进去
+        float loss = trouble
+            ? InnGuard.TroubleLoss(LossPerTrouble, calmTrouble)
+            : LossPerBadReview;
+        Add(-loss);
+        return loss;
     }
 
     /// <summary>给玩家看的档位描述（面板/日结里的一句话）。</summary>

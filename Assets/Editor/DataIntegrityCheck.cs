@@ -226,7 +226,7 @@ public class DataIntegrityWindow : EditorWindow
         sb.AppendLine($"--- 客人（{guests.Count} 型）---");
         if (guests.Count == 0)
         {
-            warnings.Add("没有 GuestData 资产，运行时会用 InnDirector 内置默认四型");
+            warnings.Add("没有 GuestData 资产，运行时会用 InnDirector 内置默认五型");
         }
 
         for (int i = 0; i < guests.Count; i++)
@@ -260,6 +260,32 @@ public class DataIntegrityWindow : EditorWindow
             if (!reachable)
             {
                 errors.Add($"{g.displayName}：想要{need}房，但没有任何家具组合能满足，该客人永远无法被满足");
+            }
+        }
+
+        // 第 14 周：四条势力必须各有客型。少一路的话，该势力的好感只能靠事件涨 ——
+        // 四个事件加起来最多 +16，摸不到「敬重 +35」，它的独家菜就成了永远解不开的死代码。
+        // 朝廷原本就是这种状态（只有正派/邪派/商帮有客人），补了「官差」才补齐。
+        if (guests.Count > 0)
+        {
+            for (int i = 0; i < InnFavor.Factions.Length; i++)
+            {
+                GuestFaction faction = InnFavor.Factions[i];
+                bool covered = false;
+                for (int j = 0; j < guests.Count; j++)
+                {
+                    if (guests[j].faction == faction)
+                    {
+                        covered = true;
+                        break;
+                    }
+                }
+
+                if (!covered)
+                {
+                    errors.Add($"{GuestFactionInfo.DisplayName(faction)} 没有任何客型：" +
+                               "该势力好感只能靠事件涨，到不了「敬重」，独家菜永远解锁不了");
+                }
             }
         }
 

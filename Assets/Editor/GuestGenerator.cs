@@ -2,7 +2,7 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// 生成 demo 的经营数值与四类客人数据。
+/// 生成 demo 的经营数值与五类客人数据。
 /// 输出到 Assets/Resources/（InnConfig.asset、Guests/*.asset），InnDirector 运行时自动 Resources.Load，
 /// 无需在场景里拖引用。
 /// 菜单：客栈/生成客人数据
@@ -33,8 +33,8 @@ public static class GuestGenerator
             GuestFaction.Orthodox,
             "无屏风遮隔，如何静得下心读书？");
 
-        // 侠客挂邪派（江湖游侠），商帮留给商贾 —— 四类客人分属四条势力，
-        // 菜谱「客群偏爱」才不是三个人共用一张表
+        // 侠客挂邪派（江湖游侠）、商贾挂商帮、官差挂朝廷 —— 五类客人覆盖四条势力，
+        // 菜谱「客群偏爱」才不是几个人共用一张表
         UpsertGuest("swordsman", "侠客", 1.4f, 25f, RoomTag.Weapon,
             "兵器：兵器架 + 地毯",
             GuestFailBehavior.CauseTrouble, 12f, 0, true,
@@ -47,9 +47,18 @@ public static class GuestGenerator
             GuestFaction.Guild,
             "这屋子粗陋得像柴房，谈生意岂不让人笑话？");
 
+        // 第 14 周补：朝廷原本没有任何客型，好感只能靠事件涨到 +16，
+        // 「敬重 +35」永远摸不到 → 朝廷独家菜解锁不了。官差不挑房（通衢即可）、
+        // 给钱比旅人多一点、但等不了太久，正好和旅人区分开。
+        UpsertGuest("official", "官差", 1.25f, 26f, RoomTag.None,
+            "通衢：任意有床的房间",
+            GuestFailBehavior.BadReview, 9f, 0, true,
+            GuestFaction.Court,
+            "公差在身，连间空房都腾不出？");
+
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 4 类客人数据。");
+        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 5 类客人数据。");
     }
 
     private static InnConfig EnsureConfig()

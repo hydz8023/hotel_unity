@@ -78,10 +78,7 @@ public class InnCook : MonoBehaviour
         // C：雇 / 解雇厨子。和 H 雇店小二对称
         if (Input.GetKeyDown(KeyCode.C))
         {
-            onDuty = !onDuty;
-            UIToast.Show(onDuty
-                ? "雇了厨子：厨房自动出菜"
-                : "解雇了厨子：菜得自己按 K 做", 4f);
+            ToggleDuty();
         }
 
         // K：玩家亲自下厨，队首立刻出锅
@@ -102,6 +99,45 @@ public class InnCook : MonoBehaviour
                 director.CookFrontManually();
             }
         }
+    }
+
+    /// <summary>
+    /// 雇 / 解雇厨子（C 键与以后的面板按钮共用这一个入口，免得两处各写一遍提示）。
+    /// 第 15 周：扣钱与「雇不起」的提示都在 <see cref="InnDirector.TryHire"/> 里。
+    /// </summary>
+    public static void ToggleDuty()
+    {
+        if (Instance == null)
+        {
+            return;
+        }
+
+        InnDirector director = InnDirector.Instance;
+        if (director == null)
+        {
+            return;
+        }
+
+        if (Instance.onDuty)
+        {
+            director.Fire(InnStaffRole.Cook);
+            UIToast.Show("解雇了厨子：菜得自己按 K 做", 4f);
+            return;
+        }
+
+        if (director.TryHire(InnStaffRole.Cook))
+        {
+            UIToast.Show("雇了厨子：厨房自动出菜", 4f);
+        }
+    }
+
+    /// <summary>
+    /// 切在岗状态。**只由 InnDirector.SetStaffOnDuty 调用** ——
+    /// 第 15 周起雇人是要扣钱的，绕开导演直接改这里就会出现「人在岗但没扣钱」。
+    /// </summary>
+    public void SetOnDuty(bool value)
+    {
+        onDuty = value;
     }
 
     /// <summary>开局读配置决定厨子是否已在岗（默认在岗，否则玩家一开局就会卡在"菜做不出来"）。</summary>

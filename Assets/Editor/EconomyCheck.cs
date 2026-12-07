@@ -172,7 +172,7 @@ public class EconomyCheckWindow : EditorWindow
             if (guests.Count == 0)
             {
                 // Symbols 与 InnDirector.CreateDefaultGuests 一致
-                sb.AppendLine("  未找到 GuestData 资产，按内置默认四型计算");
+                sb.AppendLine("  未找到 GuestData 资产，按内置默认五型计算");
                 float[] multipliers = { 1.0f, 1.3f, 1.4f };
                 string[] names = { "普通旅人", "文人", "侠客" };
                 for (int i = 0; i < names.Length; i++)

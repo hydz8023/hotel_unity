@@ -251,7 +251,7 @@ public static class InnEconomySelfTest
 
     private static void CheckLayoutData()
     {
-        Check("存档版本是 4（第 13 周加了 innRank）", InnLayoutData.CurrentVersion, 4);
+        Check("存档版本是 7（第 15 周武功词条等级）", InnLayoutData.CurrentVersion, 7);
         Check("新存档默认 1 级", new InnLayoutData().innRank, 1);
 
         InnLayoutData data = new InnLayoutData { innRank = 3 };

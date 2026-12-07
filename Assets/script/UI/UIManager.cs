@@ -363,6 +363,14 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(LedgerPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(FactionEventPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(FactionEventPanel));
+        }
+        else if (panelId == ResolvePanelId(typeof(StaffPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(StaffPanel));
+        }
 
         if (go == null)
         {
@@ -492,6 +500,28 @@ public class UIManager : MonoBehaviour
 
         // 账房（第 13 周）：等级 + 钱庄，代码搭的面板
         if (panelId == ResolvePanelId(typeof(LedgerPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 势力事件（第 14 周）：必须选一项才能继续，所以**不给 Esc 关**。
+        // 面板本身也没做关闭按钮 —— 唯一的出口是点一个选项。
+        if (panelId == ResolvePanelId(typeof(FactionEventPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            config.closeOnEscape = false;
+            return config;
+        }
+
+        // 伙计（第 15 周）：雇人 + 词条，代码搭的面板，普通可关
+        if (panelId == ResolvePanelId(typeof(StaffPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

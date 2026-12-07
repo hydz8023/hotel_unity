@@ -69,8 +69,22 @@ public class InnConfig : ScriptableObject
     public float outOfStockPenalty = 3f;
     [Tooltip("手动采买一次每种食材各买多少份（J 面板里的「采买」按钮）")]
     public int ingredientBuyBatch = 5;
-    [Tooltip("开局是否已经雇了厨子。关闭后厨房不自动出菜，只能按 K 手动做")]
+    [Tooltip("开局是否已经雇了厨子。关闭后厨房不自动出菜，只能按 K 手动做。开局的伙计算「店里的老人」，不收雇金，工钱照付")]
     public bool cookOnDutyAtStart = true;
+    [Tooltip("厨房同时能排几单。排满了后来的客人这顿就吃不上（少一份餐饮收入、掉一点满意度）。" +
+             "这是「出菜慢」唯一的真实代价 —— 不设上限的话做不完的单打烊也会全结，厨子快慢根本无所谓")]
+    public int kitchenQueueLimit = 3;
+    [Tooltip("厨房排满、客人没吃上时扣的满意度。比缺料轻：不是备货失误，只是来不及")]
+    public float kitchenBusyPenalty = 2f;
+    [Tooltip("打烊时厨房还剩的单，做到这个比例以上算「赶上了」（客人肯等，菜钱照收）；不到就算这顿白做。" +
+             "0.6 = 做到六成才收钱。这是「等出菜」第一次有真金白银的代价")]
+    public float kitchenLateDoneRatio = 0.6f;
+    [Tooltip("打烊没赶上（做到六成以下）的单，每位扣的满意度。同时这单的菜钱不收 —— 满意度只是让玩家在下一天看见后果")]
+    public float kitchenLatePenalty = 4f;
+    [Tooltip("客人走完、厨房还有单时，打烊前等出菜的秒数（有厨子）。等得越短，「上慢菜 + 厨房跟不上」越容易真的丢单")]
+    public float kitchenClosingWaitWithCook = 20f;
+    [Tooltip("同上，没厨子时只等这么久 —— 留给玩家按 K 手动出锅的机会")]
+    public float kitchenClosingWaitNoCook = 6f;
 
     [Header("客房标签（第 12 周）")]
     [Tooltip("掌柜在岗时，客人住上挂牌标签房的溢价（两）。这是「雇掌柜」的直接回报")]
@@ -79,7 +93,7 @@ public class InnConfig : ScriptableObject
     public float roomTagMatchGain = 2f;
     [Tooltip("想要标签房却只住到普通房时扣的满意度（没掌柜时才会发生）")]
     public float roomTagMismatchPenalty = 5f;
-    [Tooltip("开局是否已经雇了掌柜。关闭后客人先到先住、住不合心意掉满意度，标签房也卖不出溢价")]
+    [Tooltip("开局是否已经雇了掌柜。关闭后客人先到先住、住不合心意掉满意度，标签房也卖不出溢价。开局的伙计算「店里的老人」，不收雇金，工钱照付")]
     public bool stewardOnDutyAtStart = false;
 
     [Header("等级与钱庄（第 13 周）")]
@@ -88,7 +102,66 @@ public class InnConfig : ScriptableObject
     [Tooltip("账房面板里一次借/还的步长（两）")]
     public int loanStep = 100;
 
-    [Header("店小二（第 9 周，H 键临时雇佣/解雇）")]    [Tooltip("开局是否已经雇了店小二。关闭后客人自己进屋（等同 v0.2）")]
+    [Header("雇工成本（第 15 周：雇金一次性，工钱按天预付）")]
+    [Tooltip("店小二的雇金（两）。雇的时候连同当天工钱一起扣，所以第一次雇人比往后贵")]
+    public int waiterHireCost = 15;
+    [Tooltip("店小二的日薪（两）。他的产出是小费（waiterTip × 引路人数），日薪必须低于这个数，否则雇人纯亏")]
+    public int waiterDailyWage = 6;
+    [Tooltip("厨子的雇金（两）")]
+    public int cookHireCost = 10;
+    [Tooltip("厨子的日薪（两）。当前厨子只有「省得玩家自己按 K」的价值，没有现金产出，所以定得最低")]
+    public int cookDailyWage = 4;
+    [Tooltip("掌柜的雇金（两）")]
+    public int stewardHireCost = 25;
+    [Tooltip("掌柜的日薪（两）。他的产出是标签房溢价（roomTagFeeBonus × 匹配人数），摆对房子约 +17 两/日")]
+    public int stewardDailyWage = 8;
+    [Tooltip("说书人的雇金（两）。他不干活，只在大堂开讲：声望、文人客、江湖传闻三件事，前提是有茶座（2 个餐位）")]
+    public int storytellerHireCost = 20;
+    [Tooltip("说书人的日薪（两）。产出是「每天多一位文人客」，但客人进得来还得住得下 —— " +
+             "床位满的时候他招来的人白跑。仿真里满配 8 床时只有 +12 两/日毛，" +
+             "所以按**最坏情况**定价（6 两，和店小二同级），不按「一位文人 38 两」定")]
+    public int storytellerDailyWage = 6;
+    [Tooltip("护院的雇金（两）。他站在门口压闹事：侠客饿着走人本来扣 5 点声誉，他在岗只扣 3 点")]
+    public int guardHireCost = 8;
+    [Tooltip("护院的日薪（两）。仿真里他值多少钱全看布局：缺兵器房又雇了掌柜时 +5.8 两/日，" +
+             "标签房配齐后 0 两/日（没闹事可压）。所以按「正好需要他」那一档定 3 两，" +
+             "是五个岗位里最便宜的 —— 钱紧时他第一个走")]
+    public int guardDailyWage = 3;
+
+    [Header("招聘（第 15 周第 5 步：候选人每天天亮换一批）")]
+    [Tooltip("1 级店每天来几位候选人。等级每高一级多 1 位，封顶 candidateMaxPoolSize")]
+    public int candidateBasePoolSize = 3;
+    [Tooltip("候选人数上限。伙计面板一屏最多放得下 5 行，别调大")]
+    public int candidateMaxPoolSize = 5;
+    [Tooltip("自带手艺折进雇金的折扣：0.8 = 比「先雇白身再请师傅」便宜两成，但要一次付清。" +
+             "溢价按 InnStaffSkill.CostOf 的学费累加算，不另写一份价目表")]
+    [Range(0f, 1f)]
+    public float candidatePremiumRate = 0.8f;
+    [Tooltip("声望到这条线，候选池才可能刷出带「入门」功夫的人")]
+    public float candidateSkill1Reputation = 60f;
+    [Tooltip("声望到这条线，候选池才可能刷出带「精通」功夫的人")]
+    public float candidateSkill2Reputation = 85f;
+
+    [Header("武功词条（第 15 周：请师傅教，一次性花费，不随雇人重置）")]
+    [Tooltip("轻功学到「入门」的花费（两）。效果是跑堂移速倍率")]
+    public int qinggongCost1 = 20;
+    [Tooltip("轻功学到「精通」的花费（两）")]
+    public int qinggongCost2 = 45;
+    [Tooltip("刀法学到「入门」的花费（两）。效果是厨房出菜速度加成")]
+    public int daofaCost1 = 15;
+    [Tooltip("刀法学到「精通」的花费（两）")]
+    public int daofaCost2 = 35;
+    [Tooltip("轻功「入门」的移速倍率（1 = 不加速）。乘在 waiterSpeed 上")]
+    public float qinggongSpeedMul1 = 1.3f;
+    [Tooltip("轻功「精通」的移速倍率")]
+    public float qinggongSpeedMul2 = 1.6f;
+    [Tooltip("刀法「入门」给厨房的出菜速度加成（加在 1.6 的基速上）")]
+    public float daofaSpeedBonus1 = 0.4f;
+    [Tooltip("刀法「精通」给厨房的出菜速度加成")]
+    public float daofaSpeedBonus2 = 0.8f;
+
+    [Header("店小二（第 9 周，H 键雇佣/解雇）")]
+    [Tooltip("开局是否已经有店小二。开局的伙计算「店里的老人」，**不收雇金**，但工钱照付")]
     public bool waiterOnDutyAtStart = true;
     [Tooltip("跑堂移动速度（米/秒）。比客人走路快一点，否则永远追不上")]
     public float waiterSpeed = 2.2f;

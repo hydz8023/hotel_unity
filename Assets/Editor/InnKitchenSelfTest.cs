@@ -25,6 +25,8 @@ public static class InnKitchenSelfTest
         failures.Clear();
 
         CheckCatalog();
+        CheckExclusiveRecipes();
+        CheckExclusiveMenu();
         CheckMenu();
         CheckPickFor();
         CheckInventory();
@@ -47,7 +49,17 @@ public static class InnKitchenSelfTest
 
     private static void CheckCatalog()
     {
-        Check("菜谱 6 道", RecipeCatalog.Count, 6);
+        int homeCount = 0;
+        int exclusiveCount = 0;
+        for (int i = 0; i < RecipeCatalog.Count; i++)
+        {
+            if (RecipeCatalog.At(i).IsExclusive) exclusiveCount++;
+            else homeCount++;
+        }
+
+        Check("菜谱 10 道（6 家常 + 4 独家）", RecipeCatalog.Count, 10);
+        Check("家常菜 6 道", homeCount, 6);
+        Check("势力独家菜 4 道", exclusiveCount, 4);
 
         var ids = new HashSet<string>();
         bool namesOk = true;
@@ -125,6 +137,141 @@ public static class InnKitchenSelfTest
         }
 
         Check("默认在售正好 3 道且都在目录里", defaultsOk, true);
+
+        // 默认菜单必须全是不带门槛的家常菜 —— 否则新开局第一眼就是一排「未解锁」
+        bool defaultsHome = true;
+        for (int i = 0; i < defaults.Length; i++)
+        {
+            defaultsHome &= !RecipeCatalog.ById(defaults[i]).IsExclusive;
+        }
+
+        Check("默认在售全是家常菜", defaultsHome, true);
+    }
+
+    // ── 势力独家菜（第 14 周）──────────────────────────
+
+    private static void CheckExclusiveRecipes()
+    {
+        string[] ids =
+        {
+            RecipeCatalog.VegetarianFeast, RecipeCatalog.CharcoalRoast,
+            RecipeCatalog.ImperialPot, RecipeCatalog.EightTreasureDuck
+        };
+
+        GuestFaction[] factions =
+        {
+            GuestFaction.Orthodox, GuestFaction.Evil, GuestFaction.Court, GuestFaction.Guild
+        };
+
+        bool allExclusive = true;
+        bool factionMatch = true;
+        bool crowdMatch = true;
+        bool thresholdOk = true;
+        bool hintOk = true;
+
+        for (int i = 0; i < ids.Length; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(ids[i]);
+            if (recipe == null)
+            {
+                failures.Add($"找不到独家菜 {ids[i]}");
+                continue;
+            }
+
+            allExclusive &= recipe.IsExclusive;
+            factionMatch &= recipe.requiredFaction == factions[i];
+            crowdMatch &= recipe.crowd == factions[i];                 // 独家菜只讨这一路客人欢心
+            thresholdOk &= recipe.requiredFavor == RecipeCatalog.ExclusiveFavor;
+            hintOk &= !string.IsNullOrEmpty(recipe.UnlockHint()) && recipe.UnlockHint() != "家常";
+        }
+
+        Check("四道独家菜都标了 requiredFaction", allExclusive, true);
+        Check("四道菜各归一势力（正/邪/朝廷/商帮）", factionMatch, true);
+        Check("独家菜的客群与解锁势力一致", crowdMatch, true);
+        Check("解锁门槛统一为敬重 +35", thresholdOk, true);
+        Check("未解锁时给出门槛文案", hintOk, true);
+
+        // 门槛两侧
+        Recipe vegetarian = RecipeCatalog.ById(RecipeCatalog.VegetarianFeast);
+        Check("好感 34 时素斋未解锁", vegetarian.UnlockMet(34), false);
+        Check("好感 35 时素斋解锁", vegetarian.UnlockMet(35), true);
+        Check("好感再高也解锁", vegetarian.UnlockMet(50), true);
+        Check("家常菜不看好感", RecipeCatalog.ById(RecipeCatalog.Congee).UnlockMet(-50), true);
+        Check("传 0 也好使（界面兜底）", vegetarian.UnlockMet(0), false);
+
+        // 独家菜的毛利必须比家常菜高 —— 这是「敬重」的实际回报，掉了就白解锁
+        int minExclusiveProfit = int.MaxValue;
+        int maxHomeProfit = int.MinValue;
+        for (int i = 0; i < RecipeCatalog.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.At(i);
+            int profit = recipe.price - recipe.IngredientCost();
+            if (recipe.IsExclusive)
+            {
+                minExclusiveProfit = Mathf.Min(minExclusiveProfit, profit);
+            }
+            else
+            {
+                maxHomeProfit = Mathf.Max(maxHomeProfit, profit);
+            }
+        }
+
+        Check("独家菜毛利高于最好卖的家常菜", minExclusiveProfit > maxHomeProfit, true);
+    }
+
+    // ── 独家菜的菜单行为 ───────────────────────────────
+
+    private static void CheckExclusiveMenu()
+    {
+        InnFavor favor = new InnFavor();
+
+        // 开局四面中立：四道独家菜一道也上不了
+        InnMenu menu = new InnMenu();
+        menu.SetUnlockCheck(r => r.UnlockMet(favor.Get(r.requiredFaction)));
+
+        bool anyAdded = false;
+        for (int i = 0; i < 4; i++)
+        {
+            anyAdded |= menu.Toggle(RecipeCatalog.At(RecipeCatalog.Count - 1 - i).id, out _);
+        }
+
+        Check("四面中立时独家菜一道也上不了", anyAdded, false);
+
+        // 上架被拒要有原因，不能静默
+        menu.Toggle(RecipeCatalog.VegetarianFeast, out string denied);
+        Check("上架被拒时说明门槛", denied != null && denied.Contains("敬重"), true);
+
+        // 把正派拉到敬重
+        favor.Set(GuestFaction.Orthodox, RecipeCatalog.ExclusiveFavor);
+        menu.EnsureValid();      // 解锁后 EnsureValid 不该把它摘掉（这里菜单里本来就没有）
+
+        Check("正派敬重后素斋解锁", menu.IsUnlocked(RecipeCatalog.ById(RecipeCatalog.VegetarianFeast)), true);
+        Check("正派敬重时邪派菜仍锁", menu.IsUnlocked(RecipeCatalog.ById(RecipeCatalog.CharcoalRoast)), false);
+
+        // 上架成功，并且 PickFor 真能点到它
+        InnInventory inventory = new InnInventory();
+        inventory.Buy(IngredientType.Vegetable, 20, out _);
+        inventory.Buy(IngredientType.Rice, 20, out _);
+
+        bool added = menu.Toggle(RecipeCatalog.VegetarianFeast, out string addedMessage);
+        Check("敬重后能上架素斋", added, true);
+        Check("上架成功给出菜名", addedMessage != null && addedMessage.Contains("素斋"), true);
+
+        bool pickedVegetarian = false;
+        var rng = new System.Random(7);
+        for (int i = 0; i < 80; i++)
+        {
+            Recipe picked = menu.PickFor(GuestFaction.Orthodox, inventory.CanCook, rng);
+            pickedVegetarian |= picked != null && picked.id == RecipeCatalog.VegetarianFeast;
+        }
+
+        Check("文人点单能点到素斋", pickedVegetarian, true);
+
+        // 好感掉回中立：EnsureValid 要把这道菜摘掉，不能「挂在菜单上却挑不到」
+        favor.Set(GuestFaction.Orthodox, 0);
+        menu.EnsureValid();
+        Check("好感掉回中立后素斋被摘牌", menu.IsServed(RecipeCatalog.VegetarianFeast), false);
+        Check("摘牌后仍补足到 3 道", menu.ServedCount, InnMenu.MinServed);
     }
 
     // ── 菜单边界 ───────────────────────────────────────
@@ -356,14 +503,71 @@ public static class InnKitchenSelfTest
         Check("手动出菜后队列空", manual.PendingCount, 0);
         Check("空队列手动出菜返回 null", manual.CompleteFront() == null, true);
 
-        // 打烊清算
+        // 打烊清算（第 15 周末改：交出来的单保持原状，不再默认「已出锅、全额入账」）
         InnKitchen flush = new InnKitchen();
-        flush.Enqueue(congee, "戊", 10);
-        flush.Enqueue(pork, "己", 20);
-        List<KitchenOrder> rest = flush.DrainAll();
+        flush.Enqueue(congee, "戊", 10);      // 6s
+        flush.Enqueue(pork, "己", 20);        // 14s
+        flush.Tick(3f);                       // 队首做到 3/6 = 五成
+        List<KitchenOrder> rest = flush.TakeRemaining();
         Check("清算交出剩余全部单", rest.Count, 2);
         Check("清算后队列空", flush.PendingCount, 0);
-        Check("清算的单都标成已出锅", rest[0].ready && rest[1].ready, true);
+        Check("清算的单不再默认做好", rest[0].ready || rest[1].ready, false);
+        Check("做了一半的单完成度是 50%", Mathf.RoundToInt(rest[0].DoneRatio * 100f), 50);
+        Check("还没动过的单完成度是 0", Mathf.RoundToInt(rest[1].DoneRatio * 100f), 0);
+        Check("清算不改剩余时间（队首还剩 3s）", Mathf.RoundToInt(rest[0].remaining), 3);
+        Check("清算不改剩余时间（第二单还是 14s）", Mathf.RoundToInt(rest[1].remaining), 14);
+
+        // 完成度是按「速度倍率后的实际进度」算的：2 倍速做 3 秒 = 白粥(6s) 做满，红烧肉(14s) 做到 6/14
+        InnKitchen fastClose = new InnKitchen { Speed = 2f };
+        fastClose.Enqueue(congee, "庚", 10);
+        fastClose.Enqueue(pork, "辛", 20);
+        fastClose.Tick(3f);
+        Check("2 倍速 3 秒把 6s 的粥做满", Mathf.RoundToInt(fastClose.TakeReady().DoneRatio * 100f), 100);
+        fastClose.Tick(3f);
+        List<KitchenOrder> fastRest = fastClose.TakeRemaining();
+        Check("但红烧肉只做到 43%", Mathf.RoundToInt(fastRest[0].DoneRatio * 100f), 43);
+
+        // 打烊清算的判定（判定只做一处，导演也走这里）
+        InnKitchen judge = new InnKitchen();
+        judge.Enqueue(congee, "壬", 10);       // 6s
+        judge.Enqueue(pork, "癸", 20);         // 14s
+        judge.Tick(4f);                        // 队首 4/6 = 67%
+        List<KitchenOrder> judged = judge.TakeRemaining();
+        Check("做到 67% 算赶上", InnKitchenClose.Caught(judged[0], 0.6f), true);
+        Check("一点没做的不算赶上", InnKitchenClose.Caught(judged[1], 0.6f), false);
+        Check("门槛提到 70% 时 67% 就不算了", InnKitchenClose.Caught(judged[0], 0.7f), false);
+        Check("门槛 ≤0 一律算赶上（配置误填的保护）", InnKitchenClose.Caught(judged[1], 0f), true);
+        Check("空单永远不算赶上", InnKitchenClose.Caught(null, 0.6f), false);
+        Check("缺省门槛是六成", Mathf.RoundToInt(InnKitchenClose.DefaultDoneRatio * 100f), 60);
+
+        // ── 排队上限（第 15 周：让「出菜慢」真的有代价）──
+        InnKitchen capped = new InnKitchen { Capacity = 3 };
+        Check("默认没排满", capped.IsFull, false);
+        Check("排一单", capped.Enqueue(congee, "庚", 10) != null, true);
+        Check("排两单", capped.Enqueue(congee, "辛", 10) != null, true);
+        Check("排三单", capped.Enqueue(congee, "壬", 10) != null, true);
+        Check("三单后排满", capped.IsFull, true);
+        Check("排满后拒单", capped.Enqueue(congee, "癸", 10) == null, true);
+        Check("拒单不进队列", capped.PendingCount, 3);
+
+        // 出锅腾出位置之后就能再接 —— 这是刀法真正起作用的地方
+        capped.Tick(6f);
+        Check("六秒后队首出货", capped.TakeReady() != null, true);
+        Check("腾出位置后不再满", capped.IsFull, false);
+        Check("腾出后能再接一单", capped.Enqueue(congee, "子", 10) != null, true);
+
+        // 上限设成 0 时永远接不了单（配置误填的保护在 InnDirector，这里只钉住语义）
+        InnKitchen zero = new InnKitchen { Capacity = 0 };
+        Check("上限 0 一律拒单", zero.Enqueue(congee, "丑", 10) == null, true);
+
+        // 不设上限时行为不变（默认 int.MaxValue，纯队列测试与旧逻辑一致）
+        InnKitchen unlimited = new InnKitchen();
+        for (int i = 0; i < 20; i++)
+        {
+            unlimited.Enqueue(congee, "客" + i, 10);
+        }
+
+        Check("不设上限能排 20 单", unlimited.PendingCount, 20);
     }
 
     // ── 餐价公式 ───────────────────────────────────────

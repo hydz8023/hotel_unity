@@ -12,6 +12,9 @@ Playtest 模型仿真（不启动 Unity，不做真实输入）。
   - InnDirector.OnGuestServed / OnGuestLeft（满意度与失败惩罚）
   - InnRoomLayout.Build / Plan（第 12 周：房间聚类 + 挂牌 + 掌柜精挑）
   - InnMenu.PickFor / InnInventory（第 11 周：点菜、扣料、缺料）
+  - InnKitchen.Tick / Enqueue / DrainAll（第 15 周：串行厨房 + 队列上限）
+  - InnWaiterStamina（体力与歇脚）、InnDirector.TryServeGuest 的小费口径
+  - InnPayroll.TotalWage / InnDirector.PayDailyWages（第 15 周：开工预付工钱）
   - NeedMatcher.MealValueFor / IncomeBreakdown
 数值来源：直接解析 Assets/Resources/InnConfig.asset、Resources/Guests/*.asset、Data/*.asset，
 菜谱表从 Assets/script/RecipeCatalog.cs 正则抓（改菜谱不用改这个脚本）。
@@ -39,6 +42,8 @@ GUEST_DIR = os.path.join(ROOT, "Assets", "Resources", "Guests")
 DATA_DIR = os.path.join(ROOT, "Assets", "Data")
 CONFIG_PATH = os.path.join(ROOT, "Assets", "Resources", "InnConfig.asset")
 RECIPE_PATH = os.path.join(ROOT, "Assets", "script", "RecipeCatalog.cs")
+EVENT_PATH = os.path.join(ROOT, "Assets", "script", "FactionEventCatalog.cs")
+EVENT_BOOK_PATH = os.path.join(ROOT, "Assets", "script", "FactionEventBook.cs")
 
 # ── 与代码对齐的常量 ───────────────────────────────────────
 FIRST_GUEST_DELAY = 3.0      # InnDirector.firstGuestDelay
@@ -50,6 +55,11 @@ INITIAL_REPUTATION = 50.0     # InnReputation.Initial
 REP_GAIN_PER_SERVE = 1.5      # InnReputation.GainPerServed
 REP_LOSS_BAD_REVIEW = 3.0     # InnReputation.LossPerBadReview
 REP_LOSS_TROUBLE = 5.0        # InnReputation.LossPerTrouble
+
+# 第 15 周第 4 步：护院（InnGuard）。在岗时闹事只按「差评」那一档扣。
+# 口径来源：InnGuard.TroubleLoss —— 5 点压回 3 点，满意度照扣。
+GUARD_TROUBLE_LOSS = 3.0
+
 STEAL_RATE_MIN, STEAL_RATE_MAX = 0.02, 0.40   # InnRival.MinStealRate / MaxStealRate
 
 # FurnitureTag 下标（顺序即序列化值，见 Assets/script/FurnitureTag.cs）
@@ -74,7 +84,131 @@ MENU_MIN_SERVED = 3          # InnMenu.MinServed
 MENU_MAX_SERVED = 5          # InnMenu.MaxServed
 MENU_CROWD_WEIGHT = 3        # InnMenu.CrowdWeight
 
+# ── 厨房 / 跑堂 / 工钱（第 15 周）─────────────────────────
+# 口径来源：InnDirector.KitchenSpeed / PumpKitchen / TryServeGuest、InnKitchen（串行 + 上限）、
+#           InnWaiterStamina（体力与歇脚）、InnPayroll（工钱）。改 C# 必须同步改这里。
+KITCHEN_BASE_SPEED = 1.6        # 一个厨子 + 一口灶（InnDirector.KitchenSpeed 的 1.6f）
+KITCHEN_SPEED_PER_STOVE = 0.15  # 第 2 口灶起每口 +0.15
+KITCHEN_SPEED_MAX = 4.0         # 上限：刀法是花银子买的，不该被满灶台吃掉
+# 打烊前的等待（InnDirector.WaitForDayEnd）：客人走完但厨房还有单时，先等出菜再结账。
+# 有厨子等 20 秒、没厨子只等 6 秒（给玩家按 K 的机会），超时就走打烊清算。
+CLOSING_WAIT_WITH_COOK = 20.0
+CLOSING_WAIT_NO_COOK = 6.0
+WAITER_STAMINA_TIRED = 20.0     # InnWaiterStamina.TiredAt（=20 算累）
+WAITER_STAMINA_RESUME = 60.0    # InnWaiterStamina.ResumeAt
+# 跑堂待命位（入口往里 1.5 格）到客人排队位的直线距离：5×5 格子、cellSize 2m，
+# 客人走 1.2s 后停在门口一带，取 2.5m 作平均 —— 这是全脚本唯一一个「量出来的估计值」，
+# 只影响「能不能在 6 秒宽限内接到人」，不影响收入结构。
+WAITER_TRIP_METERS = 2.5
+
 FAIL_LEAVE_FLAT, FAIL_LEAVE_WITH_PENALTY, FAIL_CAUSE_TROUBLE = 0, 1, 2
+
+# ── 第 15 周第 3 步：说书人（InnStoryteller）────────────────
+# 口径来源：InnStoryteller 的四个常量。改 C# 必须同步改这里。
+STORYTELLER_GUEST_ID = "scholar"   # 客池里文人那条（guest_scholar.asset 的 guestTypeId）
+STORYTELLER_TEA_SEATS = 2          # 茶座门槛：大堂餐位 ≥ 2 才开得了讲
+STORYTELLER_SCHOLAR_PER_DAY = 1    # 开讲时每天多招一位文人
+STORYTELLER_REP_BONUS = 0.5        # 每接待一位多攒的声望
+STORYTELLER_RUMOR_BONUS = 0.15     # 江湖传闻触发率 +15 个点
+
+# ── 势力好感（InnFavor 的等价实现，第 14 周）──────────────
+# 口径来源：Assets/script/InnFavor.cs。阈值与权重必须两边一致，否则仿真会算出
+# 「押一派很划算」而实际游戏里根本摸不到敬重。
+FAVOR_MIN, FAVOR_MAX = -50, 50
+FAVOR_HOSTILE_AT, FAVOR_COLD_AT = -35, -15
+FAVOR_FRIENDLY_AT, FAVOR_RESPECTED_AT = 15, 35
+FAVOR_PER_SERVED, FAVOR_SERVE_CAP = 1, 3
+FAVOR_FACTIONS = [1, 2, 3, 4]          # 正派 / 邪派 / 朝廷 / 商帮（0 = 旅人，恒权重 1.0）
+FAVOR_TIER_NAME = {0: "敌对", 1: "冷淡", 2: "中立", 3: "友善", 4: "敬重"}
+
+
+def favor_tier_of(value):
+    if value <= FAVOR_HOSTILE_AT:
+        return 0
+    if value <= FAVOR_COLD_AT:
+        return 1
+    if value >= FAVOR_RESPECTED_AT:
+        return 4
+    if value >= FAVOR_FRIENDLY_AT:
+        return 3
+    return 2
+
+
+def favor_weight_of(value):
+    """敌对 0（不来）/ 冷淡 0.5 / 中立 1.0 / 友善与敬重 1.5。"""
+    tier = favor_tier_of(value)
+    if tier == 0:
+        return 0.0
+    if tier == 1:
+        return 0.5
+    if tier >= 3:
+        return 1.5
+    return 1.0
+
+
+class FavorState:
+    """四势力好感 + 当日接待额度。值直接存字典，没有势力（旅人）不参与。"""
+
+    def __init__(self):
+        self.values = {f: 0 for f in FAVOR_FACTIONS}
+        self.served_today = {f: 0 for f in FAVOR_FACTIONS}
+
+    def get(self, faction):
+        return self.values.get(faction, 0)
+
+    def weight(self, faction):
+        return favor_weight_of(self.get(faction)) if faction in self.values else 1.0
+
+    def add(self, faction, delta):
+        if faction not in self.values or delta == 0:
+            return 0
+        before = self.values[faction]
+        self.values[faction] = max(FAVOR_MIN, min(FAVOR_MAX, before + delta))
+        return self.values[faction] - before
+
+    def on_served(self, faction):
+        """接待 +1，每势力每天封顶 +3；到 +50 时不白占额度（与 C# 同口径）。"""
+        if faction not in self.values:
+            return 0
+        room = FAVOR_SERVE_CAP - self.served_today[faction]
+        if room <= 0:
+            return 0
+        gain = min(FAVOR_PER_SERVED, room)
+        before = self.values[faction]
+        self.values[faction] = max(FAVOR_MIN, min(FAVOR_MAX, before + gain))
+        applied = self.values[faction] - before
+        self.served_today[faction] += applied
+        return applied
+
+    def begin_day(self):
+        for faction in FAVOR_FACTIONS:
+            self.served_today[faction] = 0
+
+    def is_respected(self, faction):
+        return faction in self.values and self.get(faction) >= FAVOR_RESPECTED_AT
+
+    def hostile_factions(self):
+        return [f for f in FAVOR_FACTIONS if favor_tier_of(self.get(f)) == 0]
+
+
+def pick_guest(guests, favor, rng):
+    """与 InnFavor.PickIndex 同口径的加权抽客：权重 ≤0 的项永不返回。"""
+    weights = [favor.weight(g["faction"]) for g in guests]
+    total = sum(weights)
+    if total <= 0:
+        return rng.choice(guests)          # 全敌对且没有旅人：退化为等概率，不让整局没人
+
+    roll = rng.random() * total
+    last = None
+    for guest, weight in zip(guests, weights):
+        if weight <= 0:
+            continue
+        if roll < weight:
+            return guest
+        roll -= weight
+        last = guest
+    return last if last is not None else guests[-1]
+
 
 # 玩法家具购买优先级（模拟"理性玩家"：先买床垫底 → 解锁文人/侠客两条客流线 → 补床位 → 补餐饮线）
 # 床可以重复买：一张床每天只接一位客人，床数就是接客上限。
@@ -134,6 +268,39 @@ def load_config():
         "roomTagFeeBonus": int(raw.get("roomTagFeeBonus", 4)),
         "roomTagMatchGain": float(raw.get("roomTagMatchGain", 2)),
         "roomTagMismatchPenalty": float(raw.get("roomTagMismatchPenalty", 5)),
+        # 第 15 周：厨房队列 / 忙不过来的惩罚 / 工钱 / 跑堂
+        "kitchenQueueLimit": int(raw.get("kitchenQueueLimit", 3)),
+        "kitchenBusyPenalty": float(raw.get("kitchenBusyPenalty", 2)),
+        # 第 15 周末：打烊压单按「做了几成」分流（InnKitchenClose / FlushKitchenBeforeReport）
+        "kitchenLateDoneRatio": float(raw.get("kitchenLateDoneRatio", 0.6)),
+        "kitchenLatePenalty": float(raw.get("kitchenLatePenalty", 4)),
+        "kitchenClosingWaitWithCook": float(raw.get("kitchenClosingWaitWithCook", CLOSING_WAIT_WITH_COOK)),
+        "kitchenClosingWaitNoCook": float(raw.get("kitchenClosingWaitNoCook", CLOSING_WAIT_NO_COOK)),
+        "waiterTip": int(raw.get("waiterTip", 2)),
+        "waiterSpeed": float(raw.get("waiterSpeed", 2.2)),
+        "waiterGraceSeconds": float(raw.get("waiterGraceSeconds", 6)),
+        # 第 15 周第 3 步：说书人（钱在 config，效果常量在 InnStoryteller）
+        "storytellerHireCost": int(raw.get("storytellerHireCost", 20)),
+        "storytellerDailyWage": int(raw.get("storytellerDailyWage", 6)),
+        "guardHireCost": int(raw.get("guardHireCost", 8)),
+        "guardDailyWage": int(raw.get("guardDailyWage", 3)),
+        "waiterStaminaMax": float(raw.get("waiterStaminaMax", 100)),
+        "waiterServeCost": float(raw.get("waiterServeCost", 20)),
+        "waiterIdleRegen": float(raw.get("waiterIdleRegen", 6)),
+        "waiterWalkRegen": float(raw.get("waiterWalkRegen", 2)),
+        "waiterRestRegen": float(raw.get("waiterRestRegen", 20)),
+        "waiterOnDutyAtStart": bool(int(raw.get("waiterOnDutyAtStart", 1))),
+        "waiterDailyWage": int(raw.get("waiterDailyWage", 6)),
+        "cookDailyWage": int(raw.get("cookDailyWage", 4)),
+        "stewardDailyWage": int(raw.get("stewardDailyWage", 8)),
+        "qinggongSpeedMul1": float(raw.get("qinggongSpeedMul1", 1.3)),
+        "qinggongSpeedMul2": float(raw.get("qinggongSpeedMul2", 1.6)),
+        "daofaSpeedBonus1": float(raw.get("daofaSpeedBonus1", 0.4)),
+        "daofaSpeedBonus2": float(raw.get("daofaSpeedBonus2", 0.8)),
+        "daofaCost1": int(raw.get("daofaCost1", 15)),
+        "daofaCost2": int(raw.get("daofaCost2", 35)),
+        "qinggongCost1": int(raw.get("qinggongCost1", 20)),
+        "qinggongCost2": int(raw.get("qinggongCost2", 45)),
     }
 
 
@@ -203,9 +370,11 @@ def load_furniture():
 
 
 # `new Recipe(Congee, "白粥", 10, 6f, GuestFaction.None, new[] { IngredientType.Rice }, new[] { 2 }),`
+# 独家菜（第 14 周）在尾部多两个参数：`GuestFaction.Orthodox, ExclusiveFavor`，所以末段是可选的。
 _RECIPE_LINE = re.compile(
     r'new\s+Recipe\(\s*(\w+)\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*,\s*([\d.]+)f\s*,\s*'
-    r'GuestFaction\.(\w+)\s*,\s*new\[\]\s*\{([^}]*)\}\s*,\s*new\[\]\s*\{([^}]*)\}',
+    r'GuestFaction\.(\w+)\s*,\s*new\[\]\s*\{([^}]*)\}\s*,\s*new\[\]\s*\{([^}]*)\}'
+    r'(?:\s*,\s*GuestFaction\.(\w+)\s*,\s*(\w+))?',
     re.S,
 )
 _FACTION_BY_NAME = {"None": 0, "Orthodox": 1, "Evil": 2, "Court": 3, "Guild": 4}
@@ -217,11 +386,20 @@ def load_recipes():
     with open(RECIPE_PATH, encoding="utf-8") as f:
         source = f.read()
 
+    # 解锁门槛是个常量名（ExclusiveFavor），从源码里读，别在脚本里抄一份 35
+    m_threshold = re.search(r'public\s+const\s+int\s+ExclusiveFavor\s*=\s*(\d+)', source)
+    exclusive_favor = int(m_threshold.group(1)) if m_threshold else 35
+
     recipes = []
     for m in _RECIPE_LINE.finditer(source):
-        rid, name, price, cook, crowd, types, counts = m.groups()
+        rid, name, price, cook, crowd, types, counts, unlock_faction, unlock_value = m.groups()
         type_list = [t.strip().split(".")[-1] for t in types.split(",") if t.strip()]
         count_list = [int(c) for c in counts.split(",") if c.strip()]
+
+        favor = 0
+        if unlock_faction:
+            favor = exclusive_favor if not unlock_value.isdigit() else int(unlock_value)
+
         recipes.append(
             {
                 "id": rid,
@@ -231,9 +409,87 @@ def load_recipes():
                 "crowd": _FACTION_BY_NAME.get(crowd, 0),
                 "types": [_ING_BY_NAME[t] for t in type_list],
                 "counts": count_list,
+                # unlock_favor == 0 表示家常菜；>0 表示要该势力好感摸到这个数才上得了架
+                "unlock_faction": _FACTION_BY_NAME.get(unlock_faction, 0) if unlock_faction else 0,
+                "unlock_favor": favor,
             }
         )
     return recipes
+
+
+# ── 势力事件（FactionEventCatalog.cs 解析，第 14 周）─────────
+# 事件的数值改动频繁，抄一份到脚本里必然漂移；直接抓 C# 源码。
+# 结构：new FactionEvent(Id常量, "标题", "上门人", "正文", new FactionEventOption(...), ...)
+# 选项：new FactionEventOption("label", "hint", 花费, 声誉, new FavorDelta(GuestFaction.X, ±N), ...)
+_EVENT_HEAD = re.compile(r'\s*(\w+|"[^"]*")\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,')
+_EVENT_OPTION = re.compile(r'\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,\s*([\w-]+)\s*,\s*(-?\d+)')
+_FAVOR_DELTA = re.compile(r'new\s+FavorDelta\(\s*GuestFaction\.(\w+)\s*,\s*(-?\d+)\s*\)')
+
+
+def load_faction_events():
+    """返回 [{id,title,speaker,options:[{label,hint,cost,rep,deltas}]}]。"""
+    with open(EVENT_PATH, encoding="utf-8") as f:
+        source = f.read()
+
+    string_consts = dict(re.findall(r'public\s+const\s+string\s+(\w+)\s*=\s*"([^"]+)"', source))
+    int_consts = {k: int(v) for k, v in re.findall(r'public\s+const\s+int\s+(\w+)\s*=\s*(-?\d+)', source)}
+
+    events = []
+    for chunk in source.split("new FactionEvent(")[1:]:
+        head = _EVENT_HEAD.match(chunk)
+        if head is None:
+            continue
+        raw_id = head.group(1).strip('"')
+        options = []
+        for opt_chunk in chunk.split("new FactionEventOption(")[1:]:
+            om = _EVENT_OPTION.match(opt_chunk)
+            if om is None:
+                continue
+            cost_text = om.group(3)
+            if cost_text.lstrip("-").isdigit():
+                cost = int(cost_text)
+            else:
+                cost = int_consts.get(cost_text, 0)
+            deltas = {}
+            for fac_name, amount in _FAVOR_DELTA.findall(opt_chunk):
+                fac = _FACTION_BY_NAME.get(fac_name, 0)
+                if fac:
+                    deltas[fac] = deltas.get(fac, 0) + int(amount)
+            options.append({
+                "label": om.group(1),
+                "hint": om.group(2),
+                "cost": cost,
+                "rep": int(om.group(4)),
+                "deltas": deltas,
+            })
+        events.append({
+            "id": string_consts.get(raw_id, raw_id),
+            "title": head.group(2),
+            "speaker": head.group(3),
+            "options": options,
+        })
+
+    # 解析失败要大声报错 —— 静默返回空表会让「势力模式」看起来像「这版没有事件」
+    assert events, "FactionEventCatalog.cs 解析失败：一条事件都没读到"
+    assert len(events) == 8, f"事件表应为 8 条，解析到 {len(events)} 条"
+    for ev in events:
+        assert 2 <= len(ev["options"]) <= 3, f'{ev["title"]} 选项数 {len(ev["options"])}，应为 2–3'
+        assert any(o["cost"] == 0 for o in ev["options"]), f'{ev["title"]} 没有免费项，没钱玩家会卡死'
+        for o in ev["options"]:
+            assert all(abs(v) <= 15 for v in o["deltas"].values()), f'{ev["title"]} 单条 delta 超过 15'
+    return events
+
+
+def load_event_rules():
+    """从 FactionEventBook.cs 读触发率与冷却天数，避免脚本里的数字和游戏对不上。"""
+    with open(EVENT_BOOK_PATH, encoding="utf-8") as f:
+        source = f.read()
+
+    trigger = re.search(r'TriggerChance\s*=\s*([\d.]+)f', source)
+    cooldown = re.search(r'CooldownDays\s*=\s*(\d+)', source)
+    assert trigger, "FactionEventBook.cs 里没找到 TriggerChance"
+    assert cooldown, "FactionEventBook.cs 里没找到 CooldownDays"
+    return {"trigger": float(trigger.group(1)), "cooldown": int(cooldown.group(1))}
 
 
 # ── 房间与分房（InnRoomLayout.Plan 的等价实现）──────────────
@@ -377,6 +633,78 @@ def buy_ingredient(stock, ing, amount, capacity):
     return ING_PRICE[ing] * add
 
 
+# ── 跑堂与工钱（第 15 周）────────────────────────────────
+class WaiterDay:
+    """跑堂当日的体力与档期，对齐 InnWaiterStamina + InnWaiter.Think。
+
+    跑堂一次只接一位：走到客人面前 → 接人 → 扣体力。体力 ≤20 去歇脚，歇到 ≥60 才回岗。
+    客人只等 waiterGraceSeconds 秒，超时自己进屋 —— 那条路没有小费（InnServeSource.Self）。
+    所以小费是「跑堂够不够快」唯一的经济出口，这也是轻功唯一的用武之地。
+    """
+
+    def __init__(self, cfg, on_duty, speed):
+        self.on_duty = on_duty
+        self.speed = max(0.1, speed)
+        self.max = cfg["waiterStaminaMax"]
+        self.value = self.max
+        self.cost = cfg["waiterServeCost"]
+        self.idle_regen = cfg["waiterIdleRegen"]
+        self.rest_regen = cfg["waiterRestRegen"]
+        self.grace = max(1.0, cfg["waiterGraceSeconds"])
+        self.free_at = 0.0        # 手上这单什么时候腾出手
+        self.rest_until = 0.0     # 歇到什么时候
+        self.last_t = 0.0
+        self.trips = 0
+
+    def _regen_to(self, t):
+        """待命回复：只按待命速率补（走路 2/s、歇脚 20/s 的差别在秒级，这里从略）。"""
+        if t > self.last_t and t >= self.rest_until:
+            self.value = min(self.max, self.value + self.idle_regen * (t - self.last_t))
+        self.last_t = max(self.last_t, t)
+
+    def serve(self, t):
+        """试着在 t 时刻接一位客人。返回「接到人的时刻」；没在岗返回 None。"""
+        if not self.on_duty:
+            return None
+
+        start = max(t, self.free_at, self.rest_until)
+        self._regen_to(start)
+        arrive = start + WAITER_TRIP_METERS / self.speed
+        self.free_at = arrive
+        self.trips += 1
+        self.value = max(0.0, self.value - self.cost)
+
+        if self.value <= WAITER_STAMINA_TIRED and start >= self.rest_until:
+            # 累倒：立刻去椅子歇脚，回到 ResumeAt 才回岗（20/s，从 20 补到 60 是 2 秒）
+            self.rest_until = arrive + (WAITER_STAMINA_RESUME - self.value) / self.rest_regen
+            self.value = WAITER_STAMINA_RESUME
+
+        return arrive
+
+
+def wage_cost(cfg, waiter, cook, steward, storyteller=False, guard=False):
+    """开工预付的工钱：按「在岗」算，不按「有没有这个岗位」（InnPayroll.TotalWage）。"""
+    total = 0
+    if waiter:
+        total += cfg["waiterDailyWage"]
+    if cook:
+        total += cfg["cookDailyWage"]
+    if steward:
+        total += cfg["stewardDailyWage"]
+    if storyteller:
+        total += cfg["storytellerDailyWage"]
+    if guard:
+        total += cfg["guardDailyWage"]
+    return total
+
+
+def pay_wages(cfg, silver, waiter, cook, steward, storyteller=False, guard=False):
+    """返回 (实付, 欠着)。真机上 InnPayroll.WhoToCut 会逐个岗位能付就先付，这里只留总额。"""
+    owed = wage_cost(cfg, waiter, cook, steward, storyteller, guard)
+    paid = min(silver, owed)
+    return paid, owed - paid
+
+
 # ── 单日 ──────────────────────────────────────────────────
 def bed_slots(rooms, cfg):
     """本日总铺位 = 房间数 × 每房每日接待数（InnDirector.GetSnapshot → InnRoomLedger.Configure）。"""
@@ -386,25 +714,70 @@ def bed_slots(rooms, cfg):
 def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, guest_bonus=0,
                  target=None, town_flow=None, rival_stolen=0, steward=False,
                  menu_ids=None, recipes=None, stock=None, capacity=INV_BASE_CAP,
-                 rank_room_bonus=0):
+                 rank_room_bonus=0, favor=None,
+                 waiter=None, cook=True, dao_bonus=0.0, qinggong_mul=1.0,
+                 scholar_count=0, storyteller=False, guard=False):
     # target 由调用方算好（本镇客流先被对街分走一部分）；不传则按旧口径自己摇
     if target is None:
         target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
     if town_flow is None:
         town_flow = target + rival_stolen
 
+    # 第 15 周：跑堂与厨房。waiter=None 表示按配置（开局在岗）；cook 决定厨房会不会自己转
+    waiter_on = cfg["waiterOnDutyAtStart"] if waiter is None else waiter
+    keeper = WaiterDay(cfg, waiter_on, cfg["waiterSpeed"] * qinggong_mul)
+    stoves = sum(1 for f in layout if TAG_KITCHEN in f["tags"])
+    kitchen_speed = 0.0
+    if cook:
+        kitchen_speed = min(KITCHEN_SPEED_MAX,
+                            KITCHEN_BASE_SPEED
+                            + max(0, stoves - 1) * KITCHEN_SPEED_PER_STOVE
+                            + dao_bonus)
+    kitchen_limit = max(1, cfg["kitchenQueueLimit"])
+    # 串行队列：每单记「何时下锅 / 预计何时出锅 / 要几秒 / 这单多少钱」。
+    # 打烊清算要按「做了几成」判收不收钱，所以不能只记出锅时刻。
+    kitchen = []
+
     slots_total = bed_slots(rooms, cfg)
     occupied = set()
     served = lost = income = 0
-    room_income = meal_income = tag_premium = 0
-    tag_matched = tag_missed = out_of_stock = 0
+    room_income = meal_income = tag_premium = tips = 0
+    tag_matched = tag_missed = out_of_stock = kitchen_busy = 0
+    kitchen_peak = 0      # 当天厨房同时压着几单（判断「上限 3 单」到底有没有被摸到）
+    guard_curbed = 0      # 当天护院压下几起闹事（日结那行「护院压住 N 起」）
+    trouble = 0           # 当天闹事几起（不管有没有护院）—— 这才是「他有没有活干」的口径
     dish_counts = {}
+    faction_arrivals = {}
+    mult_sum = 0.0
     rep_delta = 0.0
     spawn_at = FIRST_GUEST_DELAY
     events = []
 
+    # 「敌对势力不来」在加权抽取里是「权重 0」，客流总量不变、由别家补上。
+    # 这张折算表用来回答「敌对到底挡掉了多少本该来的客人」：按等权重口径算期望值。
+    hostile_types = 0
+    if favor is not None:
+        hostile_types = sum(1 for g in guests if favor.weight(g["faction"]) <= 0.0)
+
+    # 第 15 周第 3 步：说书人招来的文人。客池里没有文人就当作没招到
+    # （和 InnDirector 的兜底一致：不加客流、也不欠着）。
+    scholar_left = max(0, scholar_count)
+    scholars = 0
+    scholar_guest = next((g for g in guests if g["id"] == STORYTELLER_GUEST_ID), None)
+    if scholar_guest is None:
+        scholar_left = 0
+
     for _ in range(target):
-        guest = rng.choice(guests)
+        if scholar_left > 0:
+            # 说书人招来的文人先安排（InnDirector.PickGuest 同口径）：
+            # 他们不参与势力加权 —— 是「专门请来听书的」，不是按好感到访的过路人
+            guest = scholar_guest
+            scholar_left -= 1
+            scholars += 1
+        else:
+            guest = pick_guest(guests, favor, rng) if favor is not None else rng.choice(guests)
+        faction_arrivals[guest["faction"]] = faction_arrivals.get(guest["faction"], 0) + 1
+        mult_sum += guest["mult"]
         walk_done = spawn_at + WALK_SECONDS
         # 满足时：走位结束后的下一次检查（≤0.4s）就入住；不满足：耐心耗尽离场（走位不扣耐心）
         events.append((walk_done + CHECK_INTERVAL, walk_done, guest))
@@ -438,8 +811,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
             room_income += room_part
             income += room_part
 
-            # 餐饮：厨房出锅才入账，但 EndDay 前 FlushKitchenBeforeReport 会把剩下的强制出菜，
-            # 所以当天下的单当天都能结算 —— 这里直接计入，不必模拟队列
+            # 餐饮：厨房出锅才入账；打烊前 FlushKitchenBeforeReport 会把剩下的强制出菜，
+            # 所以当天下的单当天都能结算 —— 但**队列满了就接不了单**，这才是出菜慢的代价
             meal_part = 0
             if guest["wantsMeal"] and has_tag(layout, TAG_KITCHEN) and has_tag(layout, TAG_DINING):
                 if menu_ids is None:
@@ -449,18 +822,46 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
                     if dish is None:
                         # 缺料：人住得下，这顿饭没有
                         out_of_stock += 1
-                        meal_part = 0
                         satisfaction = max(0.0, satisfaction - cfg["outOfStockPenalty"])
                     else:
-                        consume(dish, stock)
-                        meal_part = meal_value_for(dish["price"], layout, cfg)
-                        dish_counts[dish["id"]] = dish_counts.get(dish["id"], 0) + 1
+                        # 顺序与 TryServeGuest 一致：先挑菜（挑不出来算缺料），再看队列满没满。
+                        # 排满时**料不扣**（没做就不耗），日结单列「厨房忙不过来 N 位」
+                        while kitchen and kitchen[0]["ready_at"] <= check_at:
+                            kitchen.pop(0)
+                        if len(kitchen) >= kitchen_limit:
+                            kitchen_busy += 1
+                            satisfaction = max(0.0, satisfaction - cfg["kitchenBusyPenalty"])
+                        else:
+                            consume(dish, stock)
+                            meal_part = meal_value_for(dish["price"], layout, cfg)
+                            dish_counts[dish["id"]] = dish_counts.get(dish["id"], 0) + 1
+                            if kitchen_speed <= 0:
+                                # 没有厨子、玩家也没按 K：这单永远排不到头，但队列照样占位
+                                start = check_at
+                                ready_at = float("inf")
+                            else:
+                                start = max(check_at, kitchen[-1]["ready_at"] if kitchen else check_at)
+                                ready_at = start + dish["cook"] / kitchen_speed
+                            kitchen.append({"start": start, "ready_at": ready_at,
+                                            "cook": dish["cook"], "income": meal_part,
+                                            "id": dish["id"], "name": dish["name"]})
+                            kitchen_peak = max(kitchen_peak, len(kitchen))
                 meal_income += meal_part
                 income += meal_part
 
-            silver += room_part + meal_part
+            # 小费：只有跑堂在 6 秒宽限内接到人才有（客人自己进屋没有）
+            tip = 0
+            arrive = keeper.serve(check_at)
+            if arrive is not None and arrive - check_at <= keeper.grace:
+                tip = cfg["waiterTip"]
+            tips += tip
+            income += tip
+
+            silver += room_part + meal_part + tip
             satisfaction = min(100.0, satisfaction + SERVE_SATISFACTION_GAIN)
-            rep_delta += REP_GAIN_PER_SERVE
+            rep_delta += REP_GAIN_PER_SERVE + (STORYTELLER_REP_BONUS if storyteller else 0.0)
+            if favor is not None:
+                favor.on_served(guest["faction"])
             last_end = max(last_end, check_at)
             continue
 
@@ -472,7 +873,14 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
 
         if guest["failBehavior"] == FAIL_CAUSE_TROUBLE:
             satisfaction = max(0.0, satisfaction - guest["failSatisfaction"] * 2.0)
-            rep_delta -= REP_LOSS_TROUBLE
+            # 第 15 周第 4 步：护院在岗时闹事只按差评那一档扣（InnGuard.TroubleLoss），
+            # 满意度照扣 —— 他护的是店的名声，不是这位客人的脾气
+            if guard:
+                rep_delta -= GUARD_TROUBLE_LOSS
+                guard_curbed += 1
+            else:
+                rep_delta -= REP_LOSS_TROUBLE
+            trouble += 1
         elif guest["failBehavior"] == FAIL_LEAVE_WITH_PENALTY:
             penalty = guest["failSilver"]
             if penalty > 0 and silver >= penalty:
@@ -486,6 +894,35 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
 
     seconds = last_end + 0.6 if events else 0.0
 
+    # ── 打烊清算（第 15 周末）─────────────────────────────
+    # 真机 WaitForDayEnd 发现「客人走完但厨房还有单」时会先等出菜：有厨子等 20 秒、没厨子等 6 秒。
+    # 等完还在队列里的，按「做了几成」分流：
+    #   ≥ kitchenLateDoneRatio（0.6）→ 赶上，客人肯等，菜钱照收（钱在下单时已记账，这里不动）
+    #   <  0.6                        → 客人上路了，这顿白做：钱退回、料已扣、满意度扣一笔
+    # 以前这里是「统统强制出菜、全额入账」，等于打烊压着的菜白送钱，厨子快慢一分不差。
+    closing_wait = cfg["kitchenClosingWaitWithCook"] if cook else cfg["kitchenClosingWaitNoCook"]
+    close_at = seconds + closing_wait
+    if kitchen:
+        seconds = close_at
+    kitchen_flushed = kitchen_late_lost = kitchen_late_refund = 0
+    for order in kitchen:
+        if order["ready_at"] <= close_at:
+            continue                     # 打烊前出锅了，钱已经算进当天
+        kitchen_flushed += 1
+        if kitchen_speed <= 0 or order["cook"] <= 0:
+            done = 0.0
+        else:
+            done = min(1.0, max(0.0, (close_at - order["start"]) * kitchen_speed / order["cook"]))
+        if done >= cfg["kitchenLateDoneRatio"]:
+            continue                     # 差一口气但赶上了，菜钱照收
+        kitchen_late_lost += 1
+        kitchen_late_refund += order["income"]
+        meal_income -= order["income"]
+        income -= order["income"]
+        silver -= order["income"]
+        dish_counts[order["id"]] = dish_counts.get(order["id"], 0) - 1
+        satisfaction = max(0.0, satisfaction - cfg["kitchenLatePenalty"])
+
     return {
         "day": day,
         "guests": target,
@@ -498,6 +935,13 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         "tagMatched": tag_matched,
         "tagMissed": tag_missed,
         "outOfStock": out_of_stock,
+        "tips": tips,
+        "kitchenBusy": kitchen_busy,
+        "kitchenPeak": kitchen_peak,
+        "kitchenFlushed": kitchen_flushed,
+        "kitchenLateLost": kitchen_late_lost,
+        "kitchenLateRefund": kitchen_late_refund,
+        "kitchenSpeed": kitchen_speed,
         "dishCounts": dish_counts,
         "silverEnd": silver,
         "satisfaction": satisfaction,
@@ -506,8 +950,17 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         "bedsTotal": slots_total,
         "lostBreakdown": lost_breakdown,
         "repDelta": rep_delta,
+        "scholars": scholars,
+        "guardCurbed": guard_curbed,
+        "trouble": trouble,
         "townFlow": town_flow,
         "rivalStolen": rival_stolen,
+        # 第 14 周势力模式：来的是哪一路、敌对挡掉了多少、日终好感
+        "factionCounts": faction_arrivals,
+        "guestMult": mult_sum / target if target else 0.0,
+        "travelerShare": faction_arrivals.get(0, 0) / target if target else 0.0,
+        "hostileSuppressed": target * hostile_types / len(guests) if guests else 0.0,
+        "favors": {f: favor.get(f) for f in FAVOR_FACTIONS} if favor is not None else {},
     }
 
 
@@ -517,7 +970,8 @@ def expand_price(cfg, expand_count):
 
 
 def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=20261202,
-                   room_tags=None, steward=False, menu_ids=None, recipes=None, daily_buy=None):
+                   room_tags=None, steward=False, menu_ids=None, recipes=None, daily_buy=None,
+                   staff=None, dao_bonus=0.0, qinggong_mul=1.0):
     """plan(day, silver, owned_ids, expand_count) -> (buys, expand_times)
 
     buys: [(furnitureId, distanceToEntry), ...]  当天想买的东西（钱不够就跳过）
@@ -527,8 +981,13 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                模拟里直接给定，等价于「玩家已经摆对了」。
     menu_ids / recipes: 传了就按菜谱点菜（第 11 周口径），不传走固定餐费（第 10 周口径）。
     daily_buy: {IngredientType: 份数}，每天开门手动补的料。
+    staff: {"waiter": bool, "cook": bool}，缺省按配置（跑堂开局在岗、厨子开局在岗）。
     """
     results = []
+
+    staff = staff or {}
+    waiter_on = cfg["waiterOnDutyAtStart"] if staff.get("waiter") is None else staff["waiter"]
+    cook_on = staff.get("cook", True)
 
     for t in range(trials):
         rng = random.Random(seed + t)
@@ -544,6 +1003,10 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         day_rows = []
 
         for day in range(1, days + 1):
+            # 开工先付工钱（StartDay → PayDailyWages），在买家具与备料之前
+            wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward)
+            silver -= wage_paid
+
             owned_counts = {}
             for o in owned:
                 owned_counts[o["id"]] = owned_counts.get(o["id"], 0) + 1
@@ -596,14 +1059,18 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
 
             row = simulate_day(day, owned, rooms, silver, satisfaction, cfg, guests, rng, bonus,
                                target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
-                               steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock)
+                               steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock,
+                               waiter=waiter_on, cook=cook_on,
+                               dao_bonus=dao_bonus, qinggong_mul=qinggong_mul)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
             rival_rep += cfg["rivalDailyGrowth"]
             row["reputation"] = reputation
             row["rivalRep"] = rival_rep
-            row["expense"] = spent + ing_spent
+            row["wage"] = wage_paid
+            row["wageUnpaid"] = wage_unpaid
+            row["expense"] = spent + ing_spent + wage_paid
             row["ingExpense"] = ing_spent
             row["furniture"] = len(owned)
             row["rooms"] = len(rooms)
@@ -651,6 +1118,18 @@ def aggregate(name, results):
                 "tagMatched": stat("tagMatched"),
                 "tagMissed": stat("tagMissed"),
                 "outOfStock": stat("outOfStock"),
+                "tips": stat("tips"),
+                "kitchenBusy": stat("kitchenBusy"),
+                "kitchenPeak": stat("kitchenPeak"),
+                "kitchenFlushed": stat("kitchenFlushed"),
+                "kitchenLateLost": stat("kitchenLateLost"),
+                "kitchenLateRefund": stat("kitchenLateRefund"),
+                "scholars": stat("scholars") if "scholars" in results[0][0] else (0.0, 0.0, 0.0),
+                "guardCurbed": stat("guardCurbed") if "guardCurbed" in results[0][0]
+                else (0.0, 0.0, 0.0),
+                "trouble": stat("trouble") if "trouble" in results[0][0] else (0.0, 0.0, 0.0),
+                "wage": stat("wage"),
+                "wageUnpaid": stat("wageUnpaid"),
                 "expense": stat("expense"),
                 "ingExpense": stat("ingExpense"),
                 "silverEnd": stat("silverEnd"),
@@ -673,12 +1152,23 @@ def aggregate(name, results):
 
 
 def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False,
-                   menu_ids=None, recipes=None, daily_buy=None, seed=20261202):
+                   menu_ids=None, recipes=None, daily_buy=None, seed=20261202,
+                   staff=None, dao_bonus=0.0, qinggong_mul=1.0,
+                   storyteller=False, tea_seats=0, guard=False):
     """固定布局跑 N 天：不买东西、不扩建，只回答「这套摆法一天能挣多少」。
 
     菜谱模式与客房标签模式都用它 —— 那两块的变量是菜单和挂牌，不是攒钱节奏。
+    staff / dao_bonus / qinggong_mul 是第 15 周的三个开关：谁在岗、刀法几级、轻功几级。
+    storyteller / tea_seats 是第 15 周第 3 步：雇了说书人没有、大堂有几个餐位。
+    **在岗 ≠ 开讲**（InnStoryteller.CanPerform）：餐位不够就是每天白付 18 两工钱。
     """
     results = []
+
+    staff = staff or {}
+    waiter_on = cfg["waiterOnDutyAtStart"] if staff.get("waiter") is None else staff["waiter"]
+    cook_on = staff.get("cook", True)
+    # 开讲的唯一判定：雇了 + 茶座够（与 InnStoryteller.CanPerform 同一条）
+    performing = bool(storyteller) and tea_seats >= STORYTELLER_TEA_SEATS
 
     for t in range(trials):
         rng = random.Random(seed + t)
@@ -693,6 +1183,10 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
         day_rows = []
 
         for day in range(1, days + 1):
+            wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward, storyteller,
+                                               guard)
+            silver -= wage_paid
+
             ing_spent = 0
             if menu_ids is not None:
                 ing_spent += restock_daily(stock, capacity)
@@ -711,17 +1205,27 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
             stolen = min(int(want), max(0, town_flow - 1))
             rival_carry = max(0.0, min(1.0, want - stolen))
 
+            # 第 15 周第 3 步：说书人招来的文人是**增量客流**，接在分账之后加
+            target = town_flow - stolen
+            if performing:
+                target += STORYTELLER_SCHOLAR_PER_DAY
+
             row = simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng,
-                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
+                               target=target, town_flow=town_flow, rival_stolen=stolen,
                                steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock,
-                               capacity=capacity)
+                               capacity=capacity, waiter=waiter_on, cook=cook_on,
+                               dao_bonus=dao_bonus, qinggong_mul=qinggong_mul,
+                               scholar_count=STORYTELLER_SCHOLAR_PER_DAY if performing else 0,
+                               storyteller=performing, guard=guard)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
             rival_rep += cfg["rivalDailyGrowth"]
             row["reputation"] = reputation
             row["rivalRep"] = rival_rep
-            row["expense"] = ing_spent
+            row["wage"] = wage_paid
+            row["wageUnpaid"] = wage_unpaid
+            row["expense"] = ing_spent + wage_paid
             row["ingExpense"] = ing_spent
             row["furniture"] = len(layout)
             row["rooms"] = len(rooms)
@@ -737,6 +1241,606 @@ def fmt(triple, unit=""):
     mean, low, high = triple
     return f"{mean:.0f}{unit} [{low:.0f}–{high:.0f}]"
 
+
+# ── 势力模式（第 14 周）────────────────────────────────────
+# 三件事只有在这里才被量化：
+# ① 「押一派」到底比「四面讨好」多挣多少（独家菜 + 客群权重是唯一的两处回报）；
+# ② 「敌对 ≤−35」在 demo 时长里走不走得到 —— 靠「押一派」的副作用走不到，
+#    得有一条专门的「专压一派」打法才测得出来；
+# ③ 事件改成「可重复（同一条隔 3 天）」之后，一局能演几次、重复率多少。
+NEUTRAL_MODE = "neutral"
+CRUSH_PREFIX = "crush:"
+
+
+def choose_event_option(event, silver, mode):
+    """付不起的选项直接排除（面板会把它们置灰），然后在剩下的里按打法挑一项。
+
+    中立 = 挑「对局面扰动最小」的一项（同样扰动时选便宜的）—— 不打压谁，也不刻意讨好谁。
+    押一派 = 先看给目标势力涨多少，再看给别人的副作用，最后看钱。
+    打压一派（crush:N，只做压力测试）= 专挑把 N 压得最狠的那一项 —— 用来验「敌对」到底可不可达。
+    """
+    affordable = [o for o in event["options"] if o["cost"] <= silver]
+    if not affordable:
+        affordable = [o for o in event["options"] if o["cost"] == 0] or event["options"]
+
+    if isinstance(mode, str) and mode.startswith(CRUSH_PREFIX):
+        target = int(mode[len(CRUSH_PREFIX):])
+        return min(affordable, key=lambda o: (o["deltas"].get(target, 0), o["cost"]))
+
+    if mode == NEUTRAL_MODE:
+        return min(affordable, key=lambda o: (sum(abs(v) for v in o["deltas"].values()),
+                                              o["cost"], -abs(o["rep"])))
+
+    return min(affordable, key=lambda o: (-o["deltas"].get(mode, 0),
+                                          o["cost"],
+                                          sum(abs(v) for k, v in o["deltas"].items() if k != mode)))
+
+
+def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials,
+                           recipes, base_menu, events, rules, daily_buy=None, steward=True,
+                           seed=20261202, staff=None):
+    """固定布局跑 N 天，每天按好感加权抽客、按打法回答江湖事、敬重后上独家菜。
+
+    与 simulate_fixed 分开写，是为了不碰前四节已有表格的随机序列（改一个 rng 调用就会漂）。
+    """
+    exclusive = {r["unlock_faction"]: r["id"] for r in recipes.values()
+                 if r["unlock_favor"] > 0 and r["unlock_faction"]}
+    target_dish = exclusive.get(mode) if mode != NEUTRAL_MODE else None
+
+    staff = staff or {}
+    waiter_on = cfg["waiterOnDutyAtStart"] if staff.get("waiter") is None else staff["waiter"]
+    cook_on = staff.get("cook", True)
+
+    results = []
+    for t in range(trials):
+        rng = random.Random(seed + t)
+        favor = FavorState()
+        last_day = {}          # 事件 id → 最近一次演出的天数（与 FactionEventBook 同口径）
+        event_total = 0        # 这一局演了几次（含重复）
+        seen = set()
+        silver = 150
+        satisfaction = INITIAL_SATISFACTION
+        reputation = INITIAL_REPUTATION
+        rival_rep = cfg["rivalReputation"]
+        rival_carry = 0.0
+        stock = {i: 0 for i in range(4)}
+        cabinets = sum(1 for f in layout if TAG_STORAGE in f["tags"])
+        capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
+        unlocked_on = {}
+        event_choices = {}
+        day_rows = []
+        min_favor = {f: 0.0 for f in FAVOR_FACTIONS}
+
+        for day in range(1, days + 1):
+            favor.begin_day()
+
+            # 工钱开工预付，和真机 StartDay 同序（先付人，再备料）
+            wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward)
+            silver -= wage_paid
+
+            ing_spent = restock_daily(stock, capacity)
+            if daily_buy:
+                for ing, target_stock in daily_buy.items():
+                    # 补到目标库存（不是每天固定买 N 份），与 simulate_round 同口径
+                    need = max(0, target_stock - stock.get(ing, 0))
+                    affordable = min(need, silver // max(1, ING_PRICE[ing]))
+                    ing_spent += buy_ingredient(stock, ing, affordable, capacity)
+            # 食材钱当场扣（simulate_fixed 里这笔没从银两里减，只记在 expense；
+            # 势力模式要看 15 天的钱够不够买肉买酒，所以这里扣实）
+            silver -= ing_spent
+
+            # 开门时 35% 概率来一件江湖事；一局内每条只演一次
+            event_cost = 0
+            if rng.random() < rules["trigger"]:
+                available = [e for e in events
+                             if day - last_day.get(e["id"], -9999) >= rules["cooldown"]]
+                if available:
+                    ev = available[int(rng.random() * len(available))]
+                    last_day[ev["id"]] = day
+                    seen.add(ev["id"])
+                    event_total += 1
+                    opt = choose_event_option(ev, silver, mode)
+                    event_cost = min(opt["cost"], silver)
+                    silver -= event_cost
+                    reputation = min(100.0, max(0.0, reputation + opt["rep"]))
+                    for fac, amount in opt["deltas"].items():
+                        favor.add(fac, amount)
+                    bucket = event_choices.setdefault(ev["title"], {})
+                    bucket[opt["label"]] = bucket.get(opt["label"], 0) + 1
+
+            # 菜单：默认三道 + 已解锁的独家菜（上限 5 道，先到先得）
+            menu_today = list(base_menu)
+            for fac in FAVOR_FACTIONS:
+                rid = exclusive.get(fac)
+                if rid and favor.is_respected(fac) and rid not in menu_today \
+                        and len(menu_today) < MENU_MAX_SERVED:
+                    menu_today.append(rid)
+                    unlocked_on.setdefault(fac, day)
+
+            town_flow = rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"])
+            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
+            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
+            want = town_flow * steal_rate + rival_carry
+            stolen = min(int(want), max(0, town_flow - 1))
+            rival_carry = max(0.0, min(1.0, want - stolen))
+
+            row = simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng,
+                               target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
+                               steward=steward, menu_ids=menu_today, recipes=recipes, stock=stock,
+                               capacity=capacity, favor=favor,
+                               waiter=waiter_on, cook=cook_on)
+            silver = row["silverEnd"]
+            satisfaction = row["satisfaction"]
+            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            rival_rep += cfg["rivalDailyGrowth"]
+            row["reputation"] = reputation
+            row["ingExpense"] = ing_spent
+            row["eventCost"] = event_cost
+            row["wage"] = wage_paid
+            row["wageUnpaid"] = wage_unpaid
+            # 净额 = 收入 − 食材 − 事件花费 − 工钱（工钱在开门前就付掉了，不进 dayExpense）
+            row["net"] = row["income"] - ing_spent - event_cost - wage_paid
+            day_rows.append(row)
+            for f in FAVOR_FACTIONS:
+                min_favor[f] = min(min_favor[f], favor.get(f))
+
+        results.append({"rows": day_rows, "unlocked": unlocked_on,
+                        "favorsEnd": {f: favor.get(f) for f in FAVOR_FACTIONS},
+                        "minFavor": dict(min_favor), "eventTotal": event_total,
+                        "distinct": len(seen),
+                        "eventChoices": event_choices, "silverEnd": silver})
+
+    rows = []
+    for i in range(days):
+        def mean(key):
+            return sum(r["rows"][i][key] for r in results) / len(results)
+
+        faction_counts = {}
+        dish_counts = {}
+        favors = {f: 0 for f in FAVOR_FACTIONS}
+        hostile = 0
+        for r in results:
+            for k, v in r["rows"][i]["factionCounts"].items():
+                faction_counts[k] = faction_counts.get(k, 0) + v
+            for k, v in r["rows"][i]["dishCounts"].items():
+                dish_counts[k] = dish_counts.get(k, 0) + v
+            for f in FAVOR_FACTIONS:
+                favors[f] += r["rows"][i]["favors"].get(f, 0)
+            hostile += sum(1 for f in FAVOR_FACTIONS
+                           if favor_tier_of(r["rows"][i]["favors"].get(f, 0)) == 0)
+        rows.append({
+            "day": i + 1,
+            "income": mean("income"),
+            "roomIncome": mean("roomIncome"),
+            "mealIncome": mean("mealIncome"),
+            "ingExpense": mean("ingExpense"),
+            "eventCost": mean("eventCost"),
+            "wage": mean("wage"),
+            "tips": mean("tips"),
+            "kitchenBusy": mean("kitchenBusy"),
+            "net": mean("net"),
+            "served": mean("served"),
+            "lost": mean("lost"),
+            "guests": mean("guests"),
+            "guestMult": mean("guestMult"),
+            "travelerShare": mean("travelerShare"),
+            "hostileSuppressed": mean("hostileSuppressed"),
+            "factionCounts": {k: v / len(results) for k, v in faction_counts.items()},
+            "dishCounts": dish_counts,
+            "favors": {f: favors[f] / len(results) for f in FAVOR_FACTIONS},
+            "hostile": hostile / len(results),
+        })
+
+    unlock = {}
+    for f in FAVOR_FACTIONS:
+        ds = [r["unlocked"][f] for r in results if f in r["unlocked"]]
+        unlock[f] = {"rate": len(ds) / len(results), "mean": sum(ds) / len(ds) if ds else None}
+
+    choices = {}
+    for r in results:
+        for title, opts in r["eventChoices"].items():
+            bucket = choices.setdefault(title, {})
+            for opt_label, count in opts.items():
+                bucket[opt_label] = bucket.get(opt_label, 0) + count
+
+    min_favor_mean = {f: sum(r["minFavor"][f] for r in results) / len(results)
+                      for f in FAVOR_FACTIONS}
+    event_total_mean = sum(r["eventTotal"] for r in results) / len(results)
+    repeats = sum(r["eventTotal"] - r["distinct"] for r in results)
+    shown = sum(r["eventTotal"] for r in results)
+
+    return {"label": label, "mode": mode, "targetDish": target_dish, "trials": len(results),
+            "days": rows, "unlock": unlock, "choices": choices,
+            "minFavor": min_favor_mean, "eventTotal": event_total_mean,
+            "repeatShare": repeats / shown if shown else 0.0,
+            "distinctMean": sum(r["distinct"] for r in results) / len(results),
+            "cumNet": sum(row["net"] for row in rows)}
+
+
+def simulate_dining_staff_section(cfg, guests, furniture, recipes, trials, menu_layout, tagged,
+                                  plain8):
+    """第 15 周：餐饮按实际规则跑一遍 —— 串行厨房 + 队列上限 + 工钱 + 小费。
+
+    与 simulate_fixed 只差三处（其余口径完全一样，包括点菜、扣料、房费、声誉）：
+      ① 下单后进串行队列（InnKitchen），队列满 = 这顿没吃上（料不扣、满意度 −2）；
+      ② 每天开工先付工钱（InnPayroll），付不出记在 wageUnpaid；
+      ③ 跑堂在 6 秒宽限内接到人才有小费，客人自己进屋没有（InnServeSource.Self）。
+    """
+    menu = ["Noodle", "Greens", "Pork", "DrunkenFish", "WineChicken"]
+    buy = {ING_MEAT: 10, ING_WINE: 10}
+
+    def speed_of(extra_stoves, dao, cook):
+        if not cook:
+            return 0.0
+        return min(KITCHEN_SPEED_MAX,
+                   KITCHEN_BASE_SPEED + max(0, extra_stoves) * KITCHEN_SPEED_PER_STOVE + dao)
+
+    def layout_with(extra_stoves):
+        out = list(menu_layout)
+        out += [make_owned(furniture, "stove_01", 3) for _ in range(extra_stoves)]
+        return out
+
+    print("## 第 15 周追加 · 餐饮与人力（串行厨房 × 工钱 × 小费）")
+    print()
+    print(f"和第 11 周那张表的口径差别只有三处：厨房一次只做一道（不同口径的排队直接算「没吃上」）、"
+          f"队列上限 {cfg['kitchenQueueLimit']} 单、每天开工先付工钱。")
+    print(f"菜单五道家常（阳春面·清炒时蔬·红烧肉·醉鱼·花雕鸡，出菜 6–16s），肉酒各补到 10。")
+    print(f"打烊清算（第 15 周末）：客人走完但厨房还有单时先等出菜 {cfg['kitchenClosingWaitWithCook']:.0f} 秒，"
+          f"等完还没做完的按「做了几成」判 —— 做到 {cfg['kitchenLateDoneRatio']:.0%} 以上算赶上（菜钱照收），"
+          f"不到就是客人上路了：钱退回、料白扣、满意度 −{cfg['kitchenLatePenalty']:.0f}。")
+    print()
+    print("| 厨房配置 | 出菜速度 | 入住/日 | 餐饮/日 | 忙不过来/日 | 缺料/日 | 打烊压单/日 | 没赶上/日 | 少收/日 | 净餐饮/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    kitchen_rows = []
+    for label, extra_stoves, dao, cook in (
+        ("无厨子（没人按 K）", 0, 0.0, False),
+        ("1 灶 + 厨子", 0, 0.0, True),
+        ("2 灶", 1, 0.0, True),
+        ("3 灶", 2, 0.0, True),
+        ("1 灶 + 刀法入门", 0, cfg["daofaSpeedBonus1"], True),
+        ("1 灶 + 刀法精通", 0, cfg["daofaSpeedBonus2"], True),
+    ):
+        layout = layout_with(extra_stoves)
+        r = simulate_fixed(f"{label}｜厨房", 3, layout, plain8, cfg, guests, trials,
+                           menu_ids=menu, recipes=recipes, daily_buy=buy,
+                           staff={"waiter": True, "cook": cook}, dao_bonus=dao)
+        d = r["days"][2]
+        net = d["mealIncome"][0] - d["ingExpense"][0]
+        kitchen_rows.append({"label": label, "speed": speed_of(extra_stoves, dao, cook), "r": r})
+        speed_text = "0（不转）" if not cook else f"{speed_of(extra_stoves, dao, cook):.2f}×"
+        print(f'| {label} | {speed_text} | {fmt(d["served"])} | {fmt(d["mealIncome"])} | '
+              f'{fmt(d["kitchenBusy"])} | {fmt(d["outOfStock"])} | {fmt(d["kitchenFlushed"])} | '
+              f'{fmt(d["kitchenLateLost"])} | {fmt(d["kitchenLateRefund"])} | {net:+.0f} 两 |')
+    print()
+
+    # 队列上限本身是不是「刀法的载体」？把上限与菜单各扫一遍就看得出来：
+    # 上限 3 且全是快菜时，厨房同时只压 1 单 —— 那么改刀法一定一分钱不差。
+    print("| 场景（队列上限 / 菜单 / 速度 各扫一档） | 出菜速度 | 队列上限 | 厨房峰值 | 忙不过来/日 | 餐饮/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- |")
+    slow_menu = ["Noodle", "Pork", "DrunkenFish", "WineChicken", "ImperialPot"]
+    probe_rows = []
+    for menu_label, ids, speed, cap in (
+        ("家常五道（最快 16s）", menu, 1.60, 3),
+        ("家常五道（最快 16s）", menu, 1.60, 1),
+        ("家常五道（最快 16s）", menu, 2.40, 1),
+        ("＋一品锅（22s，假设已解锁）", slow_menu, 1.60, 3),
+        ("＋一品锅（22s，假设已解锁）", slow_menu, 1.60, 1),
+        ("＋一品锅（22s，假设已解锁）", slow_menu, 2.40, 1),
+    ):
+        cfg_probe = dict(cfg)
+        cfg_probe["kitchenQueueLimit"] = cap
+        r = simulate_fixed(f"{menu_label}｜{speed:.2f}×｜{cap} 单", 3, menu_layout, plain8,
+                           cfg_probe, guests, trials, menu_ids=ids, recipes=recipes,
+                           daily_buy=buy, staff={"waiter": True, "cook": True},
+                           dao_bonus=max(0.0, speed - KITCHEN_BASE_SPEED))
+        d = r["days"][2]
+        probe_rows.append({"menu": menu_label, "speed": speed, "cap": cap, "r": r})
+        print(f'| {menu_label} | {speed:.2f}× | {cap} 单 | {d["kitchenPeak"][0]:.0f} 单 | '
+              f'{fmt(d["kitchenBusy"])} | {fmt(d["mealIncome"])} |')
+    print()
+
+    # 打烊等待多久，A 这套规则才真的会触发？厨房峰值只有 1 单，等 20 秒永远来得及 ——
+    # 所以「压单」不是有没有代价的问题，而是等得够不够久的问题。
+    print("| 打烊等待 | 菜单 | 速度 | 打烊压单/日 | 没赶上/日 | 少收/日 | 餐饮/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    close_rows = []
+    for wait in (20.0, 10.0, 8.0, 6.0):
+        for menu_label, ids in (("家常五道", menu), ("＋一品锅", slow_menu)):
+            for speed in (1.60, 2.40):
+                c = dict(cfg)
+                c["kitchenClosingWaitWithCook"] = wait
+                r = simulate_fixed(f"等待 {wait:.0f}s｜{menu_label}｜{speed:.2f}×", 3, menu_layout,
+                                   plain8, c, guests, trials, menu_ids=ids, recipes=recipes,
+                                   daily_buy=buy, staff={"waiter": True, "cook": True},
+                                   dao_bonus=max(0.0, speed - KITCHEN_BASE_SPEED))
+                d = r["days"][2]
+                close_rows.append({"wait": wait, "menu": menu_label, "speed": speed, "r": r})
+                print(f'| {wait:.0f} 秒 | {menu_label} | {speed:.2f}× | {fmt(d["kitchenFlushed"])} | '
+                      f'{fmt(d["kitchenLateLost"])} | {fmt(d["kitchenLateRefund"])} | {fmt(d["mealIncome"])} |')
+    print()
+
+    print("| 岗位配置（固定 1 灶、8 间通铺） | 入住/日 | 小费/日 | 小费拿到率 | 餐饮/日 | 工钱/日 | 净额/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    staff_rows = []
+    for label, staff, dao, qinggong in (
+        ("光杆：无跑堂 / 无厨子", {"waiter": False, "cook": False}, 0.0, 1.0),
+        ("只雇跑堂", {"waiter": True, "cook": False}, 0.0, 1.0),
+        ("跑堂 + 厨子（开局默认）", {"waiter": True, "cook": True}, 0.0, 1.0),
+        ("  ＋ 轻功入门", {"waiter": True, "cook": True}, 0.0, cfg["qinggongSpeedMul1"]),
+        ("  ＋ 轻功精通", {"waiter": True, "cook": True}, 0.0, cfg["qinggongSpeedMul2"]),
+        ("  ＋ 刀法精通", {"waiter": True, "cook": True}, cfg["daofaSpeedBonus2"], 1.0),
+    ):
+        r = simulate_fixed(f"{label}｜人力", 3, menu_layout, plain8, cfg, guests, trials,
+                           menu_ids=menu, recipes=recipes, daily_buy=buy,
+                           staff=staff, dao_bonus=dao, qinggong_mul=qinggong)
+        d = r["days"][2]
+        served = d["served"][0]
+        tip_full = cfg["waiterTip"] * served
+        rate = d["tips"][0] / tip_full * 100 if staff["waiter"] and tip_full > 0 else 0.0
+        net = d["income"][0] - d["wage"][0]
+        staff_rows.append({"label": label, "staff": staff, "dao": dao,
+                           "qinggong": qinggong, "r": r})
+        print(f'| {label} | {fmt(d["served"])} | {fmt(d["tips"])} | '
+              f'{"—" if not staff["waiter"] else f"{rate:.0f}%"} | {fmt(d["mealIncome"])} | '
+              f'{fmt(d["wage"])} | {net:.0f} 两 |')
+    print()
+
+    print("| 掌柜（同一套 8 间标签房，只差雇不雇） | 入住/日 | 餐饮/日 | 房费/日 | 标签溢价/日 | 工钱/日 | 净额/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    steward_rows = []
+    for label, steward in (("标签房 · 不雇掌柜", False), ("标签房 · 雇掌柜", True)):
+        r = simulate_fixed(f"{label}｜掌柜", 3, menu_layout, tagged, cfg, guests, trials,
+                           steward=steward, menu_ids=menu, recipes=recipes, daily_buy=buy,
+                           staff={"waiter": True, "cook": True},
+                           dao_bonus=cfg["daofaSpeedBonus2"])
+        d = r["days"][2]
+        net = d["income"][0] - d["wage"][0]
+        steward_rows.append({"label": label, "steward": steward, "r": r})
+        print(f'| {label} | {fmt(d["served"])} | {fmt(d["mealIncome"])} | {fmt(d["roomIncome"])} | '
+              f'{fmt(d["tagPremium"])} | {fmt(d["wage"])} | {net:.0f} 两 |')
+    print()
+
+    # 说书人（第 15 周第 3 步）：**在岗 ≠ 开讲**。
+    # 三档就是为了把「雇了但大堂没茶座」这一档单独晾出来 ——
+    # 那是全店唯一一个「每天付钱、什么都不发生」的状态，也是最容易让玩家以为坏档的一处。
+    tea_seats = sum(max(0, f["seats"]) for f in menu_layout)
+    print(f"| 说书人（固定 1 灶 + 跑堂厨子、8 间通铺） | 大堂餐位 | 入住/日 | 文人/日 | 收入/日 | 工钱/日 | 净额/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    teller_rows = []
+    for label, on_duty, seats in (
+        ("不雇", False, tea_seats),
+        ("雇 + 有茶座", True, tea_seats),
+        ("雇 + 没茶座（空转）", True, 0),
+    ):
+        r = simulate_fixed(f"{label}｜说书人", 5, menu_layout, plain8, cfg, guests, trials,
+                           menu_ids=menu, recipes=recipes, daily_buy=buy,
+                           staff={"waiter": True, "cook": True}, storyteller=on_duty,
+                           tea_seats=seats)
+        d = r["days"][4]
+        net = d["income"][0] - d["wage"][0]
+        teller_rows.append({"label": label, "onDuty": on_duty, "seats": seats, "r": r})
+        print(f'| {label} | {seats} | {fmt(d["served"])} | {fmt(d["scholars"])} | '
+              f'{fmt(d["income"])} | {fmt(d["wage"])} | {net:.0f} 两 |')
+    print()
+
+    # 护院（第 15 周第 4 步）：他只管「闹事」—— 侠客饿着走人时声誉 −5，在岗压回 −3。
+    # 所以这张表的关键不是「雇不雇」，是**闹事从哪来**：
+    #   有掌柜却没挂兵器房 → 侠客嫌粗陋扭头就走 → 天天闹事 → 他值钱；
+    #   标签房配齐（挂着兵器房）→ 闹事几乎为零 → 他天天白站。
+    # 跑 10 天取第 10 天：声誉是**存量**，他的效果要几天才累积成客流的差别。
+    no_weapon = rooms_of(ROOM_QUIET, ROOM_QUIET, ROOM_ELEGANT, ROOM_ELEGANT,
+                         ROOM_NONE, ROOM_NONE, ROOM_NONE, ROOM_NONE)
+    print("| 护院（固定 1 灶 + 跑堂厨子 + 掌柜、8 间房） | 兵器房 | 闹事/日 | 收入/日 | 工钱/日 | 净额/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- |")
+    guard_rows = []
+    for layout_label, rooms, has_weapon in (
+        ("标签房配齐", tagged, "2 间"),
+        ("缺兵器房", no_weapon, "0 间"),
+    ):
+        for label, on_duty in (("不雇", False), ("雇护院", True)):
+            r = simulate_fixed(f"{layout_label}｜{label}｜护院", 10, menu_layout, rooms, cfg, guests,
+                               trials, steward=True, menu_ids=menu, recipes=recipes,
+                               daily_buy=buy, staff={"waiter": True, "cook": True},
+                               dao_bonus=cfg["daofaSpeedBonus2"], guard=on_duty)
+            d = r["days"][9]
+            net = d["income"][0] - d["wage"][0]
+            guard_rows.append({"layout": layout_label, "label": label, "onDuty": on_duty,
+                               "weapon": has_weapon, "r": r})
+            print(f'| {layout_label} · {label} | {has_weapon} | {fmt(d["trouble"])} | '
+                  f'{fmt(d["income"])} | {fmt(d["wage"])} | {net:.0f} 两 |')
+    print()
+
+    return {"menu": menu, "kitchen": kitchen_rows, "probes": probe_rows,
+            "close": close_rows, "staff": staff_rows, "steward": steward_rows,
+            "teller": teller_rows, "guard": guard_rows}
+
+
+def print_dining_staff_section(section, cfg):
+    """把上表读成结论。数字全部来自表里，改数值后这段文字会自己跟着变。"""
+    kitchen = {k["label"]: k["r"]["days"][2] for k in section["kitchen"]}
+    probes = section["probes"]
+    staff = [row["r"]["days"][2] for row in section["staff"]]
+    keeper_rows = [row["r"]["days"][2] for row in section["steward"]]
+
+    base = kitchen["1 灶 + 厨子"]
+    no_cook = kitchen["无厨子（没人按 K）"]
+    dao2 = kitchen["1 灶 + 刀法精通"]
+    stove2 = kitchen["2 灶"]
+    stove3 = kitchen["3 灶"]
+    dao1 = kitchen["1 灶 + 刀法入门"]
+
+    def net(d):
+        return d["income"][0] - d["wage"][0]
+
+    def tip_rate(d):
+        full = cfg["waiterTip"] * d["served"][0]
+        return d["tips"][0] / full * 100 if full > 0 else 0.0
+
+    def probe(menu_kind, speed, cap):
+        for p in probes:
+            if p["menu"].startswith(menu_kind) and abs(p["speed"] - speed) < 1e-6 and p["cap"] == cap:
+                return p["r"]["days"][2]
+        raise AssertionError(f"没有这组探测：{menu_kind} {speed} {cap}")
+
+    print(f'- 现状（1 灶 1.60×、队列 3 单、家常五道）：忙不过来 {base["kitchenBusy"][0]:.1f} 位/日，'
+          f'2 灶 / 3 灶 / 刀法入门 / 刀法精通的餐饮日收入是 {stove2["mealIncome"][0]:.0f} / '
+          f'{stove3["mealIncome"][0]:.0f} / {dao1["mealIncome"][0]:.0f} / {dao2["mealIncome"][0]:.0f} 两 —— 一模一样。')
+    print(f'  原因不是「打烊全量清算」，而是到达节奏：客人 {cfg["spawnIntervalMin"]:.0f}–'
+          f'{cfg["spawnIntervalMax"]:.0f} 秒才来一位，厨房峰值只有 '
+          f'{probe("家常五道", 1.60, 1)["kitchenPeak"][0]:.0f} 单（上限压到 1 单、速度提到 2.40× 也一样）。'
+          f'**上限和速度在这局里都不是瓶颈**，瓶颈是「一位客人一天只点一道 + 20 秒才来下一位」。')
+
+    def close_of(wait, menu_kind, speed):
+        for c in section["close"]:
+            if abs(c["wait"] - wait) < 1e-6 and c["menu"].startswith(menu_kind) and abs(c["speed"] - speed) < 1e-6:
+                return c["r"]["days"][2]
+        raise AssertionError(f"没有这组打烊等待探测：{wait} {menu_kind} {speed}")
+
+    close6_slow_fast = close_of(6.0, "＋一品锅", 2.40)
+    close6_slow_slow = close_of(6.0, "＋一品锅", 1.60)
+    print(f'- 打烊清算改完之后（第 15 周末）：客人走完先等 {cfg["kitchenClosingWaitWithCook"]:.0f} 秒出菜，'
+          f'压单 {base["kitchenFlushed"][0]:.1f} 单、其中没赶上 {base["kitchenLateLost"][0]:.1f} 单 —— 一等等到了。'
+          f'**这套规则在 demo 的到达节奏下几乎不触发**：队列峰值 1 单，家常菜 6–16s ÷ 1.60 = 4–10 秒就做完，'
+          f'20 秒绰绰有余。它不是刀法的价值载体，是「万一压单不许白给钱」的兜底。')
+    print(f'  但它顺手堵掉了一个真漏洞：以前 `DrainAll` 不管做没做完都全额入账，**不雇厨子也能白赚 '
+          f'{no_cook["kitchenLateRefund"][0]:.0f} 两/日**。现在没做完的一分不收 —— 无厨子档的餐饮从 '
+          f'{no_cook["kitchenLateRefund"][0]:.0f} 掉到 {no_cook["mealIncome"][0]:.0f}，'
+          f'厨子那 {cfg["cookDailyWage"]} 两工钱第一次有了干净的对照数字（{base["mealIncome"][0]:.0f} vs 0）。')
+    print(f'- 要让「等」真花钱，得把打烊等待压短（配置 `kitchenClosingWaitWithCook`）：等到 6 秒、'
+          f'再上一道慢菜（一品锅 22s），1 灶 1.60× 才会出现没赶上（少收 '
+          f'{close6_slow_slow["kitchenLateRefund"][0]:.1f} 两/日、满意度跟着掉），'
+          f'同样 6 秒下 2.40× 只少收 {close6_slow_fast["kitchenLateRefund"][0]:.1f} 两。'
+          f'这是刀法在这套规则里唯一见过的钱，量级 3 两/日 —— 离 {cfg["daofaCost2"]} 两学费还差得远。')
+
+    no_staff, waiter_only, both, qing1, qing2, dao_row = staff
+    print(f'- 跑堂（工钱与小费第一次进模型）：小费 {waiter_only["tips"][0]:.1f} 两/日、工钱 '
+          f'{waiter_only["wage"][0]:.0f} 两/日 → 净 {net(waiter_only) - net(no_staff):+.1f} 两/日；'
+          f'没跑堂时客人 6 秒后自己进屋，一分小费没有。拿到率 {tip_rate(waiter_only):.0f}% —— '
+          f'6 秒宽限比跑堂的 1.1 秒路程宽松太多。')
+    print(f'  轻功入门/精通把拿到率抬到 {tip_rate(qing1):.0f}% / {tip_rate(qing2):.0f}%，'
+          f'日收入只动 {net(qing1) - net(both):+.1f} / {net(qing2) - net(both):+.1f} 两 —— '
+          f'{cfg["qinggongCost1"]} / {cfg["qinggongCost2"]} 两学费靠小费回不了本。'
+          f'轻功现在买到的是手感，不是钱（真机里体感差异比这组数字大得多，这条要实跑确认）。')
+    print(f'- 厨子：雇了以后餐饮 {both["mealIncome"][0]:.0f} 两/日 vs 不雇 '
+          f'{no_cook["mealIncome"][0]:.0f}（差 {both["mealIncome"][0] - no_cook["mealIncome"][0]:.0f} 两、'
+          f'「忙不过来」{no_cook["kitchenBusy"][0]:.1f} 位/日），'
+          f'扣 {cfg["cookDailyWage"]} 两工钱 → 净 {net(both) - net(waiter_only):+.1f} 两/日。'
+          f'没厨子时厨房不转（speed 0），队列 3 单排满就再也不接；玩家按 K 能一单立刻出锅，一天要按 5–7 次。')
+    dao_delta = net(dao_row) - net(both)
+    dao_tail = (f'{cfg["daofaCost2"] / dao_delta:.0f} 天回本' if dao_delta > 0.05
+                else f'{cfg["daofaCost2"]} 两学费回不了本（差额在噪声内）')
+    print(f'- 刀法：+{cfg["daofaSpeedBonus2"]:.1f} 速度后净额 {dao_delta:+.1f} 两/日，{dao_tail}。'
+          f'打烊清算改完也没救活它 —— 原因还是那个：队列峰值 1 单，「快」在默认节奏下买不到任何东西。'
+          f'要让它值钱，只有两条路：把到达间隔压到 10 秒内（客人挤起来厨房才排队），'
+          f'或者让客人一天点两道 / 上更慢的菜。都是改节奏，不是调倍率。')
+
+    no_keeper, keeper = keeper_rows
+    print(f'- 掌柜：同一套 8 间标签房里，雇了以后入住 {no_keeper["served"][0]:.1f} → '
+          f'{keeper["served"][0]:.1f}、溢价 {keeper["tagPremium"][0]:.1f} 两/日、工钱 '
+          f'{cfg["stewardDailyWage"]} 两 → 净 {net(keeper) - net(no_keeper):+.1f} 两/日。'
+          f'第 12 周「先摆房再雇人」的顺序结论不变，只是现在每天多一笔固定成本，摆错房亏得更快。')
+
+    idle, working, blind = section["teller"]
+    teller_idle = idle["r"]["days"][4]
+    teller_ok = working["r"]["days"][4]
+    teller_dead = blind["r"]["days"][4]
+    print(f'- 说书人（第 15 周第 3 步）：有茶座时每天多来 {teller_ok["scholars"][0]:.1f} 位文人、'
+          f'收入 {teller_ok["income"][0]:.0f} 两/日 vs 不雇 {teller_idle["income"][0]:.0f}'
+          f'（{teller_ok["income"][0] - teller_idle["income"][0]:+.0f}）、多付 '
+          f'{teller_ok["wage"][0] - teller_idle["wage"][0]:.0f} 两工钱 → 净 '
+          f'{net(teller_ok) - net(teller_idle):+.1f} 两/日，{cfg["storytellerHireCost"] / max(0.01, net(teller_ok) - net(teller_idle)):.1f} 天回本雇金。')
+    print(f'  **没茶座那一档才是重点**：收入与不雇完全一样（{teller_dead["income"][0]:.0f} 两），'
+          f'工钱却照付 {teller_dead["wage"][0] - teller_idle["wage"][0]:.0f} 两 —— 净 '
+          f'{net(teller_dead) - net(teller_idle):+.1f} 两/日。所以面板上的「缺茶座」必须写在状态列里，'
+          f'不能只在日结提一句：玩家会以为雇了个闲人是 bug。')
+    print(f'  声望那 +{STORYTELLER_REP_BONUS:.1f}/位在这几天里换不到钱：声誉 '
+          f'{INITIAL_REPUTATION:.0f} 起步、每天接 6–7 位 × 1.5 ≈ +9，第 5 天就顶到 100，'
+          f'加成只让「顶满」提前一天，折成少被对街分走的一两位客人（一次性、几两银子）。'
+          f'说书人的钱在「每天一位文人」上，不在声望上。')
+
+    fit_idle, fit_guard, bare_idle, bare_guard = section["guard"]
+    fit_off = fit_idle["r"]["days"][9]
+    fit_on = fit_guard["r"]["days"][9]
+    bare_off = bare_idle["r"]["days"][9]
+    bare_on = bare_guard["r"]["days"][9]
+    bare_gain = net(bare_on) - net(bare_off)
+    print(f'- 护院（第 15 周第 4 步，只做了半个岗位）：他压的是**闹事** —— 侠客饿着走人原本声誉 −'
+          f'{REP_LOSS_TROUBLE:.0f}，在岗只扣 −{GUARD_TROUBLE_LOSS:.0f}。所以值多少钱全看「闹事从哪来」：')
+    print(f'  · **缺兵器房又雇了掌柜**（侠客嫌粗陋扭头就走）：闹事 {bare_off["trouble"][0]:.2f} 起/日，'
+          f'净额 {net(bare_off):.0f} → {net(bare_on):.0f}（{bare_gain:+.1f} 两/日）。'
+          f'这是第 10 天的数，里面有声誉累积出来的存量优势（前几天没这么多），'
+          f'但 {cfg["guardHireCost"]} 两雇金确实一天就回来了 —— 他唯一值钱的场景。')
+    print(f'  · **标签房配齐**（挂着 2 间兵器房）：闹事 {fit_off["trouble"][0]:.2f} 起/日，'
+          f'净额 {net(fit_off):.0f} → {net(fit_on):.0f}（{net(fit_on) - net(fit_off):+.1f} 两/日）—— '
+          f'没有闹事可压，多付的 {cfg["guardDailyWage"]} 两工钱是**纯亏**'
+          f'（收入列那点差是抽样差异，不是「他不干活也会掉收入」）。')
+    print(f'  · 另一个边界：**没雇掌柜**时客人将就着住下、根本不走，闹事为 0，雇护院同样是纯支出。')
+    print(f'  · 所以正确玩法其实是**去补一件兵器架**（25 两一次买断），而不是雇他去兜底 —— '
+          f'这让护院在 demo 里更像「破局的止血贴」。定价按「正好需要他」那一档定 '
+          f'{cfg["guardHireCost"]}/{cfg["guardDailyWage"]}（雇金/日薪），五个岗位里最便宜、钱紧时第一个走；'
+          f'真正的价值载体是踢馆（v0.6 第 17 周）。')
+    print()
+
+
+def print_faction_section(rounds, events, rules, days):
+    neutral = rounds[0]
+    base_net = neutral["days"][-1]["net"]
+    print()
+    print(f"## 势力模式（第 14 周：讨好一派 vs 四面中立，{days} 天局）")
+    print()
+    print("固定布局：8 间标签房（2 静修 + 2 兵器 + 2 雅室 + 2 通衢）+ 掌柜在岗 + 全套餐饮；"
+          "不买家具不扩建。")
+    print(f"抽客按好感加权（敌对 0 / 冷淡 0.5 / 中立 1 / 友善与敬重 1.5），接待每位该势力客人 +1"
+          f"（每势力每天封顶 +3）；开门 {rules['trigger'] * 100:.0f}% 概率来一件江湖事，"
+          f"共 {len(events)} 条、同一条至少隔 {rules['cooldown']} 天。")
+    print("基线菜单：白粥 / 清炒时蔬 / 阳春面；某势力摸到敬重后**第二天**把它的独家菜加进菜单（上限 5 道）。")
+    print()
+    print(f"江湖事密度（{days} 天）：一局平均演 {neutral['eventTotal']:.1f} 次、"
+          f"其中重复 {neutral['repeatShare'] * 100:.0f}%、见到 {neutral['distinctMean']:.1f}/{len(events)} 条。")
+    print()
+    print("| 打法 | 第 {0} 天净/日 | {0} 天日均 | 比中立 | 客均房费倍率 | 旅人占比 | 敌对势力 | 独家菜卖出/日 |".format(days))
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    for r in rounds:
+        d = r["days"][-1]
+        dish = r["targetDish"]
+        sold = (d["dishCounts"].get(dish, 0) / r["trials"]) if dish else 0.0
+        delta = d["net"] - base_net
+        delta_text = "—" if r is neutral else f"{delta:+.0f} 两"
+        print(f'| {r["label"]} | {d["net"]:.0f} 两 | {r["cumNet"] / len(r["days"]):.0f} 两 | {delta_text} | '
+              f'{d["guestMult"]:.2f} | {d["travelerShare"] * 100:.0f}% | {d["hostile"]:.1f} | {sold:.1f} 道 |')
+    print()
+    print("第 {0} 天四势力好感与档位：".format(days))
+    print()
+    print("| 打法 | 正派 | 邪派 | 朝廷 | 商帮 | 全程最低 | 独家菜解锁 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    for r in rounds:
+        d = r["days"][-1]
+        cells = [f'{d["favors"][f]:+.0f} {FAVOR_TIER_NAME[favor_tier_of(d["favors"][f])]}'
+                 for f in FAVOR_FACTIONS]
+        low = min(r["minFavor"].values())
+        cells.append(f"{low:+.0f} {FAVOR_TIER_NAME[favor_tier_of(low)]}")
+        unlock = r["unlock"].get(r["mode"]) if r["mode"] != NEUTRAL_MODE else None
+        if unlock and unlock["mean"] is not None:
+            unlock_text = f'第 {unlock["mean"]:.1f} 天 / {unlock["rate"] * 100:.0f}% 的局解锁'
+        else:
+            unlock_text = "—"
+        print(f'| {r["label"]} | ' + " | ".join(cells) + f" | {unlock_text} |")
+    print()
+    print("江湖事怎么回（各行是出现最多的那一项）：")
+    print()
+    print("| 事件 | " + " | ".join(r["label"] for r in rounds) + " |")
+    print("| :-- | " + " | ".join(":--" for _ in rounds) + " |")
+    for ev in events:
+        cells = []
+        for r in rounds:
+            opts = r["choices"].get(ev["title"], {})
+            if not opts:
+                cells.append("（没演到）")
+                continue
+            label, count = max(opts.items(), key=lambda kv: kv[1])
+            total = sum(opts.values())
+            cells.append(label if count / total > 0.98 else f"{label} {count / total * 100:.0f}%")
+        print(f'| {ev["title"]} | ' + " | ".join(cells) + " |")
 
 def print_round(r):
     print()
@@ -912,11 +2016,24 @@ def main():
           f"肉与酒不自动到货 —— 卖贵菜就得自己买。")
     print()
     print("菜谱（从 RecipeCatalog.cs 解析）：")
+    home_profits, excl_profits = [], []
     for r in recipes_list:
         ing = " + ".join(f"{ING_NAME[t]}×{c}" for t, c in zip(r["types"], r["counts"]))
         cost = sum(ING_PRICE[t] * c for t, c in zip(r["types"], r["counts"]))
-        print(f'  - {r["name"]}（{r["id"]}）{r["price"]} 两 / {ing} / 料钱 {cost} 两 / 毛利 {r["price"] - cost} 两'
-              f' / 出菜 {r["cook"]:.0f}s / {"家常" if r["crowd"] == 0 else FACTION_NAME[r["crowd"]] + "偏爱"}')
+        profit = r["price"] - cost
+        crowd = "家常" if r["crowd"] == 0 else FACTION_NAME[r["crowd"]] + "偏爱"
+        if r["unlock_favor"] > 0:
+            excl_profits.append(profit)
+            tail = f' / 需{FACTION_NAME[r["unlock_faction"]]}好感 +{r["unlock_favor"]}（独家）'
+        else:
+            home_profits.append(profit)
+            tail = ""
+        print(f'  - {r["name"]}（{r["id"]}）{r["price"]} 两 / {ing} / 料钱 {cost} 两 / 毛利 {profit} 两'
+              f' / 出菜 {r["cook"]:.0f}s / {crowd}{tail}')
+    print()
+    print(f'家常菜 {len(home_profits)} 道、毛利 {min(home_profits)}–{max(home_profits)} 两；'
+          f'势力独家菜 {len(excl_profits)} 道、毛利 {min(excl_profits)}–{max(excl_profits)} 两。')
+    print("下面的打法只用家常菜 —— 模拟基线是「四面中立」，独家菜要好感摸到敬重才解锁，前 3 天不可能。")
     print()
 
     menu_plans = [
@@ -969,7 +2086,8 @@ def main():
     print()
     print(f"固定布局：8 间房、无餐饮家具（只看房费）。标签房溢价 {cfg['roomTagFeeBonus']} 两/位，"
           f"匹配满意度 +{cfg['roomTagMatchGain']:.0f}，不匹配 −{cfg['roomTagMismatchPenalty']:.0f}。")
-    print("客人愿望：普通旅人 通衢、文人 静修、侠客 兵器、商贾 雅室（四类等概率）。")
+    print("客人愿望：普通旅人 通衢、官差 通衢、文人 静修、侠客 兵器、商贾 雅室"
+          "（五类等概率；通衢占 2/5 —— 官差是第 14 周补的朝廷客型）。")
     print()
     print("| 房间配置 | 掌柜 | 入住/日 | 流失/日 | 标签溢价/日 | 房费/日 | 满意度 | 主要流失原因 |")
     print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
@@ -1002,6 +2120,38 @@ def main():
           f'顺序错了（先雇人后摆房）当天就开始亏。')
     print()
 
+    # ── 势力模式（第 14 周）──────────────────────────────
+    faction_events = load_faction_events()
+    faction_rules = load_event_rules()
+    # 调参口子：SIM_EVENT_TRIGGER=0.7 python Tools/playtest_sim.py 200 —— 只覆盖触发率，不动 C#
+    if os.environ.get("SIM_EVENT_TRIGGER"):
+        faction_rules["trigger"] = float(os.environ["SIM_EVENT_TRIGGER"])
+    faction_days = 15
+    base_menu = ["Congee", "Greens", "Noodle"]
+    faction_plans = [
+        ("四面中立", NEUTRAL_MODE, None),
+        ("押正派（素斋）", 1, {ING_VEG: 14}),
+        ("押邪派（炭火烤肉）", 2, {ING_MEAT: 9}),
+        ("押朝廷（一品锅）", 3, {ING_MEAT: 8, ING_VEG: 12}),
+        ("押商帮（八宝鸭）", 4, {ING_MEAT: 8, ING_WINE: 8}),
+        # 压力测试：专压一派（不图赚钱，只验「冷淡 / 敌对」到底走不走得到）
+        ("打压朝廷（专压）", f"{CRUSH_PREFIX}3", None),
+        ("打压正派（专压）", f"{CRUSH_PREFIX}1", None),
+    ]
+    faction_rounds = []
+    for label, mode, buy in faction_plans:
+        faction_rounds.append(
+            simulate_faction_round(label, mode, faction_days, menu_layout, tagged, cfg, guests,
+                                   trials, recipes, base_menu, faction_events, faction_rules,
+                                   daily_buy=buy)
+        )
+    print_faction_section(faction_rounds, faction_events, faction_rules, faction_days)
+
+    # ── 餐饮与人力（第 15 周）—— 放在势力之后，按周次排序 ──
+    dining = simulate_dining_staff_section(cfg, guests, furniture, recipes, trials,
+                                           menu_layout, tagged, plain8)
+    print_dining_staff_section(dining, cfg)
+
     print("## 结论")
     print()
     d1 = r1["days"][0]
@@ -1012,9 +2162,10 @@ def main():
           f' → 补齐家具第 3 天 {d3["served"][0]:.1f}、第 4 天 {d4["served"][0]:.1f} 人/日。'
           f'三段差异显著，布置确实决定结果。')
 
-    rate_cap = r4["days"][3]["income"][0]   # 家具买齐那天的实测日收入（比理论值保守）
+    # 第 15 周起工钱进了模型，回本要用净收入算（毛收入会把「养人的钱」算成收益）
+    rate_cap = r4["days"][3]["income"][0] - r4["days"][3]["wage"][0]
     print(f'- 信号 B（稀缺）：满配（{bed_count} 床 + 全套）总价 {full_price} 两，'
-          f'实测满配日收入约 {rate_cap:.0f} 两 → 回本 {full_price / max(1.0, rate_cap):.2f} 天；'
+          f'实测满配日净收入约 {rate_cap:.0f} 两（已扣 10 两工钱）→ 回本 {full_price / max(1.0, rate_cap):.2f} 天；'
           f'起始 150 两只够 {r3a["days"][0]["furniture"][0]:.0f} 件，第 3 天余额 '
           f'{r3a["days"][2]["silverEnd"][0]:.0f} 两，第 4 天才补齐 —— 前三天一直在"想买买不起"。')
 
@@ -1064,18 +2215,56 @@ def main():
           f' → B 加一道红烧肉 {menu_net[b_label]:+.0f} → C 五道 {menu_net[c_label]:+.0f}'
           f' → D 全贵菜 {menu_net[d_label]:+.0f}；E 只上贵菜又不补货只剩 {menu_net[e_label]:+.0f}'
           f'（缺料 {menu_sold[e_label]:.1f} 次/日）。')
-    print(f'  边际收益最高的是「多加一道中档菜」；再往上涨的是收入不是净利 —— 六道菜的毛利都在 8–10 两，'
-          f'贵菜多出来的料钱刚好把溢价吃平。想让「卖贵菜」真有回报，得抬 RecipeCatalog 里的溢价（当前 0–2 两）。')
+    print(f'  净餐饮 A 与 B 打平（差在噪声内），加菜只是把点单权重分散出去；'
+          f'六道家常菜毛利都在 8–10 两，贵菜多出来的料钱刚好把溢价吃平。')
+    print(f'  想让「卖贵菜」真有回报，得抬 RecipeCatalog 里的溢价 —— 现在这是唯一一条'
+          f'「加菜不涨净利」的来源。')
 
-    # 客房标签：掌柜的净账
+    # 客房标签：掌柜的净账（这里只看房费 + 溢价；含餐饮与工钱的完整账见「餐饮与人力」一节）
     tag_yes_total = tagged_yes["roomIncome"][0] + tagged_yes["tagPremium"][0]
     tag_no_total = tagged_no["roomIncome"][0]
     print(f'- 客房标签（第 12 周）：全通铺雇掌柜是净亏（入住 {plain_no["served"][0]:.1f} → '
           f'{plain_yes["served"][0]:.1f}，溢价 0，满意度 {plain_no["satisfaction"][0]:.0f} → '
-          f'{plain_yes["satisfaction"][0]:.0f}）；摆对 6 间标签房后雇掌柜总收入 '
-          f'{tag_yes_total:.0f} 两/日 vs 不雇 {tag_no_total:.0f} 两/日，净 +{tag_yes_total - tag_no_total:.0f}。')
+          f'{plain_yes["satisfaction"][0]:.0f}）；摆对 6 间标签房后雇掌柜房费+溢价 '
+          f'{tag_yes_total:.0f} 两/日 vs 不雇 {tag_no_total:.0f} 两/日，净 +{tag_yes_total - tag_no_total:.0f}'
+          f'（**只算房费**，含餐饮与工钱后是另一笔账，见上一节）。')
     print(f'  账是「少接 {tagged_no["served"][0] - tagged_yes["served"][0]:.1f} 位，换每位多 {cfg["roomTagFeeBonus"]} 两」。'
           f'客人越挑剔（愿望着多）这笔账越划算 —— 全通铺时它反过来是纯亏。')
+
+    # 势力模式：押一派的边际，以及两个负向档位到底走不走得到
+    neutral_round = faction_rounds[0]
+    neutral_final = neutral_round["days"][-1]
+    allin = [r for r in faction_rounds if r["mode"] != NEUTRAL_MODE
+             and not str(r["mode"]).startswith(CRUSH_PREFIX)]
+    crush = [r for r in faction_rounds if str(r["mode"]).startswith(CRUSH_PREFIX)]
+    best = max(allin, key=lambda r: r["days"][-1]["net"])
+    worst = min(allin, key=lambda r: r["days"][-1]["net"])
+    deltas = [r["days"][-1]["net"] - neutral_final["net"] for r in allin]
+    unlock_means = [r["unlock"][r["mode"]]["mean"] for r in allin
+                    if r["unlock"][r["mode"]]["mean"] is not None]
+    lowest_favor = min(r["minFavor"][f] for r in faction_rounds for f in FAVOR_FACTIONS)
+    crush_low = min((min(r["minFavor"].values()) for r in crush), default=0.0)
+    crush_end = min((r["days"][-1]["favors"][f] for r in crush for f in FAVOR_FACTIONS), default=0.0)
+    print(f'- 势力（第 14 周）：15 天局「四面中立」净 {neutral_final["net"]:.0f} 两/日；押一派最好的是'
+          f'「{best["label"]}」{best["days"][-1]["net"]:.0f} 两/日（{best["days"][-1]["net"] - neutral_final["net"]:+.0f}），'
+          f'最差「{worst["label"]}」{worst["days"][-1]["net"]:.0f}（{worst["days"][-1]["net"] - neutral_final["net"]:+.0f}）。')
+    print(f'  押一派在 15 天里多赚 {min(deltas):+.0f} ~ {max(deltas):+.0f} 两/日'
+          f'（{min(deltas) / neutral_final["net"] * 100:+.0f}% ~ {max(deltas) / neutral_final["net"] * 100:+.0f}%），'
+          f'独家菜第 {min(unlock_means):.1f}~{max(unlock_means):.1f} 天解锁、每天卖 1 道上下；'
+          f'钱还是薄，玩家站队的动机来自「解锁内容」而不是「多赚」。')
+    print(f'  事件密度：一局平均演 {neutral_round["eventTotal"]:.1f} 次（重复 {neutral_round["repeatShare"] * 100:.0f}%）、'
+          f'见到 {neutral_round["distinctMean"]:.1f}/{len(faction_events)} 条。改「可重复」之前一局只演 4–5 次、'
+          f'四条内容演完就没了，押一派的回报直接被事件次数卡死；现在八条轮着来，独家菜能提前 2–3 天解锁。')
+    if crush_low <= FAVOR_HOSTILE_AT:
+        tail = f'「敌对 ≤{FAVOR_HOSTILE_AT}」这一档在 15 天里也压得到了（最低 {crush_low:.0f}），负向两条分支都活着。'
+    elif crush_low <= FAVOR_COLD_AT:
+        tail = (f'「冷淡 ≤{FAVOR_COLD_AT}」活了，但「敌对 ≤{FAVOR_HOSTILE_AT}」还是差一口气 —— '
+                f'要走到敌对，得靠一条单边狠选项，或者把一局拉长到 20 天以上。')
+    else:
+        tail = (f'连「冷淡 ≤{FAVOR_COLD_AT}」都还没压到（最低 {crush_low:.0f}），'
+                f'负向两条分支仍然等于没上线。')
+    print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
+          f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
 
 
 if __name__ == "__main__":

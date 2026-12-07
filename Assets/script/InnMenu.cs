@@ -24,9 +24,28 @@ public class InnMenu
 
     private readonly List<string> served = new List<string>();
 
+    /// <summary>
+    /// 解锁判定（第 14 周）：由 <see cref="InnDirector"/> 注入「查势力好感」的委托。
+    /// 为 null 时全部视为已解锁 —— 自检要能不搭好感单独测菜单边界。
+    /// 放在委托里而不是直接引用 InnFavor，是为了这一层仍保持纯 C#、能被离线断言。
+    /// </summary>
+    private Func<Recipe, bool> unlockCheck;
+
     public InnMenu()
     {
         ResetToDefault();
+    }
+
+    /// <summary>接上解锁判定。断言里可以传固定函数，跑起来由导演传「好感够不够」。</summary>
+    public void SetUnlockCheck(Func<Recipe, bool> check)
+    {
+        unlockCheck = check;
+    }
+
+    /// <summary>这道菜现在能不能上架（独家菜要好感到敬重）。</summary>
+    public bool IsUnlocked(Recipe recipe)
+    {
+        return recipe != null && (unlockCheck == null || unlockCheck(recipe));
     }
 
     public IReadOnlyList<string> ServedIds => served;
@@ -85,8 +104,15 @@ public class InnMenu
             return false;
         }
 
+        Recipe recipe = RecipeCatalog.ById(id);
+        if (!IsUnlocked(recipe))
+        {
+            message = $"{recipe.name}还没解锁（{recipe.UnlockHint()}）";
+            return false;
+        }
+
         served.Add(id);
-        message = $"已上架 {RecipeCatalog.ById(id).name}";
+        message = $"已上架 {recipe.name}";
         return true;
     }
 
@@ -98,7 +124,9 @@ public class InnMenu
     {
         for (int i = served.Count - 1; i >= 0; i--)
         {
-            if (RecipeCatalog.ById(served[i]) == null || served.IndexOf(served[i]) != i)
+            Recipe recipe = RecipeCatalog.ById(served[i]);
+            // 好感掉回中立时，已经在菜单里的独家菜也要摘掉 —— 留着它只会「上架却没人点」
+            if (recipe == null || served.IndexOf(served[i]) != i || !IsUnlocked(recipe))
             {
                 served.RemoveAt(i);
             }
@@ -109,11 +137,11 @@ public class InnMenu
             served.RemoveRange(MaxServed, served.Count - MaxServed);
         }
 
-        // 补足到下限：按目录顺序挑还没在售的
+        // 补足到下限：按目录顺序挑还没在售的（目录里家常菜在前，补出来的一定是家常菜）
         for (int i = 0; i < RecipeCatalog.Count && served.Count < MinServed; i++)
         {
             Recipe recipe = RecipeCatalog.At(i);
-            if (recipe != null && !served.Contains(recipe.id))
+            if (recipe != null && !served.Contains(recipe.id) && IsUnlocked(recipe))
             {
                 served.Add(recipe.id);
             }
@@ -137,7 +165,7 @@ public class InnMenu
         for (int i = 0; i < served.Count; i++)
         {
             Recipe recipe = RecipeCatalog.ById(served[i]);
-            if (recipe == null || !canCook(recipe))
+            if (recipe == null || !IsUnlocked(recipe) || !canCook(recipe))
             {
                 continue;
             }
@@ -154,7 +182,7 @@ public class InnMenu
         for (int i = 0; i < served.Count; i++)
         {
             Recipe recipe = RecipeCatalog.ById(served[i]);
-            if (recipe == null || !canCook(recipe))
+            if (recipe == null || !IsUnlocked(recipe) || !canCook(recipe))
             {
                 continue;
             }

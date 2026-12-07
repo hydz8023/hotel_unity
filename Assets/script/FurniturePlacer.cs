@@ -682,6 +682,8 @@ public class FurniturePlacer : MonoBehaviour
         {
             layout.rooms = InnRoomBook.Export(director.RebuildRooms());
             layout.innRank = director.RankLevel;   // 等级随布局落盘（第 13 周）
+            director.ExportFavorTo(layout);        // 四势力好感 + 已演过的事件（第 14 周）
+            director.ExportSkillsTo(layout);       // 武功词条等级（第 15 周）
         }
 
         LayoutSaver.SaveLayout(layout);
@@ -755,6 +757,10 @@ public class FurniturePlacer : MonoBehaviour
         {
             // 等级（第 13 周）：旧档没有该字段 → 0，SetRankFromSave 会钳到 1 级
             director.SetRankFromSave(layout.innRank);
+            // 好感与已触发事件（第 14 周）：旧档没有这些字段 → 四面中立、一件没演过
+            director.SetFavorFromSave(layout);
+            // 武功词条（第 15 周）：旧档没有这两个字段 → 都还没教过
+            director.SetSkillsFromSave(layout);
             director.InvalidateSnapshot();
         }
 

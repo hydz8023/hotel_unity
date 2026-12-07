@@ -2,14 +2,15 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 账房面板（第 13 周，Y 键）。上半是**客栈等级**，下半是**钱庄**。
+/// 账房面板（第 13 周，Y 键）。三段：**客栈等级** / **钱庄** / **江湖关系**（第 14 周加）。
 ///
-/// 为什么把两件事放一个面板：它们回答的是同一个问题 ——「我现在的钱该往哪放」。
-/// 升级要钱、借钱能升级、升级能借更多，拆成两个面板玩家就得来回按两个键对账。
+/// 为什么把三件事放一个面板：它们回答的是同一个问题 ——「我现在的处境如何、钱该往哪放」。
+/// 升级要钱、借钱能升级、升级能借更多；而四势力的态度决定来的客人是哪一路，
+/// 反过来影响该不该扩建客房、上哪道菜。拆成几个面板玩家就得来回按几个键对账。
 ///
-/// **整个面板是代码搭的**（没有预制体），和 MenuPanel / RoomPanel 同一套路。
+/// **整个面板是代码搭的**（没有预制体），和 MenuPanel / RoomPanel / FactionEventPanel 同一套路。
 /// 面板只调 InnDirector 的 TryUpgradeRank / TryBorrow / TryRepay 三个入口，
-/// 自己不判门槛、不碰钱包 —— 判定逻辑必须只有一份。
+/// 读好感也只读 `director.Favor` —— 自己不判门槛、不碰钱包、不算档位。
 /// </summary>
 public class LedgerPanel : UIPanelBase
 {
@@ -19,8 +20,23 @@ public class LedgerPanel : UIPanelBase
     private static readonly Color BodyColor = new Color(0.84f, 0.86f, 0.9f);
     private static readonly Color HintColor = new Color(0.6f, 0.63f, 0.68f);
 
+    private static readonly Color BarBackColor = new Color(0.19f, 0.20f, 0.23f, 1f);
+    private static readonly Color BarMidColor = new Color(0.42f, 0.43f, 0.47f, 1f);
+
     private const float WindowWidth = 780f;
-    private const float WindowHeight = 620f;
+    private const float WindowHeight = 840f;
+
+    // 好感条：一行 36 高，条本身 12 高、垂直居中
+    private const float FavorRowHeight = 36f;
+    private const float FavorBarHeight = 12f;
+
+    /// <summary>好感一行的控件组（四个势力各一份，搭一次、刷新只改内容与条长）。</summary>
+    private sealed class FavorRow
+    {
+        public Text relationText;
+        public Image fill;
+        public Text valueText;
+    }
 
     private Text rankTitleText;
     private Text rankBonusText;
@@ -32,6 +48,9 @@ public class LedgerPanel : UIPanelBase
     private Text bankLineText;
     private Text bankHintText;
     private Text loanLabel;
+
+    // 江湖关系：按 InnFavor.Factions 的顺序（正 / 邪 / 朝廷 / 商帮）固定四行
+    private FavorRow[] favorRows;
 
     private bool built;
 
@@ -145,6 +164,30 @@ public class LedgerPanel : UIPanelBase
         Place(loanLabel.rectTransform, new Vector2(0.62f, 1f), new Vector2(1f, 1f),
             new Vector2(0f, -428f), new Vector2(-28f, -382f));
 
+        // ── 第三段：江湖关系（第 14 周）──
+        Text favorSection = CreateText(window, "FavorSection", "江湖关系", TextAnchor.MiddleLeft, 19);
+        favorSection.color = SectionColor;
+        Place(favorSection.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(28f, -536f), new Vector2(-28f, -504f));
+
+        favorRows = new FavorRow[InnFavor.Factions.Length];
+        float rowTop = 546f;
+        for (int i = 0; i < InnFavor.Factions.Length; i++)
+        {
+            favorRows[i] = BuildFavorRow(window, InnFavor.Factions[i], rowTop);
+            rowTop += FavorRowHeight;
+        }
+
+        Text favorHintText = CreateText(window, "FavorHint",
+            "每接待该势力一位客人 +1（每家每天最多 +3）；敌对（≤ −35）该势力客人就不来了。\n" +
+            "摸到「敬重 +35」解锁该势力独家菜（标 ★）：正派素斋 / 邪派炭火烤肉 / 朝廷一品锅 / 商帮八宝鸭。",
+            TextAnchor.UpperLeft, 15);
+        favorHintText.color = HintColor;
+
+        // 两行 15 号字约 44 高；行四底部在 −690，留 6 空
+        Place(favorHintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(28f, -748f), new Vector2(-28f, -696f));
+
         Button closeButton = CreateButton(window, "CloseButton", "合上账本", new Color(0.34f, 0.28f, 0.22f));
         Place(closeButton.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f),
             new Vector2(-208f, 20f), new Vector2(-28f, 68f));
@@ -226,6 +269,126 @@ public class LedgerPanel : UIPanelBase
             ? $"借 {Mathf.Min(step, bank.Available(limit))} 两"
             : "额度已满");
         SetButtonLabel("RepayButton", bank.HasDebt ? $"还 {Mathf.Min(step, bank.Principal)} 两" : "无债可还");
+
+        RefreshFavor(director);
+    }
+
+    /// <summary>
+    /// 江湖关系四行：值、档位、口味称谓、条长。
+    /// 档位与权重全部问 <see cref="InnFavor"/>，面板不自己写阈值 —— 否则改阈值就得改两处。
+    /// </summary>
+    private void RefreshFavor(InnDirector director)
+    {
+        InnFavor favor = director != null ? director.Favor : null;
+        if (favor == null || favorRows == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < favorRows.Length; i++)
+        {
+            GuestFaction faction = InnFavor.Factions[i];
+            int value = favor.Get(faction);
+            FavorTier tier = InnFavor.TierOf(value);
+            Color tierColor = FavorColor(tier);
+            string hex = ColorUtility.ToHtmlStringRGB(tierColor);
+            string sign = value > 0 ? "+" + value : value.ToString();
+
+            // 口味称谓只是展示，真正的判定在 InnFavor.TierOf
+            favorRows[i].relationText.text =
+                $"<color=#{hex}>{InnFavor.TierName(tier)}</color>" +
+                $"<color=#6E6E74> · </color>" +
+                $"<color=#9A9A9A>{InnFavor.StandingText(faction, tier)}</color>";
+
+            // ★ = 该势力独家菜已解锁（敬重）。玩家看到星就知道「该去菜单上那道菜了」
+            favorRows[i].valueText.text = tier == FavorTier.Respected ? sign + "　★" : sign;
+            favorRows[i].valueText.color = tierColor;
+
+            SetFavorBar(favorRows[i].fill, value, tierColor);
+        }
+    }
+
+    /// <summary>条从中点向两侧长：正数往右，负数往左。整条 = ±50，中点 = 0。</summary>
+    private static void SetFavorBar(Image fill, int value, Color color)
+    {
+        if (fill == null)
+        {
+            return;
+        }
+
+        float ratio = Mathf.Clamp01(Mathf.Abs(value) / (float)InnFavor.Max);
+        RectTransform rect = fill.rectTransform;
+
+        if (value >= 0)
+        {
+            rect.anchorMin = new Vector2(0.5f, 0f);
+            rect.anchorMax = new Vector2(0.5f + 0.5f * ratio, 1f);
+        }
+        else
+        {
+            rect.anchorMin = new Vector2(0.5f - 0.5f * ratio, 0f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+        }
+
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        fill.color = color;
+    }
+
+    private static Color FavorColor(FavorTier tier)
+    {
+        switch (tier)
+        {
+            case FavorTier.Hostile: return new Color(0.88f, 0.40f, 0.36f);
+            case FavorTier.Cold: return new Color(0.80f, 0.60f, 0.36f);
+            case FavorTier.Friendly: return new Color(0.46f, 0.80f, 0.68f);
+            case FavorTier.Respected: return new Color(0.98f, 0.82f, 0.42f);
+            default: return new Color(0.66f, 0.69f, 0.74f);
+        }
+    }
+
+    /// <summary>搭一行：势力名 / 档位·口味 / 条 / 数值。</summary>
+    private static FavorRow BuildFavorRow(RectTransform window, GuestFaction faction, float rowTop)
+    {
+        FavorRow row = new FavorRow();
+        float bottom = -(rowTop - FavorRowHeight);
+
+        Text name = CreateText(window, "FavorName_" + faction,
+            GuestFactionInfo.DisplayName(faction), TextAnchor.MiddleLeft, 18);
+
+        float r, g, b;
+        GuestFactionInfo.ColorOf(faction, out r, out g, out b);
+        name.color = new Color(r, g, b);
+        Place(name.rectTransform, new Vector2(0f, 1f), new Vector2(0.16f, 1f),
+            new Vector2(28f, -rowTop), new Vector2(0f, bottom));
+
+        row.relationText = CreateText(window, "FavorRelation_" + faction, string.Empty,
+            TextAnchor.MiddleLeft, 16);
+        row.relationText.supportRichText = true;
+        Place(row.relationText.rectTransform, new Vector2(0.16f, 1f), new Vector2(0.47f, 1f),
+            new Vector2(0f, -rowTop), new Vector2(0f, bottom));
+
+        // 条：背景 + 填充 + 中线（中线后建，才盖在填充上面）
+        Image bar = CreateImage(window, "FavorBar_" + faction, BarBackColor);
+        float barCenter = rowTop - FavorRowHeight * 0.5f;
+        Place(bar.rectTransform, new Vector2(0.48f, 1f), new Vector2(0.82f, 1f),
+            new Vector2(0f, -(barCenter + FavorBarHeight * 0.5f)),
+            new Vector2(0f, -(barCenter - FavorBarHeight * 0.5f)));
+
+        row.fill = CreateImage(bar.transform, "Fill", BodyColor);
+        Place(row.fill.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f),
+            Vector2.zero, Vector2.zero);
+
+        Image mid = CreateImage(bar.transform, "Mid", BarMidColor);
+        Place(mid.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 1f),
+            new Vector2(-1f, 0f), new Vector2(1f, 0f));
+
+        row.valueText = CreateText(window, "FavorValue_" + faction, string.Empty,
+            TextAnchor.MiddleRight, 17);
+        Place(row.valueText.rectTransform, new Vector2(0.84f, 1f), new Vector2(1f, 1f),
+            new Vector2(0f, -rowTop), new Vector2(-28f, bottom));
+
+        return row;
     }
 
     private static int Step()

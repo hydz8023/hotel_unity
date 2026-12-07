@@ -88,7 +88,10 @@ public class InnSteward : MonoBehaviour
         initialized = true;
     }
 
-    /// <summary>雇/解雇（P 键与客房面板的按钮共用这一个入口，免得两处各写一遍提示）。</summary>
+    /// <summary>
+    /// 雇 / 解雇（P 键与客房面板的按钮共用这一个入口，免得两处各写一遍提示）。
+    /// 第 15 周：扣钱与「雇不起」的提示都在 <see cref="InnDirector.TryHire"/> 里。
+    /// </summary>
     public static void ToggleDuty()
     {
         if (Instance == null)
@@ -96,10 +99,32 @@ public class InnSteward : MonoBehaviour
             return;
         }
 
-        Instance.onDuty = !Instance.onDuty;
-        UIToast.Show(Instance.onDuty
-            ? "雇了掌柜：按房间标签精挑客人，标签房能收溢价"
-            : "解雇了掌柜：客人先到先住，住得不合心意会掉满意度", 4.5f);
+        InnDirector director = InnDirector.Instance;
+        if (director == null)
+        {
+            return;
+        }
+
+        if (Instance.onDuty)
+        {
+            director.Fire(InnStaffRole.Steward);
+            UIToast.Show("解雇了掌柜：客人先到先住，住得不合心意会掉满意度", 4.5f);
+            return;
+        }
+
+        if (director.TryHire(InnStaffRole.Steward))
+        {
+            UIToast.Show("雇了掌柜：按房间标签精挑客人，标签房能收溢价", 4.5f);
+        }
+    }
+
+    /// <summary>
+    /// 切在岗状态。**只由 InnDirector.SetStaffOnDuty 调用** ——
+    /// 第 15 周起雇人是要扣钱的，绕开导演直接改这里就会出现「人在岗但没扣钱」。
+    /// </summary>
+    public void SetOnDuty(bool value)
+    {
+        onDuty = value;
     }
 
     private static void ToggleRoomPanel()

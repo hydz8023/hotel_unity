@@ -55,7 +55,11 @@ public static class InnFlavorSelfTest
     // ── 台词 ────────────────────────────────────────────
     private static void CheckDialogue()
     {
-        string[] types = { InnDialogue.ScholarId, InnDialogue.SwordsmanId, InnDialogue.TravelerId };
+        string[] types =
+        {
+            InnDialogue.ScholarId, InnDialogue.SwordsmanId,
+            InnDialogue.TravelerId, InnDialogue.OfficialId
+        };
 
         for (int t = 0; t < types.Length; t++)
         {

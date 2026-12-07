@@ -20,6 +20,7 @@ public static class InnDialogue
     public const string ScholarId = "scholar";
     public const string SwordsmanId = "swordsman";
     public const string TravelerId = "traveler";
+    public const string OfficialId = "official";
 
     // 站定后先冒一句招呼，再切成需求判定：一上来就写「缺少屏风」太像调试输出
     private static readonly string[] ScholarGreetings =
@@ -41,6 +42,13 @@ public static class InnDialogue
         "还有铺位么？",
         "掌柜的，住一晚。",
         "走了三十里地，腿都直了。"
+    };
+
+    private static readonly string[] OfficialGreetings =
+    {
+        "奉旨出差，借宿一宿。",
+        "官差过境，可有干净屋子？",
+        "公文要写，寻个安静处。"
     };
 
     private static readonly string[] GenericGreetings =
@@ -74,6 +82,14 @@ public static class InnDialogue
         "天色不早了，总不能露宿。"
     };
 
+    private static readonly string[] OfficialComplaints =
+    {
+        "连间空房都腾不出，本官如何交差？",
+        "这地方，也配叫客栈？",
+        "住不得，我另寻驿站。",
+        "公差在身，总不能露宿街头。"
+    };
+
     private static readonly string[] GenericComplaints =
     {
         "这地方住不得。",
@@ -95,6 +111,11 @@ public static class InnDialogue
     private static readonly string[] TravelerBedFull =
     {
         "满客了？那我再往前赶赶。"
+    };
+
+    private static readonly string[] OfficialBedFull =
+    {
+        "满了？那便去驿站。"
     };
 
     private static readonly string[] GenericBedFull =
@@ -187,6 +208,7 @@ public static class InnDialogue
             case ScholarId: return ScholarGreetings;
             case SwordsmanId: return SwordsmanGreetings;
             case TravelerId: return TravelerGreetings;
+            case OfficialId: return OfficialGreetings;
             default: return GenericGreetings;
         }
     }
@@ -200,6 +222,7 @@ public static class InnDialogue
                 case ScholarId: return ScholarBedFull;
                 case SwordsmanId: return SwordsmanBedFull;
                 case TravelerId: return TravelerBedFull;
+                case OfficialId: return OfficialBedFull;
                 default: return GenericBedFull;
             }
         }
@@ -209,6 +232,7 @@ public static class InnDialogue
             case ScholarId: return ScholarComplaints;
             case SwordsmanId: return SwordsmanComplaints;
             case TravelerId: return TravelerComplaints;
+            case OfficialId: return OfficialComplaints;
             default: return GenericComplaints;
         }
     }

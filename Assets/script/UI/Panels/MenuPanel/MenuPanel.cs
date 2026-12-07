@@ -17,12 +17,20 @@ public class MenuPanel : UIPanelBase
     private static readonly Color WindowColor = new Color(0.11f, 0.11f, 0.13f, 0.98f);
     private static readonly Color RowOnColor = new Color(0.20f, 0.26f, 0.22f, 1f);
     private static readonly Color RowOffColor = new Color(0.17f, 0.17f, 0.19f, 1f);
+    private static readonly Color RowLockedColor = new Color(0.13f, 0.12f, 0.13f, 1f);
     private static readonly Color TextOnColor = new Color(0.98f, 0.93f, 0.76f);
     private static readonly Color TextOffColor = new Color(0.62f, 0.62f, 0.66f);
+    private static readonly Color TextLockedColor = new Color(0.44f, 0.40f, 0.38f);
 
     private const float WindowWidth = 820f;
     private const float WindowHeight = 620f;
     private const float RowHeight = 62f;
+    private const float RowGap = 6f;
+    private const float RowStep = RowHeight + RowGap;
+
+    /// <summary>菜谱区上沿（相对窗口顶）与下沿 —— 下沿要给底部按钮留出位置。</summary>
+    private const float ListTop = 132f;
+    private const float ListBottom = 540f;
 
     private RectTransform root;
     private Text titleText;
@@ -84,14 +92,50 @@ public class MenuPanel : UIPanelBase
             new Vector2(28f, -96f), new Vector2(-28f, -64f));
 
         hintText = CreateText(window, "Hint",
-            "点一行上架 / 下架（在售 3–5 道）· 客人只点有料又上架的菜 · 实收 = 基础价 + 餐位翻台 + 备料",
+            "点一行上架 / 下架（3–5 道）· ★ 独家菜要好感敬重才解锁 · 客人只点有料又上架的菜",
             TextAnchor.MiddleLeft, 15);
         hintText.color = new Color(0.6f, 0.63f, 0.68f);
         Place(hintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(28f, -122f), new Vector2(-28f, -96f));
 
-        // 菜谱行
-        float top = -132f;
+        // 菜谱区：10 道菜塞不进一屏（620 高的窗口里只有 408 可用），改成可滚动的列表。
+        // ScrollRect 挂在 RecipeList 上，真正裁剪的是 Viewport 的 RectMask2D。
+        GameObject listObj = new GameObject("RecipeList", typeof(RectTransform), typeof(ScrollRect));
+        listObj.layer = LayerMask.NameToLayer("UI");
+        listObj.transform.SetParent(window, false);
+
+        RectTransform listRect = listObj.GetComponent<RectTransform>();
+        Place(listRect, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(24f, -ListBottom), new Vector2(-24f, -ListTop));
+
+        // viewport 挂一张全透明 Image：ScrollRect 要有个能命中射线的 Graphic 才收得到滚轮与拖拽，
+        // 行与行之间 6px 的缝是空的，没有它那几处滚不动
+        Image viewportHit = CreateImage(listObj.transform, "Viewport", new Color(0f, 0f, 0f, 0f));
+        RectTransform viewportRect = viewportHit.rectTransform;
+        Stretch(viewportRect);
+        viewportHit.gameObject.AddComponent<RectMask2D>();
+
+        float contentHeight = RecipeCatalog.Count * RowStep;
+        GameObject contentObj = new GameObject("Content", typeof(RectTransform));
+        contentObj.layer = LayerMask.NameToLayer("UI");
+        contentObj.transform.SetParent(viewportRect, false);
+
+        RectTransform contentRect = contentObj.GetComponent<RectTransform>();
+        contentRect.anchorMin = new Vector2(0f, 1f);
+        contentRect.anchorMax = new Vector2(1f, 1f);
+        contentRect.pivot = new Vector2(0.5f, 1f);
+        contentRect.anchoredPosition = Vector2.zero;
+        contentRect.sizeDelta = new Vector2(0f, contentHeight);
+
+        ScrollRect scroll = listObj.GetComponent<ScrollRect>();
+        scroll.viewport = viewportRect;
+        scroll.content = contentRect;
+        scroll.horizontal = false;
+        scroll.vertical = true;
+        scroll.movementType = ScrollRect.MovementType.Clamped;
+        scroll.scrollSensitivity = 40f;
+
+        float top = 0f;
         for (int i = 0; i < RecipeCatalog.Count; i++)
         {
             Recipe recipe = RecipeCatalog.At(i);
@@ -103,11 +147,11 @@ public class MenuPanel : UIPanelBase
             GameObject row = new GameObject("Row_" + recipe.id,
                 typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             row.layer = LayerMask.NameToLayer("UI");
-            row.transform.SetParent(window, false);
+            row.transform.SetParent(contentObj.transform, false);
 
             RectTransform rect = row.GetComponent<RectTransform>();
             Place(rect, new Vector2(0f, 1f), new Vector2(1f, 1f),
-                new Vector2(24f, top - RowHeight), new Vector2(-24f, top));
+                new Vector2(0f, top - RowHeight), new Vector2(0f, top));
 
             Image bg = row.GetComponent<Image>();
             bg.color = RowOffColor;
@@ -125,7 +169,7 @@ public class MenuPanel : UIPanelBase
             rowRecipeIds.Add(recipe.id);
             rowTexts.Add(label);
             rowBackgrounds.Add(bg);
-            top -= RowHeight + 6f;
+            top -= RowStep;
         }
 
         // 底部：采买 + 关闭
@@ -176,20 +220,39 @@ public class MenuPanel : UIPanelBase
                 continue;
             }
 
-            bool served = menu.IsServed(recipe.id);
+            // 好感掉了以后菜单里可能还留着独家菜，这里按「现在解没解锁」算，和 Toggle / PickFor 同一口径
+            bool unlocked = menu.IsUnlocked(recipe);
+            bool served = unlocked && menu.IsServed(recipe.id);
             bool cookable = inventory.CanCook(recipe);
 
-            string state = !served
-                ? "<color=#8A8A90>停售</color>"
-                : cookable
-                    ? "<color=#F2D27A>在售</color>"
-                    : "<color=#E07A6A>在售·缺料</color>";
+            string state;
+            if (!unlocked)
+            {
+                state = "<color=#B08268>敬重解锁</color>";
+            }
+            else if (!served)
+            {
+                state = "<color=#8A8A90>停售</color>";
+            }
+            else
+            {
+                state = cookable ? "<color=#F2D27A>在售</color>" : "<color=#E07A6A>在售·缺料</color>";
+            }
+
+            // 独家菜：解锁前写门槛（需某势力敬重），解锁后写客群
+            string tag = !recipe.IsExclusive
+                ? recipe.CrowdHint
+                : unlocked
+                    ? recipe.CrowdHint + "·独家"
+                    : recipe.UnlockHint();
+
+            string dishName = recipe.IsExclusive ? recipe.name + "★" : recipe.name;
 
             rowTexts[i].text =
-                $"{recipe.name}　<size=16><color=#9AA39A>{recipe.DescribeIngredients()}</color></size>" +
-                $"　　基础 {recipe.price} 两　{recipe.cookSeconds:F0}s　{recipe.CrowdHint}　{state}";
-            rowTexts[i].color = served ? TextOnColor : TextOffColor;
-            rowBackgrounds[i].color = served ? RowOnColor : RowOffColor;
+                $"{dishName}　<size=16><color=#9AA39A>{recipe.DescribeIngredients()}</color></size>" +
+                $"　　基础 {recipe.price} 两　{recipe.cookSeconds:F0}s　{tag}　{state}";
+            rowTexts[i].color = !unlocked ? TextLockedColor : served ? TextOnColor : TextOffColor;
+            rowBackgrounds[i].color = !unlocked ? RowLockedColor : served ? RowOnColor : RowOffColor;
         }
 
         if (hintText != null)
@@ -197,7 +260,9 @@ public class MenuPanel : UIPanelBase
             string kitchen = director.CookOnDuty
                 ? "厨子在岗，菜会自己做"
                 : "没雇厨子：按 K 自己做菜";
-            hintText.text = $"在售 {menu.ServedCount}/{InnMenu.MaxServed} 道（至少 {InnMenu.MinServed} 道）· {kitchen} · 按 J 关闭";
+            hintText.text =
+                $"在售 {menu.ServedCount}/{InnMenu.MaxServed} 道（至少 {InnMenu.MinServed} 道）" +
+                $" · 滚轮翻页 · {kitchen} · 按 J 关闭";
         }
     }
 
