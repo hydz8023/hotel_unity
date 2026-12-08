@@ -72,7 +72,7 @@ public static class RumorCatalog
         new RumorEntry(
             "keys",
             "试手用的按键",
-            "F6 调快时辰，F8 重开一局，B 打开家具铺子，F3 立刻打烊。\nL 看委托，G 领委托赏的家具。都是给试玩用的，不必当真。"),
+            "F6 调快时辰，F8 重开一局，B 打开家具铺子，F3 立刻打烊。\nL 看委托（主线也在这），G 领委托赏的家具，I 看图鉴与成就。都是给试玩用的，不必当真。"),
 
         new RumorEntry(
             "beggar",

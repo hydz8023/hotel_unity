@@ -126,7 +126,8 @@ public static class InnProgressSelfTest
     {
         InnQuestLog log = new InnQuestLog(InnQuestCatalog.BuildAll());
         Check("初始没有已完成委托", log.CompletedCount, 0);
-        Check("委托总数 5", log.TotalCount, 5);
+        // 第 18 周：主线 8 + 支线 7 = 15（删掉了与主线第一章重复的「初来乍到」）
+        Check("委托总数 15", log.TotalCount, 15);
 
         // 普通接待 3 位 → 初来乍到完成，且只完成这一条
         List<InnQuest> done = null;
@@ -136,7 +137,7 @@ public static class InnProgressSelfTest
         }
 
         Check("接待 3 位后完成 1 条", log.CompletedCount, 1);
-        Check("完成的是初来乍到", done != null && done.Count == 1 && done[0].id == InnQuestCatalog.FirstServeId, true);
+        Check("完成的是主线「开门迎客」", done != null && done.Count == 1 && done[0].id == InnQuestCatalog.MainServeId, true);
 
         // 普通旅人不推进侠客/文人委托
         InnQuestState swordsman = log.Find(InnQuestCatalog.SwordsmanId);
@@ -172,24 +173,25 @@ public static class InnProgressSelfTest
         log.RegisterDay(0, InnQuestCatalog.ReputationTarget);
         Check("声誉达标完成口碑在外", log.Find(InnQuestCatalog.ReputationId).done, true);
 
-        Check("全部 5 条完成", log.CompletedCount, 5);
+        // 首条主线 + 4 条支线（侠客/文人/日盈利/声誉）；主线其余条目要等级与扩建，这里没喂
+        Check("已完成 5 条", log.CompletedCount, 5);
 
         // 完成后的进度不再超过目标（面板显示 3/3 而不是 4/3）
-        InnQuestState first = log.Find(InnQuestCatalog.FirstServeId);
+        InnQuestState first = log.Find(InnQuestCatalog.MainServeId);
         log.RegisterServe("traveler");
         Check("已完成委托进度封顶", first.progress, first.quest.target);
 
         // 重开
         log.Reset();
         Check("Reset 后没有完成项", log.CompletedCount, 0);
-        Check("Reset 后初来乍到进度归零", log.Find(InnQuestCatalog.FirstServeId).progress, 0);
+        Check("Reset 后开门迎客进度归零", log.Find(InnQuestCatalog.MainServeId).progress, 0);
     }
 
     // ── 委托表 ──────────────────────────────────────────
     private static void CheckCatalog()
     {
         List<InnQuest> quests = InnQuestCatalog.BuildAll();
-        Check("委托数在 3–5 条之间", quests.Count >= 3 && quests.Count <= 5, true);
+        Check("委托数 15 条", quests.Count, 15);
 
         HashSet<string> ids = new HashSet<string>();
         bool unique = true;
@@ -209,13 +211,22 @@ public static class InnProgressSelfTest
         Check("目标值都大于 0", targetsPositive, true);
         Check("每条都有奖励", rewardFilled, true);
 
-        InnQuest sample = quests[1];
-        Check("侠客委托带家具奖励", sample.GrantsFurniture, true);
-        Check("奖励文案含银两与家具", sample.RewardText.Contains("两") && sample.RewardText.Contains("×1"), true);
+        InnQuest sample = null;
+        InnQuest first = null;
+        for (int i = 0; i < quests.Count; i++)
+        {
+            if (quests[i].id == InnQuestCatalog.SwordsmanId) sample = quests[i];
+            if (quests[i].id == InnQuestCatalog.MainServeId) first = quests[i];
+        }
 
-        InnQuest first = quests[0];
-        Check("进度文案格式", first.ProgressText(2), "接待 3 位客人  2/3");
-        Check("进度超目标时截断", first.ProgressText(9), "接待 3 位客人  3/3");
+        Check("找得到侠客委托", sample != null, true);
+        Check("侠客委托带家具奖励", sample != null && sample.GrantsFurniture, true);
+        Check("奖励文案含银两与家具",
+            sample != null && sample.RewardText.Contains("两") && sample.RewardText.Contains("×1"), true);
+
+        Check("找得到主线首条", first != null, true);
+        Check("进度文案格式", first != null ? first.ProgressText(2) : null, "接待 3 位客人  2/3");
+        Check("进度超目标时截断", first != null ? first.ProgressText(9) : null, "接待 3 位客人  3/3");
     }
 
     private static void Check(string name, bool actual, bool expected)

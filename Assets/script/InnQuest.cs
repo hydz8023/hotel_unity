@@ -1,6 +1,6 @@
 using System.Text;
 
-/// <summary>委托目标类型（v0.3 只要这四种就够跑完「接待 3 位侠客」「日盈利达 X」这类）。</summary>
+/// <summary>委托目标类型。前四种是 v0.3 的，后四种是第 18 周做主线时补的。</summary>
 public enum InnQuestGoal
 {
     /// <summary>累计接待 N 位客人（不分势力）。</summary>
@@ -13,7 +13,19 @@ public enum InnQuestGoal
     DayProfit = 2,
 
     /// <summary>声誉达到 N。</summary>
-    Reputation = 3
+    Reputation = 3,
+
+    /// <summary>客栈等级达到 N（1 破店 / 2 小店 / 3 中级 / 4 名号）。</summary>
+    Rank = 4,
+
+    /// <summary>扩建次数达到 N。</summary>
+    ExpandCount = 5,
+
+    /// <summary>风闻已读条数达到 N（跨局累计，见 <see cref="RumorBook"/>）。</summary>
+    RumorRead = 6,
+
+    /// <summary>完成过指定事件（按事件 id 匹配，如 challenge）。</summary>
+    EventCleared = 7
 }
 
 /// <summary>
@@ -27,11 +39,22 @@ public class InnQuest
     public string description;    // 「接待 3 位客人」
     public InnQuestGoal goal;
     public string guestTypeId;    // 仅 ServeGuestType 使用
+    public string eventId;        // 仅 EventCleared 使用
     public int target;
     public int rewardSilver;
     public float rewardReputation;
     public string rewardFurnitureId;
     public string rewardFurnitureName;
+
+    /// <summary>0 = 支线；1–3 = 主线第 N 章。章目文案见 <see cref="InnStory"/>。</summary>
+    public int chapter;
+
+    /// <summary>前置委托 id：它没完成之前，这条锁着（面板写「未解锁」）。</summary>
+    public string requiresId;
+
+    public bool IsMain => chapter > 0;
+
+    public bool HasRequirement => !string.IsNullOrEmpty(requiresId);
 
     public bool GrantsFurniture => !string.IsNullOrEmpty(rewardFurnitureId);
 

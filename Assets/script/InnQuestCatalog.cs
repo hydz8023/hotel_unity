@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 
 /// <summary>
-/// 委托表：v0.3 的 5 条基础任务（TimeLine 第 7 周要求 3–5 个）。
+/// 委托表：v0.3 的 5 条基础支线 + 第 18 周的主线 8 条与「乞儿入行」链 3 条。
 /// 写作口径与风闻一致 —— 每条都对应一个**已经实现**的动作，奖励只给三种东西：银两 / 声誉 / 单件家具。
 ///
 /// 数值小心思：
@@ -9,6 +9,9 @@ using System.Collections.Generic;
 /// - 中间两条逼玩家往某个方向布置（屏风 / 兵器架），和尊需求标签呼应；
 /// - 最后一条盯长期线（单日盈利、声誉），把「多接客」和「口碑」接上。
 /// 银两总额刻意压在一日收入的一半左右：委托是奖励，不能把「钱稀缺」这件事抹平。
+///
+/// 第 18 周加主线时守住同一条：**主线不额外给钱**，它给的是「下一步该干什么」。
+/// 章末那条（升到 N 级）奖励略厚，是因为升级本身已经把玩家的钱掏空了。
 /// </summary>
 public static class InnQuestCatalog
 {
@@ -18,9 +21,8 @@ public static class InnQuestCatalog
     public const string ScreenName = "屏风";
     public const string WeaponRackId = "weapon_rack_01";
     public const string WeaponRackName = "兵器架";
-
-    /// <summary>累计接待 3 位客人。</summary>
-    public const string FirstServeId = "first_serve";
+    public const string DeluxeBedId = "bed_02";
+    public const string DeluxeBedName = "雕花床";
 
     /// <summary>累计接待 3 位侠客。</summary>
     public const string SwordsmanId = "swordsman_three";
@@ -34,26 +36,154 @@ public static class InnQuestCatalog
     /// <summary>声誉达到该值。</summary>
     public const string ReputationId = "reputation_60";
 
+    // ── 主线（第 18 周）：id 以 main_ 开头，chapter 标它是第几章 ──
+
+    /// <summary>第一章：接待 3 位客人。</summary>
+    public const string MainServeId = "main_serve";
+
+    /// <summary>第一章：升到小店（2 级）。</summary>
+    public const string MainRank2Id = "main_rank2";
+
+    /// <summary>第二章：声誉 70。</summary>
+    public const string MainReputationId = "main_reputation_70";
+
+    /// <summary>第二章：扩建 2 次。</summary>
+    public const string MainExpandId = "main_expand_2";
+
+    /// <summary>第二章：升到中级客栈（3 级）。</summary>
+    public const string MainRank3Id = "main_rank3";
+
+    /// <summary>第三章：声誉 85。</summary>
+    public const string MainFameId = "main_fame_85";
+
+    /// <summary>第三章：单日净利 120 两。</summary>
+    public const string MainProfitId = "main_profit_120";
+
+    /// <summary>第三章：升到名号客栈（4 级）。</summary>
+    public const string MainRank4Id = "main_rank4";
+
+    // ── 支线「乞儿入行」（第 18 周）：三步前置链，完整入职留 v1.0 ──
+
+    /// <summary>第一步：接待 3 位乞丐。</summary>
+    public const string BeggarFeedId = "beggar_feed";
+
+    /// <summary>第二步：读过 6 条风闻（先知道江湖上在传什么，才谈得上「打听」）。</summary>
+    public const string BeggarEarId = "beggar_ear";
+
+    /// <summary>第三步：踢馆赢一次。</summary>
+    public const string BeggarGuardId = "beggar_guard";
+
     /// <summary>单日盈利目标：前几天都在买家具，利润被支出压住，60 两约对应「第 4 天」的水位。</summary>
     public const int DayProfitTarget = 60;
 
     /// <summary>声誉目标：仿真里第 4 天中位数约 53，玩得好 4–5 天能到 60。</summary>
     public const int ReputationTarget = 60;
 
+    /// <summary>主线第三章的单日净利目标：仿真满配净额 136–192 两/日，120 是「摆得差不多」的水位。</summary>
+    public const int MainProfitTarget = 120;
+
+    /// <summary>主线第三章的声誉目标。</summary>
+    public const int MainFameTarget = 85;
+
     /// <summary>新建一份委托列表（每次开局都是新实例，进度不跨局）。</summary>
     public static List<InnQuest> BuildAll()
     {
         return new List<InnQuest>
         {
+            // ── 主线 第一章 ──
             new InnQuest
             {
-                id = FirstServeId,
-                title = "初来乍到",
+                id = MainServeId,
+                title = "开门迎客",
                 description = "接待 3 位客人",
                 goal = InnQuestGoal.ServeTotal,
                 target = 3,
-                rewardSilver = 20
+                rewardSilver = 20,
+                chapter = 1
             },
+            new InnQuest
+            {
+                id = MainRank2Id,
+                title = "挂起招牌",
+                description = "把客栈升到「小店」（2 级）",
+                goal = InnQuestGoal.Rank,
+                target = 2,
+                rewardSilver = 50,
+                rewardReputation = 2f,
+                chapter = 1
+            },
+
+            // ── 主线 第二章 ──
+            new InnQuest
+            {
+                id = MainReputationId,
+                title = "名声渐起",
+                description = "声誉达到 70",
+                goal = InnQuestGoal.Reputation,
+                target = 70,
+                rewardSilver = 30,
+                chapter = 2
+            },
+            new InnQuest
+            {
+                id = MainExpandId,
+                title = "添置厢房",
+                description = "扩建 2 次",
+                goal = InnQuestGoal.ExpandCount,
+                target = 2,
+                rewardSilver = 40,
+                rewardFurnitureId = BedId,
+                rewardFurnitureName = BedName,
+                chapter = 2
+            },
+            new InnQuest
+            {
+                id = MainRank3Id,
+                title = "中级客栈",
+                description = "把客栈升到「中级客栈」（3 级）",
+                goal = InnQuestGoal.Rank,
+                target = 3,
+                rewardSilver = 90,
+                rewardReputation = 3f,
+                chapter = 2
+            },
+
+            // ── 主线 第三章 ──
+            new InnQuest
+            {
+                id = MainFameId,
+                title = "镇上有名",
+                description = $"声誉达到 {MainFameTarget}",
+                goal = InnQuestGoal.Reputation,
+                target = MainFameTarget,
+                rewardSilver = 50,
+                chapter = 3
+            },
+            new InnQuest
+            {
+                id = MainProfitId,
+                title = "日进百两",
+                description = $"单日净利达 {MainProfitTarget} 两",
+                goal = InnQuestGoal.DayProfit,
+                target = MainProfitTarget,
+                rewardSilver = 60,
+                chapter = 3
+            },
+            new InnQuest
+            {
+                id = MainRank4Id,
+                title = "名号客栈",
+                description = "把客栈升到「名号客栈」（4 级）",
+                goal = InnQuestGoal.Rank,
+                target = 4,
+                rewardSilver = 120,
+                rewardReputation = 5f,
+                rewardFurnitureId = DeluxeBedId,
+                rewardFurnitureName = DeluxeBedName,
+                chapter = 3
+            },
+
+            // ── 支线（v0.3 原有 5 条，第 18 周删掉与主线重复的「初来乍到」，剩 4 条）──
             new InnQuest
             {
                 id = SwordsmanId,
@@ -98,6 +228,40 @@ public static class InnQuestCatalog
                 rewardSilver = 30,
                 rewardFurnitureId = BedId,
                 rewardFurnitureName = BedName
+            },
+
+            // ── 支线「乞儿入行」：三步前置链 ──
+            new InnQuest
+            {
+                id = BeggarFeedId,
+                title = "乞儿入行 · 赠衣赠食",
+                description = "接待 3 位乞丐",
+                goal = InnQuestGoal.ServeGuestType,
+                guestTypeId = "beggar",
+                target = 3,
+                rewardSilver = 15
+            },
+            new InnQuest
+            {
+                id = BeggarEarId,
+                title = "乞儿入行 · 打听虚实",
+                description = "读过 6 条风闻",
+                goal = InnQuestGoal.RumorRead,
+                target = 6,
+                rewardSilver = 20,
+                requiresId = BeggarFeedId
+            },
+            new InnQuest
+            {
+                id = BeggarGuardId,
+                title = "乞儿入行 · 击退混混",
+                description = "踢馆赢一次",
+                goal = InnQuestGoal.EventCleared,
+                eventId = "challenge",
+                target = 1,
+                rewardSilver = 30,
+                rewardReputation = 2f,
+                requiresId = BeggarEarId
             }
         };
     }

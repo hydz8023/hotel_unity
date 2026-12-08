@@ -68,6 +68,12 @@ public static class RumorBook
     public static int UnreadCount => CountUnread(Read);
 
     /// <summary>
+    /// 已读条数。委托「读过 6 条风闻」与成就「读完全部风闻」都读它 ——
+    /// 只数条数、不暴露 id 集合，免得调用方自己判「算不算读过」。
+    /// </summary>
+    public static int ReadCount => Read.Count;
+
+    /// <summary>
     /// 未读条数的纯函数版本：传入「已读 id 集合」，不碰 PlayerPrefs。
     /// 抽出来是为了自检能脱离存档验算法（自检不该改玩家的已读记录）。
     /// </summary>

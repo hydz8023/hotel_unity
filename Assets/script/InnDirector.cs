@@ -220,6 +220,9 @@ public class InnDirector : MonoBehaviour
     private float satisfaction;
     private int spawnedToday;
     private int servedToday;
+    private int servedTotal;        // 本局累计接待（第 18 周：成就与主线看这个，不随日切清零）
+    private int maxDayProfit;       // 本局单日净利最好的一天（成就「日进斗金」）
+    private int challengeWins;      // 本局踢馆赢的次数（成就 + 乞儿入行）
     private int mealIncomeToday;    // 当天餐饮部分合计（日结拆账用）
     private int mealsServedToday;   // 当天吃到饭的人数
     private int waiterServedToday;
@@ -251,6 +254,21 @@ public class InnDirector : MonoBehaviour
     public float ReputationValue => reputation.Value;
 
     public int ReputationRounded => reputation.Rounded;
+
+    /// <summary>本局累计接待（不随日切清零，RestartSession 归零）。</summary>
+    public int ServedTotal => servedTotal;
+
+    /// <summary>本局单日净利最好的一天。</summary>
+    public int MaxDayProfit => maxDayProfit;
+
+    /// <summary>本局踢馆赢的次数。</summary>
+    public int ChallengeWins => challengeWins;
+
+    /// <summary>客池里有几种客人（图鉴的分母）。</summary>
+    public int GuestTypeCount => guestPool != null ? guestPool.Count : 0;
+
+    /// <summary>客池（图鉴要按顺序列出所有客人，包括没见过的）。</summary>
+    public IReadOnlyList<GuestData> GuestTypes => guestPool;
 
     public string ReputationTier => InnReputation.Tier(reputation.Value);
 
@@ -776,6 +794,14 @@ public class InnDirector : MonoBehaviour
                     wallet.Add(raised.winSilver);
                 }
                 AddReputation(2);
+                challengeWins++;
+                // 乞儿入行第三步要「踢馆赢一次」：这是唯一一处能算赢的地方，直接告诉委托板
+                InnQuestBoard questBoard = InnQuestBoard.Instance;
+                if (questBoard != null)
+                {
+                    questBoard.NotifyEventCleared(InnEventCatalog.ChallengeId);
+                }
+
                 extra = $"护院带着兵器架拦住了，彩头 +{raised.winSilver} 两、声誉 +2";
             }
             else
@@ -1872,12 +1898,20 @@ public class InnDirector : MonoBehaviour
         // 付不出就滚进本金（复利）—— 后者必须写进日结，否则玩家会发现欠款莫名变多。
         AccrueLoanInterest();
 
+        // 单日净利的最好成绩记在这里：成就「日进斗金」与主线「日进百两」都要它，
+        // 而 dayIncome/dayExpense 会在次日开盘时清零，所以必须先落一份。
+        int netToday = dayIncome - dayExpense;
+        if (netToday > maxDayProfit)
+        {
+            maxDayProfit = netToday;
+        }
+
         // 先让委托板按今天的成绩结算（可能完成「日盈利/声誉」类委托并发奖），
         // 再落报告 —— 否则报告里的委托数会永远比面板慢一天。
         InnQuestBoard board = InnQuestBoard.Instance;
         if (board != null)
         {
-            board.ProcessDaySettled(dayIncome - dayExpense, reputation.Rounded);
+            board.ProcessDaySettled(netToday, reputation.Rounded);
         }
 
         InnDayReport report = BuildDayReport();
@@ -2450,6 +2484,7 @@ public class InnDirector : MonoBehaviour
     {
         dayIncome += Mathf.Max(0, income);
         servedToday++;
+        servedTotal++;
         if (source == InnServeSource.Waiter)
         {
             waiterServedToday++;
@@ -3070,6 +3105,9 @@ public class InnDirector : MonoBehaviour
         dayExpense = 0;
         spawnedToday = 0;
         servedToday = 0;
+        servedTotal = 0;
+        maxDayProfit = 0;
+        challengeWins = 0;
         mealIncomeToday = 0;
         mealsServedToday = 0;
         waiterServedToday = 0;

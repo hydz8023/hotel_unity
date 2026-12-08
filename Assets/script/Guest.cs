@@ -94,6 +94,13 @@ public class Guest : MonoBehaviour
     {
         Data = data;
         director = owner;
+
+        // 图鉴按「来过店里」记，不按「住下」记 —— 被拒之门外的客人也是见过的，
+        // 否则玩家越想集齐图鉴，越得故意把客人赶出去，方向反了。
+        if (data != null)
+        {
+            InnCodexBook.MarkGuestMet(data.guestTypeId);
+        }
         spawnPosition = from;
         waitPosition = to;
         float basePatience = data != null ? Mathf.Max(1f, data.patienceSeconds) : 10f;

@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 开发期辅助：按键演示 HUD 刷新与日结面板开关。
 /// 挂到场景中任意对象即可；正式经营逻辑接入后可移除此组件。
-/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店 / Y 账房 / N 伙计（雇人 + 武功词条）
+/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店 / Y 账房 / N 伙计（雇人 + 武功词条） / I 图鉴与成就
 /// </summary>
 public class UIDemoController : MonoBehaviour
 {
@@ -141,6 +141,19 @@ public class UIDemoController : MonoBehaviour
             else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
             {
                 UIManager.ShowPanel<RivalPanel>();
+            }
+        }
+
+        // I：图鉴与成就（第 18 周）。取「Information / Illustrated」，和 V 一样是只读面板
+        if (Input.GetKeyDown(KeyCode.I))
+        {
+            if (UIManager.Instance.IsOpen<CodexPanel>())
+            {
+                UIManager.Instance.Close("Codex");
+            }
+            else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
+            {
+                UIManager.ShowPanel<CodexPanel>();
             }
         }
 

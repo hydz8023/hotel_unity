@@ -375,6 +375,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(RivalPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(CodexPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(CodexPanel));
+        }
 
         if (go == null)
         {
@@ -536,6 +540,16 @@ public class UIManager : MonoBehaviour
 
         // 对街情报（第 16 周）：只读面板，代码搭，普通可关
         if (panelId == ResolvePanelId(typeof(RivalPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 图鉴与成就（第 18 周）：只读，代码搭，普通可关
+        if (panelId == ResolvePanelId(typeof(CodexPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

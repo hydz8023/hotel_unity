@@ -349,10 +349,24 @@ public class DataIntegrityWindow : EditorWindow
         // ── 委托 ──
         sb.AppendLine("--- 委托 ---");
         List<InnQuest> quests = InnQuestCatalog.BuildAll();
-        sb.AppendLine($"  共 {quests.Count} 条（TimeLine v0.3 第 7 周要求 3–5 条）");
-        if (quests.Count < 3 || quests.Count > 5)
+        // 第 18 周起是「主线 8 + 支线 7」，不再是 v0.3 的 3–5 条；
+        // 数量本身不是问题，问题是没有主线（玩家不知道该往哪走）或支线少于 5 条（内容太薄）。
+        int mainQuests = 0;
+        int sideQuests = 0;
+        for (int i = 0; i < quests.Count; i++)
         {
-            warnings.Add($"委托数 {quests.Count} 不在 3–5 条范围内（排期口径是 3–5 条）");
+            if (quests[i].IsMain) mainQuests++; else sideQuests++;
+        }
+
+        sb.AppendLine($"  共 {quests.Count} 条（主线 {mainQuests} / 支线 {sideQuests}）");
+        if (mainQuests == 0)
+        {
+            warnings.Add("委托表里没有主线条目 —— 玩家会不知道该往哪走");
+        }
+
+        if (sideQuests < 5)
+        {
+            warnings.Add($"支线只有 {sideQuests} 条，低于排期口径的 5 条");
         }
 
         HashSet<string> questIds = new HashSet<string>();
@@ -371,6 +385,16 @@ public class DataIntegrityWindow : EditorWindow
             if (q.target <= 0)
             {
                 errors.Add($"委托 {q.id} 的目标值 {q.target} ≤ 0，永远无法完成");
+            }
+
+            if (q.chapter < 0 || q.chapter > InnStory.ChapterCount)
+            {
+                errors.Add($"委托 {q.id} 的章号 {q.chapter} 越界（0 = 支线，1–{InnStory.ChapterCount} = 主线）");
+            }
+
+            if (q.HasRequirement && quests.FindIndex(x => x.id == q.requiresId) < 0)
+            {
+                errors.Add($"委托 {q.id} 的前置 {q.requiresId} 不存在，这条永远解不开");
             }
 
             if (q.goal == InnQuestGoal.ServeGuestType)
@@ -398,6 +422,33 @@ public class DataIntegrityWindow : EditorWindow
         }
 
         sb.AppendLine($"  银两奖励合计 {silverTotal} 两（一次性，不应接近一日收入，否则「钱稀缺」会被抹平）");
+        sb.AppendLine();
+
+        // ── 成就（第 18 周）──
+        sb.AppendLine($"--- 成就（{InnAchievementCatalog.Count} 条）---");
+        HashSet<string> achievementIds = new HashSet<string>();
+        for (int i = 0; i < InnAchievementCatalog.Count; i++)
+        {
+            InnAchievement achievement = InnAchievementCatalog.At(i);
+            sb.AppendLine($"  {achievement.id,-22} {achievement.title}　{achievement.description}");
+
+            if (!achievementIds.Add(achievement.id))
+            {
+                errors.Add($"成就 id 重复：{achievement.id}");
+            }
+
+            if (achievement.met == null)
+            {
+                errors.Add($"成就 {achievement.id} 没有判定条件，永远解不开");
+            }
+
+            if (achievement.GrantsFurniture && furnitureIds.Count > 0 &&
+                !furnitureIds.Contains(achievement.rewardFurnitureId))
+            {
+                errors.Add($"成就 {achievement.id} 奖励家具 {achievement.rewardFurnitureId} 不在家具数据库里");
+            }
+        }
+
         sb.AppendLine();
 
         // ── 结论 ──

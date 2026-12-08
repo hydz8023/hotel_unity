@@ -32,6 +32,7 @@ public class InnQuestBoard : MonoBehaviour
     private PlacementPreview preview;
     private FurnitureReward inFlight;
     private int sessionId = int.MinValue;
+    private int announcedChapters;
     private float nextAnnounceTime;
 
     /// <summary>待领取的家具件数。</summary>
@@ -79,10 +80,57 @@ public class InnQuestBoard : MonoBehaviour
             ResetForNewSession();
         }
 
+        // 快照类目标（等级 / 扩建 / 风闻）不是事件驱动的：等级在账房面板里改、扩建在 HUD 按钮上改、
+        // 风闻随时可能读一条。0.5 秒对一次当前值，比在三个地方各挂一次回调稳 —— 漏挂一处就永远不动。
+        if (Time.frameCount % 30 == 0)
+        {
+            EvaluateMilestones();
+        }
+
         if (pending.Count > 0 && Input.GetKeyDown(KeyCode.G) && CanClaim())
         {
             ClaimPending();
         }
+    }
+
+    /// <summary>把「当前值」喂给委托账本（重复调用安全，进度是覆盖不是累加）。</summary>
+    public void EvaluateMilestones()
+    {
+        if (log == null || director == null)
+        {
+            return;
+        }
+
+        Grant(log.RegisterMilestone(director.RankLevel, director.ExpandCount, RumorBook.ReadCount));
+    }
+
+    /// <summary>某件事做成了（第 18 周只有踢馆赢）：推进「完成过指定事件」类委托。</summary>
+    public void NotifyEventCleared(string eventId)
+    {
+        if (log == null)
+        {
+            return;
+        }
+
+        Grant(log.RegisterEvent(eventId));
+    }
+
+    /// <summary>成就奖励的家具也走这条队列（同一条领取链路，不另开一套）。</summary>
+    public void EnqueueFurnitureReward(string furnitureId, string displayName, string sourceLabel)
+    {
+        if (string.IsNullOrEmpty(furnitureId))
+        {
+            return;
+        }
+
+        pending.Add(new FurnitureReward
+        {
+            id = furnitureId,
+            displayName = displayName,
+            questTitle = sourceLabel
+        });
+
+        AnnouncePending();
     }
 
     /// <summary>场景里的 InnDirector 可能被替换（重开场景），惰性重新订阅。</summary>
@@ -124,6 +172,7 @@ public class InnQuestBoard : MonoBehaviour
 
         pending.Clear();
         inFlight = null;
+        announcedChapters = 0;
     }
 
     // ── 进度推进 ────────────────────────────────────────
@@ -192,7 +241,31 @@ public class InnQuestBoard : MonoBehaviour
         // 报喜声放最后：一次落定可能同时完成两条，响一次就够，别叠成一串
         InnAudio.Play(InnSfx.Chime);
 
+        AnnounceChapterProgress();
         AnnouncePending();
+    }
+
+    /// <summary>一章的委托全做完时喊一声 —— 否则玩家只看到「某条委托完成」，不知道主线推进了。</summary>
+    private void AnnounceChapterProgress()
+    {
+        if (log == null)
+        {
+            return;
+        }
+
+        int done = log.ChapterDoneCount;
+        if (done <= announcedChapters)
+        {
+            return;
+        }
+
+        announcedChapters = done;
+        InnChapter chapter = InnStory.Chapter(done);
+        if (chapter != null)
+        {
+            UIToast.Show($"主线推进：{chapter.title} 完成", 7f);
+            Debug.Log($"[InnQuestBoard] 主线章节完成：{chapter.title}");
+        }
     }
 
     private void AnnouncePending()
@@ -352,7 +425,12 @@ public class InnQuestBoard : MonoBehaviour
 
     // ── 面板文本 ────────────────────────────────────────
 
-    /// <summary>QuestPanel 的正文：顶部是声誉/对街形势，下面是委托清单（进行中在前，已完成在后）。</summary>
+    /// <summary>
+    /// QuestPanel 的正文：顶部是声誉/对街形势，下面是**主线（按章）→ 支线 → 已完成**。
+    ///
+    /// 主线按章分段，是因为 16 条委托平铺一屏就没人看得出「下一步该干什么」；
+    /// 已完成章节整章收起，只留一行章名 —— 否则通关后面板会越来越长。
+    /// </summary>
     public string BuildPanelText()
     {
         StringBuilder sb = new StringBuilder();
@@ -378,12 +456,14 @@ public class InnQuestBoard : MonoBehaviour
             sb.Append('\n');
         }
 
-        sb.Append('\n');
-        sb.Append("<color=#D8C49A>—— 进行中 ——</color>\n");
-        StringBuilder active = Collect(false);
-        sb.Append(active.Length > 0 ? active.ToString() : "（没有未完成的委托）\n");
+        AppendMainLine(sb);
 
-        StringBuilder finished = Collect(true);
+        sb.Append('\n');
+        sb.Append("<color=#D8C49A>—— 支线 ——</color>\n");
+        StringBuilder side = CollectSide();
+        sb.Append(side.Length > 0 ? side.ToString() : "（支线都做完了）\n");
+
+        StringBuilder finished = CollectFinished();
         if (finished.Length > 0)
         {
             sb.Append('\n').Append("<color=#8A8F96>—— 已完成 ——</color>\n").Append(finished);
@@ -397,8 +477,61 @@ public class InnQuestBoard : MonoBehaviour
         return sb.ToString();
     }
 
-    /// <summary>按完成状态整理清单：进行中带进度，已完成整行染灰加 ✔。</summary>
-    private StringBuilder Collect(bool finished)
+    /// <summary>主线三章：未完的章节展开，已完的收成一行。</summary>
+    private void AppendMainLine(StringBuilder sb)
+    {
+        if (log == null)
+        {
+            return;
+        }
+
+        int done = log.ChapterDoneCount;
+        sb.Append('\n').Append($"<color=#D8C49A>—— 主线 · 已完成 {done}/{InnStory.ChapterCount} 章 ——</color>\n");
+
+        for (int c = 1; c <= InnStory.ChapterCount; c++)
+        {
+            InnChapter chapter = InnStory.Chapter(c);
+            if (chapter == null)
+            {
+                continue;
+            }
+
+            if (log.ChapterDone(c))
+            {
+                sb.Append($"<color=#8A8F96>· {chapter.title}　✔</color>\n");
+                continue;
+            }
+
+            bool current = c == log.CurrentChapter;
+            sb.Append(current
+                ? $"<color=#E8C070>{chapter.title}</color>　<color=#8A8F96>{InnStory.Position(c)}</color>\n"
+                : $"<color=#7A7F86>{chapter.title}（未开启）</color>\n");
+
+            if (current)
+            {
+                sb.Append($"<color=#7A7F86>　{chapter.summary}</color>\n");
+                AppendChapterQuests(sb, c);
+            }
+        }
+    }
+
+    /// <summary>一章里的委托：锁着的写前置名字，不写「0/N」骗人。</summary>
+    private void AppendChapterQuests(StringBuilder sb, int chapter)
+    {
+        IReadOnlyList<InnQuestState> states = log.States;
+        for (int i = 0; i < states.Count; i++)
+        {
+            InnQuestState state = states[i];
+            if (state.quest == null || state.quest.chapter != chapter || state.done)
+            {
+                continue;
+            }
+
+            AppendQuestLine(sb, state, "　");
+        }
+    }
+
+    private StringBuilder CollectSide()
     {
         StringBuilder sb = new StringBuilder();
         if (log == null)
@@ -410,20 +543,50 @@ public class InnQuestBoard : MonoBehaviour
         for (int i = 0; i < states.Count; i++)
         {
             InnQuestState state = states[i];
-            if (state.done != finished || state.quest == null)
+            if (state.quest == null || state.quest.IsMain || state.done)
             {
                 continue;
             }
 
-            if (finished)
+            AppendQuestLine(sb, state, string.Empty);
+        }
+
+        return sb;
+    }
+
+    private void AppendQuestLine(StringBuilder sb, InnQuestState state, string indent)
+    {
+        InnQuest quest = state.quest;
+        if (state.locked)
+        {
+            InnQuestState required = quest.HasRequirement ? log.Find(quest.requiresId) : null;
+            string need = required != null ? required.Title : "前置委托";
+            sb.Append($"{indent}<color=#6E737A>· {quest.title}　未解锁（先完成「{need}」）</color>\n");
+            return;
+        }
+
+        sb.Append($"{indent}· <color=#E8C070>{quest.title}</color>　{quest.ProgressText(state.progress)}");
+        sb.Append($"　<color=#A9B0B8>奖 {quest.RewardText}</color>\n");
+    }
+
+    private StringBuilder CollectFinished()
+    {
+        StringBuilder sb = new StringBuilder();
+        if (log == null)
+        {
+            return sb;
+        }
+
+        IReadOnlyList<InnQuestState> states = log.States;
+        for (int i = 0; i < states.Count; i++)
+        {
+            InnQuestState state = states[i];
+            if (!state.done || state.quest == null || state.quest.IsMain)
             {
-                sb.Append($"<color=#8A8F96>· {state.quest.title}　{state.quest.description}　✔</color>\n");
+                continue;
             }
-            else
-            {
-                sb.Append($"· <color=#E8C070>{state.quest.title}</color>　{state.quest.ProgressText(state.progress)}");
-                sb.Append($"　<color=#A9B0B8>奖 {state.quest.RewardText}</color>\n");
-            }
+
+            sb.Append($"<color=#8A8F96>· {state.quest.title}　{state.quest.description}　✔</color>\n");
         }
 
         return sb;
