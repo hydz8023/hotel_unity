@@ -125,6 +125,22 @@ public static class InnPayroll
         InnStaffRole.Guard
     };
 
+    /// <summary>
+    /// 难度工资倍率（第 17 周）。只改日薪、不改雇金，理由见 <see cref="InnDifficultyTable.Wage"/>：
+    /// 雇金是一次性投资，一起放大只会让高压档「今天没人可雇」，不是取舍。
+    /// 所有发薪 / 雇人 / 报价 / 面板都从 <see cref="InnDirector.PayrollRates"/> 取，
+    /// 在那里套一次就够，不让倍率散落到五处。
+    /// </summary>
+    public static InnPayrollRates WithWageMultiplier(InnPayrollRates rates, float multiplier)
+    {
+        return new InnPayrollRates(
+            rates.waiterHire, InnDifficultyTable.Wage(rates.waiterWage, multiplier),
+            rates.cookHire, InnDifficultyTable.Wage(rates.cookWage, multiplier),
+            rates.stewardHire, InnDifficultyTable.Wage(rates.stewardWage, multiplier),
+            rates.storytellerHire, InnDifficultyTable.Wage(rates.storytellerWage, multiplier),
+            rates.guardHire, InnDifficultyTable.Wage(rates.guardWage, multiplier));
+    }
+
     public static int HireCostOf(InnStaffRole role, InnPayrollRates rates)
     {
         switch (role)

@@ -16,6 +16,12 @@ public class RumorBookPanel : RumorBookPanelBase
 
     private int index;
 
+    /// <summary>最后一页留给「明日风闻」：它不是固定文案，不进目录、不计已读，每天现算。</summary>
+    private bool HasForecastPage => !string.IsNullOrEmpty(
+        InnDirector.Instance != null ? InnForecast.Hint(InnDirector.Instance.Day) : string.Empty);
+
+    private int PageCount => RumorCatalog.Count + (HasForecastPage ? 1 : 0);
+
     private void Awake()
     {
         if (prevButton != null)
@@ -49,25 +55,31 @@ public class RumorBookPanel : RumorBookPanelBase
 
     private void ShowCurrent()
     {
-        RumorEntry entry = RumorCatalog.Get(index);
+        bool isForecast = HasForecastPage && index == RumorCatalog.Count;
+        RumorEntry entry = isForecast ? default : RumorCatalog.Get(index);
 
-        bool wasUnread = !RumorBook.IsRead(entry.id);
-        RumorBook.MarkRead(entry.id);
+        bool wasUnread = !isForecast && !RumorBook.IsRead(entry.id);
+        if (!isForecast)
+        {
+            RumorBook.MarkRead(entry.id);
+        }
 
         if (titleText != null)
         {
-            titleText.text = entry.title;
-            titleText.color = wasUnread ? UnreadTitleColor : ReadTitleColor;
+            titleText.text = isForecast ? "明日风闻" : entry.title;
+            titleText.color = isForecast || wasUnread ? UnreadTitleColor : ReadTitleColor;
         }
 
         if (bodyText != null)
         {
-            bodyText.text = entry.body;
+            bodyText.text = isForecast
+                ? InnForecast.Hint(InnDirector.Instance.Day)
+                : entry.body;
         }
 
         if (pageText != null)
         {
-            pageText.text = $"{index + 1} / {RumorCatalog.Count}";
+            pageText.text = $"{index + 1} / {PageCount}";
         }
 
         if (unreadText != null)
@@ -87,7 +99,7 @@ public class RumorBookPanel : RumorBookPanelBase
 
         if (nextButton != null)
         {
-            nextButton.interactable = index < RumorCatalog.Count - 1;
+            nextButton.interactable = index < PageCount - 1;
         }
     }
 
@@ -104,7 +116,7 @@ public class RumorBookPanel : RumorBookPanelBase
 
     private void OnNextClicked()
     {
-        if (index >= RumorCatalog.Count - 1)
+        if (index >= PageCount - 1)
         {
             return;
         }

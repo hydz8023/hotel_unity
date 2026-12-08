@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -50,6 +50,18 @@ public class InnLayoutData
     /// </summary>
     public int skillWaiter;
     public int skillCook;
+
+    /// <summary>
+    /// 正邪秤（第 17 周，version 8 起）。−100 ~ +100，旧档读出 0 = 不偏不倚。
+    /// 只由经营事件选项改，和四势力好感是两本账。
+    /// </summary>
+    public int alignment;
+
+    /// <summary>
+    /// 经营事件冷却记录（第 17 周，version 8 起），格式与 favorEventsSeen 相同：事件id:天数。
+    /// 十条表和八条势力表各自记各自的 —— 共用会让「刚演完查案」把踢馆一起挡掉。
+    /// </summary>
+    public List<string> eventSeen = new List<string>();
 
     public int version = CurrentVersion;
 }

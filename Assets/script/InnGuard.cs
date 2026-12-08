@@ -44,6 +44,28 @@ public static class InnGuard
         return InnReputation.LossPerTrouble - InnReputation.LossPerBadReview;
     }
 
+    /// <summary>
+    /// 踢馆拦不拦得住（第 17 周第 3 步，补上护院的后半个岗位）。
+    /// 在岗**且**店里有兵器架才算拦得住：空手挡刀不合江湖逻辑，
+    /// 也让「先花 25 两买兵器架」仍然是正解 —— 护院是止血贴，不是替代布局。
+    /// 判定只写这一处，踢馆结算与伙计面板的状态列都读它。
+    /// </summary>
+    public static bool CanIntercept(bool onDuty, int armories)
+    {
+        return onDuty && armories > 0;
+    }
+
+    /// <summary>面板状态列：把「在岗但没兵器」和「在岗」分开写，免得玩家以为雇了就万事大吉。</summary>
+    public static string StatusText(bool onDuty, int armories)
+    {
+        if (!onDuty)
+        {
+            return "未雇";
+        }
+
+        return armories > 0 ? "在岗 · 能拦踢馆" : "在岗 · 缺兵器架";
+    }
+
     /// <summary>面板状态列 / 日结一行的短句。</summary>
     public static string StatusText(bool onDuty)
     {

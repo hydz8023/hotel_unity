@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4835b0ad28e146768023a1df11ec3186, type: 3}
+  m_Name: guest_escort
+  m_EditorClassIdentifier: 
+  guestTypeId: escort
+  displayName: "\u9556\u5e08"
+  faction: 4
+  complaintLine: "\u62bc\u9556\u7684\u5200\u67aa\u90fd\u6ca1\u5904\u6401\uff0c\u8fd9\u5e97\u600e\u4e48\u6b47\u811a\uff1f"
+  roomFeeMultiplier: 1.3
+  wantsMeal: 1
+  desiredRoomTag: 2
+  requirementHint: "\u5175\u5668\uff1a\u5175\u5668\u67b6 + \u5730\u6bef"
+  patienceSeconds: 28
+  failBehavior: 1
+  failSilverPenalty: 15
+  failSatisfactionPenalty: 8

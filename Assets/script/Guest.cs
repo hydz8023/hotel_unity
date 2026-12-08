@@ -45,6 +45,7 @@ public class Guest : MonoBehaviour
     private float walkElapsed;
     private float walkDuration = 1.2f;
     private float remainingPatience;
+    private float initialPatience;
     private float nextCheckTime;
     private float bobSeed;
     private float finishElapsed;
@@ -84,8 +85,8 @@ public class Guest : MonoBehaviour
 
     /// <summary>耐心剩余比例（0–1），HUD 耐心条使用。</summary>
     public float PatienceNormalized =>
-        Data != null && Data.patienceSeconds > 0f
-            ? Mathf.Clamp01(remainingPatience / Data.patienceSeconds)
+        initialPatience > 0f
+            ? Mathf.Clamp01(remainingPatience / initialPatience)
             : 0f;
 
     /// <summary>由 InnDirector 生成时调用。</summary>
@@ -95,7 +96,12 @@ public class Guest : MonoBehaviour
         director = owner;
         spawnPosition = from;
         waitPosition = to;
-        remainingPatience = data != null ? Mathf.Max(1f, data.patienceSeconds) : 10f;
+        float basePatience = data != null ? Mathf.Max(1f, data.patienceSeconds) : 10f;
+        InnDifficultyTier tier = owner != null
+            ? owner.DifficultyTier
+            : InnDifficultyTable.Get(InnDifficultyLevel.Normal);
+        initialPatience = InnDifficultyTable.Patience(basePatience, tier);
+        remainingPatience = initialPatience;
         bobSeed = Random.Range(0f, Mathf.PI * 2f);
         transform.position = from;
         BuildVisual();

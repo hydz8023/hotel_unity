@@ -169,6 +169,13 @@ public class InnDirector : MonoBehaviour
     /// <summary>正挂着的那个事件（面板被外力关掉时按它兜底结算）。</summary>
     private FactionEvent pendingFactionEvent;
 
+    // ── 第 17 周：经营事件 + 正邪秤 ──
+    // 和势力事件两张表、两套冷却；同一天只弹一类。正秤只从事件选项改，接待客人不改。
+    private readonly InnEventBook innEvents = new InnEventBook();
+    private bool innEventPending;
+    private InnEvent pendingInnEvent;
+    private readonly InnAlignment alignment = new InnAlignment();
+
     // ── 第 15 周：雇工成本 ──
     // 最初三个岗位都是一键免费切换，免费的东西没法取舍：玩家不会关心招谁，
     // 后面的武功词条 / 说书人 / 护院 / 招聘 UI 也就全都立不住。这里先给「用人」定价。
@@ -203,7 +210,7 @@ public class InnDirector : MonoBehaviour
     private float guardSavedRepToday;         // 今天替店里挡下多少点声誉
 
     private InnReputation reputation = new InnReputation();
-    private InnRival rival;
+    private InnRivals rivals;   // 第 16 周：两家对手（串行分额度、并行算份额）
     private int townFlowToday;
     private int stolenToday;
 
@@ -248,9 +255,16 @@ public class InnDirector : MonoBehaviour
     public string ReputationTier => InnReputation.Tier(reputation.Value);
 
     /// <summary>对街客栈的名字（没有对手时为空）。</summary>
-    public string RivalName => rival != null ? rival.Name : string.Empty;
+    /// <summary>老店的名字（日结/HUD 的历史口径）。两家完整信息看 <see cref="Rivals"/>。</summary>
+    public string RivalName => rivals != null && rivals.Primary != null ? rivals.Primary.Name : string.Empty;
 
-    public float RivalReputation => rival != null ? rival.Reputation : 0f;
+    public float RivalReputation => rivals != null && rivals.Primary != null ? rivals.Primary.Reputation : 0f;
+
+    /// <summary>两家对手的只读列表（情报面板用）。</summary>
+    public IReadOnlyList<InnRival> Rivals => rivals != null ? rivals.All : null;
+
+    /// <summary>第 index 家今天分走几位。</summary>
+    public int RivalTakenBy(int index) => rivals != null ? rivals.TakenBy(index) : 0;
 
     /// <summary>今日被对街分走的客人数。</summary>
     public int StolenToday => stolenToday;
@@ -360,7 +374,7 @@ public class InnDirector : MonoBehaviour
     /// 雇工费率。config 缺失时全 0 —— 自检里没有 asset 也能跑，不会因为一个 null 直接崩。
     /// 负数一律夹到 0：工钱是负的等于倒贴，比「雇不起」更难查。
     /// </summary>
-    public InnPayrollRates PayrollRates => config == null
+    private InnPayrollRates RawPayrollRates => config == null
         ? default
         : new InnPayrollRates(
             waiterHire: Mathf.Max(0, config.waiterHireCost),
@@ -373,6 +387,18 @@ public class InnDirector : MonoBehaviour
             storytellerWage: Mathf.Max(0, config.storytellerDailyWage),
             guardHire: Mathf.Max(0, config.guardHireCost),
             guardWage: Mathf.Max(0, config.guardDailyWage));
+
+    /// <summary>
+    /// 难度系数（第 17 周）。真源是钱包的开局档位；没有钱包时兜到基准档，
+    /// 这样离线自检和场景缺组件都不会把仿真表带偏。
+    /// </summary>
+    public InnDifficultyTier DifficultyTier => PlayerWallet.Instance != null
+        ? PlayerWallet.Instance.DifficultyTier
+        : InnDifficultyTable.Get(InnDifficultyLevel.Normal);
+
+    /// <summary>全店唯一的工钱口径：原始费率在这一点套难度倍率，雇人/发薪/报价/面板都读它。</summary>
+    public InnPayrollRates PayrollRates =>
+        InnPayroll.WithWageMultiplier(RawPayrollRates, DifficultyTier.wageMul);
 
     /// <summary>今日已付工钱合计（日结显示，也用于委托的日盈利判定）。</summary>
     public int WagePaidToday => wagePaidTodayTotal;
@@ -585,7 +611,13 @@ public class InnDirector : MonoBehaviour
     public FactionEventBook FactionEvents => factionEvents;
 
     /// <summary>今天是不是正等玩家回话。等回话期间不放客人进门（见 WaitForDayEnd）。</summary>
-    public bool FactionEventPending => factionEventPending;
+    public bool FactionEventPending => factionEventPending || innEventPending;
+
+    /// <summary>经营事件簿（十条江湖事，冷却记录随存档落盘）。</summary>
+    public InnEventBook InnEvents => innEvents;
+
+    /// <summary>正邪秤（只由事件选项改）。账房面板与抽客权重都从这里读。</summary>
+    public InnAlignment Alignment => alignment;
 
     /// <summary>把好感与已触发事件写进布局档（由 FurniturePlacer 在落盘时调用）。</summary>
     public void ExportFavorTo(InnLayoutData layout)
@@ -600,6 +632,8 @@ public class InnDirector : MonoBehaviour
         layout.favorCourt = favor.Get(GuestFaction.Court);
         layout.favorGuild = favor.Get(GuestFaction.Guild);
         factionEvents.Export(layout.favorEventsSeen);
+        innEvents.Export(layout.eventSeen);
+        layout.alignment = alignment.Value;
     }
 
     /// <summary>
@@ -618,6 +652,8 @@ public class InnDirector : MonoBehaviour
         favor.Set(GuestFaction.Court, layout.favorCourt);
         favor.Set(GuestFaction.Guild, layout.favorGuild);
         factionEvents.Import(layout.favorEventsSeen);
+        innEvents.Import(layout.eventSeen);
+        alignment.Set(layout.alignment);   // 旧档读出 0 = 不偏不倚，正是新局状态
     }
 
     /// <summary>这条选项现在付得起吗（面板据此禁用按钮）。免费选项恒为 true。</summary>
@@ -678,6 +714,111 @@ public class InnDirector : MonoBehaviour
     }
 
     /// <summary>
+    /// 面板唯一入口：同一套选项按钮，按「现在挂着哪一类事件」分流到各自的结算函数。
+    /// 面板自己不判断事件类型 —— 判定只有一个地方，以后再加第三类事件也不用改 UI。
+    /// </summary>
+    public bool TryResolveEventOption(FactionEvent view, int optionIndex, out string message)
+    {
+        if (innEventPending && pendingInnEvent != null && pendingInnEvent.view == view)
+        {
+            return TryResolveInnEventOption(pendingInnEvent, optionIndex, out message);
+        }
+
+        return TryResolveFactionEvent(view, optionIndex, out message);
+    }
+
+    /// <summary>
+    /// 结算经营事件选项（第 17 周）。和势力事件共用面板，所以**不能**走同一个结算函数：
+    /// 这里有正邪秤、现钱奖励和踢馆判定，而第 14 周那八条一条都不改这些。
+    /// 付不起时不改任何状态，面板只负责把按钮置灰。
+    /// </summary>
+    public bool TryResolveInnEventOption(InnEvent raised, int optionIndex, out string message)
+    {
+        message = string.Empty;
+        FactionEventOption option = raised != null && raised.view != null
+            ? raised.view.OptionAt(optionIndex) : null;
+        if (option == null)
+        {
+            message = "这个选项已经不存在了";
+            return false;
+        }
+
+        if (!CanAffordFactionEventOption(option))
+        {
+            message = $"银两不足：这项要 {option.silverCost} 两";
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (option.CostsSilver && (wallet == null || !wallet.TrySpend(option.silverCost)))
+        {
+            message = $"银两不足：这项要 {option.silverCost} 两";
+            return false;
+        }
+
+        InnDifficultyTier tier = DifficultyTier;
+        string extra = string.Empty;
+
+        // 踢馆：只有「让他进来比划」这一项要真判。护院在岗 + 至少一件兵器架才拦得住；
+        // 拦不住照样赔桌椅钱、扣声誉，但正邪 +5 照给 —— 怂不怂是一回事，敢不敢应战是另一回事。
+        if (raised.effect == InnEventEffect.Challenge && optionIndex == 0)
+        {
+            int armories = NeedMatcher.CountTag(GetSnapshot(), FurnitureTag.Weapon);
+            // 正邪联动：侠义名头 + 正派友善以上，街坊肯替你搭把手（抵一件兵器）。
+            // 判定仍只有 InnGuard.CanIntercept 一处，这里只决定「算不算有一件」。
+            int backup = alignment.Tier == InnAlignmentTier.Just
+                && favor.Get(GuestFaction.Orthodox) >= 15 ? 1 : 0;
+            bool blocked = InnGuard.CanIntercept(guardOnDuty, armories + backup);
+            if (blocked)
+            {
+                if (wallet != null && raised.winSilver > 0)
+                {
+                    wallet.Add(raised.winSilver);
+                }
+                AddReputation(2);
+                extra = $"护院带着兵器架拦住了，彩头 +{raised.winSilver} 两、声誉 +2";
+            }
+            else
+            {
+                int loss = InnDifficultyTable.Severity(raised.loseSilver, tier);
+                if (wallet != null && loss > 0)
+                {
+                    wallet.TrySpend(loss);
+                }
+                int repLoss = InnDifficultyTable.Severity(-8, tier);
+                AddReputation(repLoss);
+                extra = $"没护院撑不住场面，赔 {loss} 两、声誉 {repLoss}";
+            }
+        }
+
+        if (option.silverGain > 0 && wallet != null)
+        {
+            wallet.Add(option.silverGain);
+        }
+
+        for (int i = 0; i < option.DeltaCount; i++)
+        {
+            FavorDelta delta = option.DeltaAt(i);
+            favor.Add(delta.faction, InnDifficultyTable.Severity(delta.amount, tier));
+        }
+
+        if (option.reputation != 0)
+        {
+            AddReputation(InnDifficultyTable.Severity(option.reputation, tier));
+        }
+
+        if (option.alignment != 0)
+        {
+            alignment.Add(InnDifficultyTable.Severity(option.alignment, tier));
+        }
+
+        message = raised.view.title + "：" + option.EffectText()
+            + (string.IsNullOrEmpty(extra) ? string.Empty : "　" + extra);
+        FinishFactionEvent(message, true);
+        return true;
+    }
+
+    /// <summary>
     /// 收尾：恢复放客、提示、落盘。
     /// <paramref name="closePanel"/> 由调用方决定 —— 面板自己关的时候不必再 Close 一次。
     /// </summary>
@@ -685,6 +826,8 @@ public class InnDirector : MonoBehaviour
     {
         factionEventPending = false;
         pendingFactionEvent = null;
+        innEventPending = false;
+        pendingInnEvent = null;
 
         // 事件期间一个客人都没放（见 WaitForDayEnd），选完立刻开始进人，别让玩家干等
         nextSpawnTime = Mathf.Min(nextSpawnTime, Time.time + 0.5f);
@@ -692,7 +835,7 @@ public class InnDirector : MonoBehaviour
         if (!string.IsNullOrEmpty(message))
         {
             ShowToast(message, 6f);
-            Debug.Log($"[InnDirector] 第 {day} 日势力事件：{message}");
+            Debug.Log($"[InnDirector] 第 {day} 日江湖事件：{message}");
         }
 
         // 好感与已触发记录都要立刻落盘：玩家可能选完事件就直接关游戏，
@@ -871,7 +1014,7 @@ public class InnDirector : MonoBehaviour
 
         satisfaction = initialSatisfaction;
         reputation = new InnReputation();
-        rival = CreateRival(config);
+        rivals = CreateRivals(config);
 
         // 独家菜解锁（第 14 周）：菜单本身不看好感，由这里把「该势力够不够敬重」塞进去。
         // 判定写在一处，上架 / 补菜 / 点菜三条路径就都跑同一个口径，不会出现「面板能上架、客人点不到」。
@@ -879,19 +1022,20 @@ public class InnDirector : MonoBehaviour
     }
 
     /// <summary>按配置建对街对手（阶段一只争白日客流）。</summary>
-    private static InnRival CreateRival(InnConfig source)
+    private static InnRivals CreateRivals(InnConfig source)
     {
         if (source == null)
         {
-            return new InnRival("悦来客栈", 70f, 1.2f, 0.06f, 0.004f);
+            return InnRivals.CreateDefault();
         }
 
-        return new InnRival(
-            source.rivalName,
-            source.rivalReputation,
-            source.rivalDailyGrowth,
-            source.rivalStealBase,
-            source.rivalStealPerPoint);
+        return new InnRivals(
+            new InnRival(
+                source.rivalName, source.rivalReputation, source.rivalDailyGrowth,
+                source.rivalStealBase, source.rivalStealPerPoint),
+            new InnRival(
+                source.rival2Name, source.rival2Reputation, source.rival2DailyGrowth,
+                source.rival2StealBase, source.rival2StealPerPoint));
     }
 
     private IEnumerator Start()
@@ -1347,12 +1491,12 @@ public class InnDirector : MonoBehaviour
 
         int guestMin = config.guestsPerDayMin + expandBonus + rankBonus;
         int guestMax = config.guestsPerDayMax + expandBonus + rankBonus;
-        townFlowToday = Random.Range(guestMin, guestMax + 1);
+        townFlowToday = Mathf.Max(1, Random.Range(guestMin, guestMax + 1) + InnForecast.GuestDelta(day));
 
         // 本镇客流先按声誉分账：对街分走的部分不进生成队列（不是"来了再走"，而是根本没来）。
         // TakeGuests 内部按小数池累积，声誉差 1 点也能在几天内体现出来。
-        stolenToday = rival != null
-            ? rival.TakeGuests(townFlowToday, reputation.Value)
+        stolenToday = rivals != null
+            ? rivals.TakeGuests(townFlowToday, reputation.Value)
             : 0;
         targetGuestsToday = Mathf.Max(1, townFlowToday - stolenToday);
 
@@ -1376,22 +1520,30 @@ public class InnDirector : MonoBehaviour
 
         string expandHint = expandBonus > 0 ? $"（扩建 +{expandBonus}）" : string.Empty;
         string rankHint = rankBonus > 0 ? $"（{Rank.name} +{rankBonus}）" : string.Empty;
-        string rivalHint = rival != null
-            ? $"，{rival.DescribeSteal(stolenToday, townFlowToday, reputation.Value)}"
+        string rivalHint = rivals != null
+            ? $"，对街 {rivals.DescribeAll(townFlowToday, reputation.Value)}"
             : string.Empty;
+        string forecastHint = string.IsNullOrEmpty(InnForecast.ResolveText(day))
+            ? string.Empty
+            : $" · {InnForecast.ResolveText(day)}";
         // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）、账房（Y）
         string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单 · Y 账房" : string.Empty;
         ShowToast(
-            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}{wageHint}",
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}{forecastHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}{wageHint}",
             7f);
         Debug.Log(
             $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}{rankHint}，" +
-            $"对街分走 {stolenToday}（声誉 {reputation.Rounded} vs {(rival != null ? Mathf.RoundToInt(rival.Reputation) : 0)}），" +
+            $"对街分走 {stolenToday}（玩家声誉 {reputation.Rounded}，{rivals.DescribeAll(townFlowToday, reputation.Value)}），" +
             $"实际到店 {targetGuestsToday}，等级 {InnRank.Label(innRank)}，欠款 {bank.Principal}，工钱 {wagePaidTodayTotal}");
 
-        // 第 14 周：开门时的势力事件（50%/天，同一条至少隔 3 天）。
-        // 放在开门提示之后：先让玩家看到「今天来几位」，再被敲门 —— 节奏上像「开门才出事」。
-        TryRaiseFactionEvent();
+        // 开门事件：先抽势力事件（50%/天），没抽到再抽经营事件（45%/天）。
+        // 同一天只弹一类 —— 两类都弹会把「开门出事」变成每天两次打断，
+        // 玩家点完第二个弹窗时已经忘了第一个选了什么。
+        // 放在开门提示之后：先让玩家看到「今天来几位」，再被敲门。
+        if (!TryRaiseFactionEvent())
+        {
+            TryRaiseInnEvent();
+        }
     }
 
     /// <summary>
@@ -1400,7 +1552,7 @@ public class InnDirector : MonoBehaviour
     /// 一局一次会让四股势力最多各被压 −30 上下，「冷淡 / 敌对」两档永远走不到。
     /// 面板打不开就当日跳过（**不标记已演**，明天还有机会），不让一个 UI 故障吃掉一条事件。
     /// </summary>
-    private void TryRaiseFactionEvent()
+    private bool TryRaiseFactionEvent()
     {
         // 第 15 周：说书人开讲 → 江湖传闻传得更快（0.5 → 0.65）。
         // 概率算在 InnStoryteller.RumorChance 里，这里只把「开讲中」递进去；
@@ -1408,26 +1560,47 @@ public class InnDirector : MonoBehaviour
         // 免得自检里那两条「0.49 出 / 0.5 不出」的边界跟着漂。
         float chance = InnStoryteller.RumorChance(FactionEventBook.TriggerChance, StorytellerPerforming);
         FactionEvent raised = factionEvents.Pick(Random.value, Random.value, day, chance);
-        if (raised == null)
+        if (raised == null || UIManager.Instance == null)
         {
-            return;
-        }
-
-        if (UIManager.Instance == null)
-        {
-            return;
+            return false;
         }
 
         if (UIManager.ShowPanel<FactionEventPanel>(raised) == null)
         {
             Debug.LogWarning($"[InnDirector] 事件「{raised.title}」的面板打不开，今日跳过");
-            return;
+            return false;
         }
 
         factionEvents.MarkSeen(raised.id, day);
         pendingFactionEvent = raised;
         factionEventPending = true;
         Debug.Log($"[InnDirector] 第 {day} 日势力事件：{raised.title}（{raised.speaker}上门）");
+        return true;
+    }
+
+    /// <summary>
+    /// 经营事件（第 17 周）。面板和势力事件共用同一个 <see cref="FactionEventPanel"/>：
+    /// 数据层是两张表，展示层没必要做两套一模一样的选项按钮。
+    /// 面板打不开就当日跳过（不记冷却），不让一个 UI 故障吃掉一条事件。
+    /// </summary>
+    private void TryRaiseInnEvent()
+    {
+        InnEvent raised = innEvents.Pick(Random.value, Random.value, day, DifficultyTier);
+        if (raised == null || raised.view == null || UIManager.Instance == null)
+        {
+            return;
+        }
+
+        if (UIManager.ShowPanel<FactionEventPanel>(raised.view) == null)
+        {
+            Debug.LogWarning($"[InnDirector] 经营事件「{raised.view.title}」的面板打不开，今日跳过");
+            return;
+        }
+
+        innEvents.MarkSeen(raised.id, day);
+        pendingInnEvent = raised;
+        innEventPending = true;
+        Debug.Log($"[InnDirector] 第 {day} 日经营事件：{raised.view.title}（{raised.view.speaker}上门）");
     }
 
     /// <summary>
@@ -1451,6 +1624,9 @@ public class InnDirector : MonoBehaviour
 
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         SyncInventoryCapacity(placed);
+        // 第 16 周：今日食材单价（涨价日 1.5 倍）。必须在问价之前同步 ——
+        // 否则「今日涨价」只写在风闻里、扣款还是原价，预告就成了假消息
+        inventory.PriceMultiplier = InnForecast.IngredientMultiplier(day);
         menu.EnsureValid();
 
         kitchen.Clear();
@@ -1742,9 +1918,9 @@ public class InnDirector : MonoBehaviour
         }
 
         // 对街也在过日子：日结之后才涨，玩家看到的是「今天赢/输在谁的声誉上」
-        if (rival != null)
+        if (rivals != null)
         {
-            rival.AdvanceDay();
+            rivals.AdvanceDay();
         }
 
         day++;
@@ -1779,16 +1955,28 @@ public class InnDirector : MonoBehaviour
     /// <summary>日结面板底部的一句形势：本镇客流被对街分走多少、声誉差多少。</summary>
     private string BuildRivalLine()
     {
-        if (rival == null)
+        if (rivals == null || rivals.Count == 0)
         {
             return string.Empty;
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.Append($"对街 {rival.Name}：声誉 {reputation.Rounded} vs {Mathf.RoundToInt(rival.Reputation)}");
+        sb.Append($"对街 {rivals.Count} 家：玩家声誉 {reputation.Rounded}");
+        for (int i = 0; i < rivals.All.Count; i++)
+        {
+            InnRival r = rivals.All[i];
+            sb.Append($"　{r.Name} {Mathf.RoundToInt(r.Reputation)}");
+        }
+
         sb.Append(stolenToday > 0
-            ? $"　今日分走 {stolenToday}/{townFlowToday} 位"
-            : $"　今日一位没抢走（本镇 {townFlowToday} 位）");
+            ? $"\n　今日共分走 {stolenToday}/{townFlowToday} 位（{rivals.DescribeAll(townFlowToday, reputation.Value)}）"
+            : $"\n　今日一位没抢走（本镇 {townFlowToday} 位）");
+
+        string forecastLine = InnForecast.ResolveText(day);
+        if (!string.IsNullOrEmpty(forecastLine))
+        {
+            sb.Append($"\n　{forecastLine}");
+        }
 
         InnQuestBoard board = InnQuestBoard.Instance;
         if (board != null && board.Log != null)
@@ -1958,6 +2146,9 @@ public class InnDirector : MonoBehaviour
                     : "，今日未结息");
         }
 
+        // 第 17 周：正邪只由事件选项改，不写出来玩家会以为账房那一栏是死的。
+        sb.Append($"\n江湖口碑：{alignment.Describe()}（按 Y 看正邪与四势力）");
+
         return sb.ToString();
     }
 
@@ -2001,7 +2192,7 @@ public class InnDirector : MonoBehaviour
             townFlow = townFlowToday,
             rivalStolen = stolenToday,
             reputation = reputation.Rounded,
-            rivalReputation = rival != null ? Mathf.RoundToInt(rival.Reputation) : 0,
+            rivalReputation = rivals != null && rivals.Primary != null ? Mathf.RoundToInt(rivals.Primary.Reputation) : 0,
             questsDone = board != null && board.Log != null ? board.Log.CompletedCount : 0,
             questsTotal = board != null && board.Log != null ? board.Log.TotalCount : 0,
             waiterServed = waiterServedToday,
@@ -2087,6 +2278,28 @@ public class InnDirector : MonoBehaviour
         {
             ResolvePendingEventSilently();
         }
+        else if (panelId == "FactionEvent" && innEventPending)
+        {
+            ResolvePendingInnEventSilently();
+        }
+    }
+
+    private void ResolvePendingInnEventSilently()
+    {
+        InnEvent raised = pendingInnEvent;
+        if (raised != null)
+        {
+            for (int i = 0; i < raised.view.OptionCount; i++)
+            {
+                if (TryResolveInnEventOption(raised, i, out _))
+                {
+                    return;
+                }
+            }
+        }
+
+        // 兜底中的兜底：十件事件都有免费项，正常走不到这里
+        FinishFactionEvent(string.Empty, false);
     }
 
     private void ResolvePendingEventSilently()
@@ -2205,7 +2418,17 @@ public class InnDirector : MonoBehaviour
 
     private float GuestWeight(GuestData data)
     {
-        return data != null ? favor.WeightOf(data.faction) : 0f;
+        if (data == null)
+        {
+            return 0f;
+        }
+
+        // 第 17 周：龙门档「挑剔客人 +50%」只加在想要标签房的客人身上。
+        // 敌对势力的 0 权重先过 InnDifficultyTable.GuestWeight 的原样返回，不能被难度救活。
+        bool picky = data.desiredRoomTag != RoomTag.None;
+        float weight = favor.WeightOf(data.faction)
+            * InnAlignment.WeightMultiplier(data.faction, alignment.Tier);
+        return InnDifficultyTable.GuestWeight(weight, picky, DifficultyTier);
     }
 
     /// <summary>由 Guest 在离场/入住时回调，从活跃列表摘掉（日结靠它判断当天是否跑完）。</summary>
@@ -2387,6 +2610,9 @@ public class InnDirector : MonoBehaviour
             // 第 13 周：客栈等级带来的房费加成（「店有名号，房钱自然也贵些」）。
             // 和家具的 roomFeeBonus 相加，不相乘 —— 乘法会让满配雕花床变成唯一解。
             baseIncome += Mathf.Max(0, Rank.roomFeeBonus);
+
+            // 第 16 周：节日房费溢价（和等级溢价相加，不相乘）
+            baseIncome += Mathf.Max(0, InnForecast.RoomFeeBonus(day));
 
             // 第 12 周：标签房溢价。只有掌柜在岗才收得到 —— 分房是他的活，
             // 没人分房时客人只是「先到先住」，卖不出标签的价钱。
@@ -2812,6 +3038,8 @@ public class InnDirector : MonoBehaviour
             // 那时若 pending 还在，就会被当成「被外力关掉」自动结算一次。
             factionEventPending = false;
             pendingFactionEvent = null;
+            innEventPending = false;
+            pendingInnEvent = null;
             ui.Close("DailyReport");
             ui.Close("Shop");
             ui.Close("FactionEvent");
@@ -2820,6 +3048,8 @@ public class InnDirector : MonoBehaviour
         {
             factionEventPending = false;
             pendingFactionEvent = null;
+            innEventPending = false;
+            pendingInnEvent = null;
         }
 
         PlayerWallet wallet = PlayerWallet.Instance;
@@ -2832,7 +3062,8 @@ public class InnDirector : MonoBehaviour
         day = 1;
         satisfaction = initialSatisfaction;
         reputation.ResetTo();
-        rival = CreateRival(config);
+        rivals = CreateRivals(config);
+        inventory.PriceMultiplier = 1f;
         townFlowToday = 0;
         stolenToday = 0;
         dayIncome = 0;
@@ -2868,7 +3099,9 @@ public class InnDirector : MonoBehaviour
         innRank = InnRank.MinLevel;   // F8 是「新开一局」：等级和债务一起归零
         bank.Reset();
         favor.Reset();                // 好感同理，不跨局（含当日接待额度）
+        alignment.Reset();            // 正邪秤也回到不偏不倚 —— F8 是新开一局，不是换门派
         factionEvents.Reset();        // 冷却记录也清空：新的一局八条事件重新排得上
+        innEvents.Reset();            // 十条经营事件同理
         skills.Reset();               // 词条是最贵的一笔花销，新局不该带着上一局的手艺
         inventory.Reset();
         menu.ResetToDefault();

@@ -81,6 +81,11 @@ MonoBehaviour:
   rivalDailyGrowth: 1.2
   rivalStealBase: 0.06
   rivalStealPerPoint: 0.004
+  rival2Name: "醉仙楼"
+  rival2Reputation: 55
+  rival2DailyGrowth: 1.8
+  rival2StealBase: 0.03
+  rival2StealPerPoint: 0.006
   sfxVolume: 0.85
   bgmVolume: 0.28
   playBgm: 1

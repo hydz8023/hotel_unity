@@ -21,6 +21,17 @@ public class InnInventory
     /// <summary>每种食材的上限（橱柜数量变化时由 InnDirector 同步）。</summary>
     public int Capacity { get; private set; } = BaseCapacity;
 
+    /// <summary>
+    /// 第 16 周：食材单价倍率（涨价日 1.5，平日 1.0）。默认 1 让老自检与仿真不变，
+    /// 每天开门前由 InnDirector 按 InnForecast 同步一次 —— 库存自己不看天数。
+    /// </summary>
+    public float PriceMultiplier { get; set; } = 1f;
+
+    private int Priced(int basePrice)
+    {
+        return Math.Max(1, (int)(basePrice * PriceMultiplier + 0.5f));
+    }
+
     public int Get(IngredientType type)
     {
         return IngredientInfo.IsDefined(type) ? stock[(int)type] : 0;
@@ -95,7 +106,7 @@ public class InnInventory
             }
 
             stock[i] += amount;
-            cost += IngredientInfo.UnitPrice(type) * amount;
+            cost += Priced(IngredientInfo.UnitPrice(type)) * amount;
         }
 
         return cost;
@@ -120,7 +131,7 @@ public class InnInventory
             int amount = Math.Min(IngredientInfo.DailyRestock(type), room);
             if (amount > 0)
             {
-                cost += IngredientInfo.UnitPrice(type) * amount;
+                cost += Priced(IngredientInfo.UnitPrice(type)) * amount;
             }
         }
 
@@ -139,7 +150,7 @@ public class InnInventory
         int room = Capacity - stock[(int)type];
         added = Math.Min(amount, Math.Max(0, room));
         stock[(int)type] += added;
-        return IngredientInfo.UnitPrice(type) * added;
+        return Priced(IngredientInfo.UnitPrice(type)) * added;
     }
 
     /// <summary>料够不够做这道菜（只看库存，不扣）。</summary>

@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4835b0ad28e146768023a1df11ec3186, type: 3}
+  m_Name: guest_beggar
+  m_EditorClassIdentifier: 
+  guestTypeId: beggar
+  displayName: "\u4e5e\u4e10"
+  faction: 0
+  complaintLine: "\u8ba8\u53e3\u6c34\u559d\u4e5f\u884c\uff0c\u600e\u4e48\u8fde\u95e8\u90fd\u8fdb\u4e0d\u5f97\uff1f"
+  roomFeeMultiplier: 0.4
+  wantsMeal: 0
+  desiredRoomTag: 0
+  requirementHint: "\u901a\u8862\uff1a\u4efb\u610f\u6709\u5e8a\u7684\u623f\u95f4"
+  patienceSeconds: 45
+  failBehavior: 0
+  failSilverPenalty: 0
+  failSatisfactionPenalty: 4

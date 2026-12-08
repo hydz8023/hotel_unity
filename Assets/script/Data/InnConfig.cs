@@ -48,6 +48,13 @@ public class InnConfig : ScriptableObject
     [Tooltip("声誉每差 1 点带来的份额变化（0.004 = 0.4%）。差 20 点约多分走 8%")]
     public float rivalStealPerPoint = 0.004f;
 
+    [Tooltip("第 16 周第二家对手。性格与悦来不同：起点低、基准份额低，但成长快、对声誉差更敏感")]
+    public string rival2Name = "醉仙楼";
+    public float rival2Reputation = 55f;
+    public float rival2DailyGrowth = 1.8f;
+    public float rival2StealBase = 0.03f;
+    public float rival2StealPerPoint = 0.006f;
+
     [Header("接待能力")]
     [Tooltip("一张床每天最多接待几位客人。1 = 一床一人（推荐）：这样\"能接几位\"由床的数量决定，空间与钱才真正稀缺")]
     public int bedCapacityPerDay = 1;

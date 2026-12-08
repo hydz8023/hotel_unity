@@ -32,16 +32,41 @@ public class FactionEventOption
     /// <summary>声誉变化（可负）。</summary>
     public readonly int reputation;
 
+    /// <summary>选项直接给的银两（第 17 周事件框架）。和 <see cref="silverCost"/> 可以同时存在（净额 = gain − cost）。</summary>
+    public readonly int silverGain;
+
+    /// <summary>选项对「正邪秤」的影响（第 17 周）。势力事件恒 0，经营事件才会写。</summary>
+    public readonly int alignment;
+
     private readonly FavorDelta[] deltas;
 
     public FactionEventOption(string label, string hint, int silverCost, int reputation,
                               params FavorDelta[] deltas)
+        : this(label, hint, silverCost, reputation, 0, 0, deltas)
+    {
+    }
+
+    private FactionEventOption(string label, string hint, int silverCost, int reputation,
+                               int silverGain, int alignment, FavorDelta[] deltas)
     {
         this.label = label;
         this.hint = hint;
         this.silverCost = silverCost > 0 ? silverCost : 0;
         this.reputation = reputation;
+        this.silverGain = silverGain;
+        this.alignment = alignment;
         this.deltas = deltas ?? Array.Empty<FavorDelta>();
+    }
+
+    /// <summary>
+    /// 给选项挂「银两 + 正邪」两种后果，不新增构造重载 ——
+    /// <c>params FavorDelta[]</c> 必须留在最后，插参数会让第 14 周那 8 条事件全改一遍。
+    /// 返回新对象（字段全是 readonly），原对象不动，数据表可安全复用。
+    /// </summary>
+    public FactionEventOption WithOutcome(int gainSilver, int alignmentDelta)
+    {
+        return new FactionEventOption(label, hint, silverCost, reputation,
+            gainSilver, alignmentDelta, deltas);
     }
 
     public int DeltaCount => deltas.Length;
@@ -83,6 +108,18 @@ public class FactionEventOption
         if (reputation != 0)
         {
             text = Append(text, $"声誉 {Signed(reputation)}");
+        }
+
+        if (alignment != 0)
+        {
+            text = Append(text, $"正邪 {InnAlignment.Signed(alignment)}");
+        }
+
+        // 花出去的和拿进来的分开写：只写净额会让「花 30 两、赚 50 两」看起来像白捡 20 两，
+        // 玩家在账本里核对时会以为 UI 在骗人。
+        if (silverGain > 0)
+        {
+            text = Append(text, $"银两 +{silverGain}");
         }
 
         if (silverCost > 0)

@@ -56,9 +56,29 @@ public static class GuestGenerator
             GuestFaction.Court,
             "公差在身，连间空房都腾不出？");
 
+        // 第 17 周：三类新客。分工不重复 ——
+        // 镖师吃兵器房但赔钱风险高、乞丐便宜好伺候但不点餐、密探最挑剔也最来钱。
+        UpsertGuest("escort", "镖师", 1.3f, 28f, RoomTag.Weapon,
+            "兵器：兵器架 + 地毯",
+            GuestFailBehavior.LeaveWithPenalty, 8f, 15, true,
+            GuestFaction.Guild,
+            "押镖的刀枪都没处搁，这店怎么歇脚？");
+
+        UpsertGuest("beggar", "乞丐", 0.4f, 45f, RoomTag.None,
+            "通衢：任意有床的房间",
+            GuestFailBehavior.BadReview, 4f, 0, false,
+            GuestFaction.None,
+            "讨口水喝也行，怎么连门都进不得？");
+
+        UpsertGuest("spy", "密探", 1.8f, 16f, RoomTag.Quiet,
+            "静修：屏风 + 远离入口",
+            GuestFailBehavior.LeaveWithPenalty, 6f, 20, false,
+            GuestFaction.Court,
+            "屋外一眼望穿，叫我怎么盯人？");
+
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 5 类客人数据。");
+        Debug.Log("[GuestGenerator] 已生成/更新 Assets/Resources/InnConfig.asset 与 8 类客人数据。");
     }
 
     private static InnConfig EnsureConfig()

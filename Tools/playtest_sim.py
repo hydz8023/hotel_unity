@@ -28,6 +28,7 @@ Playtest 模型仿真（不启动 Unity，不做真实输入）。
 """
 
 import glob
+import math
 import os
 import random
 import re
@@ -61,6 +62,80 @@ REP_LOSS_TROUBLE = 5.0        # InnReputation.LossPerTrouble
 GUARD_TROUBLE_LOSS = 3.0
 
 STEAL_RATE_MIN, STEAL_RATE_MAX = 0.02, 0.40   # InnRival.MinStealRate / MaxStealRate
+
+# 第 17 周：三档预设难度，与 InnDifficultyTable 逐项对齐。
+# 「江湖掌柜」必须全 1 —— 第 9–16 周所有仿真结论都按这一档量。
+DIFFICULTIES = {
+    "闲云野鹤": {"silver": 1.5, "wage": 0.8, "patience": 1.3, "picky": 0.0,
+                 "chance": 0.7, "severity": 0.6},
+    "江湖掌柜": {"silver": 1.0, "wage": 1.0, "patience": 1.0, "picky": 0.0,
+                 "chance": 1.0, "severity": 1.0},
+    "龙门客栈": {"silver": 0.7, "wage": 1.25, "patience": 0.9, "picky": 0.5,
+                 "chance": 1.3, "severity": 1.4},
+}
+
+def difficulty_tier(name):
+    return DIFFICULTIES.get(name, DIFFICULTIES["江湖掌柜"])
+
+def scaled_wage(base, tier):
+    return int(math.ceil(base * tier["wage"]))
+
+def scaled_severity(base, tier):
+    """只放大负面；奖励不动（InnDifficultyTable.Severity）。"""
+    return base if base >= 0 else -max(1, int(round(-base * tier["severity"])))
+
+def take_rival_guests(rivals, town_flow, reputation):
+    """两家对手分账，与 InnRivals.TakeGuests 同口径。
+
+    rivals 每项 = [名字, 声誉, 日涨, 基准份额, 每点份额, carry]。
+    每家按「本镇总客流」独立算想抢几位（并行口径），额度按先后顺序发放（串行口径），
+    合计不超过 town_flow - 1。被额度截断的部分留在 carry 里，不作废。
+    """
+    if town_flow <= 0:
+        return 0
+    room = max(0, town_flow - 1)
+    taken_total = 0
+    for rv in rivals:
+        steal_rate = rv[3] + (rv[1] - reputation) * rv[4]
+        steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
+        want = town_flow * steal_rate + rv[5]
+        quota = max(0, room - taken_total)
+        taken = min(int(want), quota)
+        rv[5] = max(0.0, min(1.0, want - taken))
+        taken_total += taken
+    return taken_total
+
+
+# 第 16 周：前瞻风闻，与 InnForecast 同口径（今天预告、明天生效）
+FORECAST_CYCLE = [0, 1, 0, 2, 3, 0, 1, 2]   # 0=无 1=涨价 2=节日 3=淡日
+FORECAST_PRICE_MULT = 2.0                    # 米菜单价 1 两，×1.5 取整后也是 ×2
+FORECAST_FESTIVAL_FEE = 4
+FORECAST_FESTIVAL_GUESTS = 2
+FORECAST_QUIET_GUESTS = 2
+
+
+def forecast_for_day(day):
+    if day <= 0 or day < 3:
+        return 0
+    return FORECAST_CYCLE[(day - 3) % len(FORECAST_CYCLE)]
+
+
+def forecast_active(day):
+    return forecast_for_day(day - 1)
+
+
+def forecast_guest_delta(day):
+    k = forecast_active(day)
+    return FORECAST_FESTIVAL_GUESTS if k == 2 else (-FORECAST_QUIET_GUESTS if k == 3 else 0)
+
+
+def forecast_room_fee_bonus(day):
+    return FORECAST_FESTIVAL_FEE if forecast_active(day) == 2 else 0
+
+
+def forecast_price_mult(day):
+    return FORECAST_PRICE_MULT if forecast_active(day) == 1 else 1.0
+
 
 # FurnitureTag 下标（顺序即序列化值，见 Assets/script/FurnitureTag.cs）
 TAG_LODGING, TAG_QUIET, TAG_WEAPON, TAG_KITCHEN, TAG_DINING = 0, 1, 2, 3, 4
@@ -258,10 +333,18 @@ def load_config():
         "mealSeatsPerBonus": int(raw.get("mealSeatsPerBonus", 3)),
         "mealSeatBonusMax": int(raw.get("mealSeatBonusMax", 4)),
         "mealCabinetBonusMax": int(raw.get("mealCabinetBonusMax", 3)),
+        # 第 17 周补：第 16 周加第二家时漏读了老店名字，主函数只要一打印就 KeyError
+        "rivalName": str(raw.get("rivalName", "悦来客栈")),
         "rivalReputation": float(raw.get("rivalReputation", 70)),
         "rivalDailyGrowth": float(raw.get("rivalDailyGrowth", 1.2)),
         "rivalStealBase": float(raw.get("rivalStealBase", 0.06)),
         "rivalStealPerPoint": float(raw.get("rivalStealPerPoint", 0.004)),
+        # 第 16 周：第二家对手（起点低、成长快、对声誉更敏感）
+        "rival2Name": str(raw.get("rival2Name", "醉仙楼")),
+        "rival2Reputation": float(raw.get("rival2Reputation", 55)),
+        "rival2DailyGrowth": float(raw.get("rival2DailyGrowth", 1.8)),
+        "rival2StealBase": float(raw.get("rival2StealBase", 0.03)),
+        "rival2StealPerPoint": float(raw.get("rival2StealPerPoint", 0.006)),
         # 第 11 周：缺料时客人吃不上饭的满意度惩罚
         "outOfStockPenalty": float(raw.get("outOfStockPenalty", 3)),
         # 第 12 周：标签房溢价 / 匹配加成 / 不匹配惩罚
@@ -610,7 +693,7 @@ def consume(recipe, stock):
         stock[t] -= c
 
 
-def restock_daily(stock, capacity):
+def restock_daily(stock, capacity, price_mult=1.0):
     """每日开门自动到货（只给米和菜），返回花掉的钱。"""
     cost = 0
     for ing, amount in ING_DAILY.items():
@@ -619,18 +702,18 @@ def restock_daily(stock, capacity):
         if add <= 0:
             continue
         stock[ing] = stock.get(ing, 0) + add
-        cost += ING_PRICE[ing] * add
+        cost += max(1, round(ING_PRICE[ing] * price_mult)) * add
     return cost
 
 
-def buy_ingredient(stock, ing, amount, capacity):
+def buy_ingredient(stock, ing, amount, capacity, price_mult=1.0):
     """手动采买（受上限截断），返回实际花费。"""
     room = capacity - stock.get(ing, 0)
     add = min(amount, max(0, room))
     if add <= 0:
         return 0
     stock[ing] = stock.get(ing, 0) + add
-    return ING_PRICE[ing] * add
+    return max(1, round(ING_PRICE[ing] * price_mult)) * add
 
 
 # ── 跑堂与工钱（第 15 周）────────────────────────────────
@@ -682,25 +765,26 @@ class WaiterDay:
         return arrive
 
 
-def wage_cost(cfg, waiter, cook, steward, storyteller=False, guard=False):
-    """开工预付的工钱：按「在岗」算，不按「有没有这个岗位」（InnPayroll.TotalWage）。"""
+def wage_cost(cfg, waiter, cook, steward, storyteller=False, guard=False, wage_mul=1.0):
+    """开工预付的工钱：按「在岗」算，不按「有没有这个岗位」（InnPayroll.TotalWage）。
+    第 17 周：倍率只作用于日薪，雇金是一次性投资不放大。"""
     total = 0
     if waiter:
-        total += cfg["waiterDailyWage"]
+        total += scaled_wage(cfg["waiterDailyWage"], {"wage": wage_mul})
     if cook:
-        total += cfg["cookDailyWage"]
+        total += scaled_wage(cfg["cookDailyWage"], {"wage": wage_mul})
     if steward:
-        total += cfg["stewardDailyWage"]
+        total += scaled_wage(cfg["stewardDailyWage"], {"wage": wage_mul})
     if storyteller:
-        total += cfg["storytellerDailyWage"]
+        total += scaled_wage(cfg["storytellerDailyWage"], {"wage": wage_mul})
     if guard:
-        total += cfg["guardDailyWage"]
+        total += scaled_wage(cfg["guardDailyWage"], {"wage": wage_mul})
     return total
 
 
-def pay_wages(cfg, silver, waiter, cook, steward, storyteller=False, guard=False):
+def pay_wages(cfg, silver, waiter, cook, steward, storyteller=False, guard=False, wage_mul=1.0):
     """返回 (实付, 欠着)。真机上 InnPayroll.WhoToCut 会逐个岗位能付就先付，这里只留总额。"""
-    owed = wage_cost(cfg, waiter, cook, steward, storyteller, guard)
+    owed = wage_cost(cfg, waiter, cook, steward, storyteller, guard, wage_mul)
     paid = min(silver, owed)
     return paid, owed - paid
 
@@ -716,7 +800,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
                  menu_ids=None, recipes=None, stock=None, capacity=INV_BASE_CAP,
                  rank_room_bonus=0, favor=None,
                  waiter=None, cook=True, dao_bonus=0.0, qinggong_mul=1.0,
-                 scholar_count=0, storyteller=False, guard=False):
+                 scholar_count=0, storyteller=False, guard=False, forecast_fee_bonus=0,
+                 patience_mul=1.0):
     # target 由调用方算好（本镇客流先被对街分走一部分）；不传则按旧口径自己摇
     if target is None:
         target = rng.randint(cfg["guestsPerDayMin"] + guest_bonus, cfg["guestsPerDayMax"] + guest_bonus)
@@ -795,7 +880,7 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
             occupied.add(decision["roomIndex"])
             served += 1
 
-            room_part = room_fee_of(guest, layout, cfg, rank_room_bonus)
+            room_part = room_fee_of(guest, layout, cfg, rank_room_bonus) + forecast_fee_bonus
             # 标签房溢价：只有掌柜在岗才收得到（分房是他的活）
             if decision["matched"] and guest["wish"] != ROOM_NONE and steward:
                 premium = cfg["roomTagFeeBonus"]
@@ -869,7 +954,7 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         reason = decision["reason"]
         key = f'{guest["name"]}:{reason}'
         lost_breakdown[key] = lost_breakdown.get(key, 0) + 1
-        last_end = max(last_end, walk_done + guest["patience"])
+        last_end = max(last_end, walk_done + guest["patience"] * patience_mul)
 
         if guest["failBehavior"] == FAIL_CAUSE_TROUBLE:
             satisfaction = max(0.0, satisfaction - guest["failSatisfaction"] * 2.0)
@@ -994,8 +1079,11 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         silver = 150
         satisfaction = INITIAL_SATISFACTION
         reputation = INITIAL_REPUTATION
-        rival_rep = cfg["rivalReputation"]
-        rival_carry = 0.0
+        rivals = [[cfg["rivalName"] if "rivalName" in cfg else "悦来客栈",
+                   cfg["rivalReputation"], cfg["rivalDailyGrowth"],
+                   cfg["rivalStealBase"], cfg["rivalStealPerPoint"], 0.0],
+                  [cfg["rival2Name"], cfg["rival2Reputation"], cfg["rival2DailyGrowth"],
+                   cfg["rival2StealBase"], cfg["rival2StealPerPoint"], 0.0]]
         owned = []          # [{'id','tags','distance'}]
         rooms = []          # [{'tag'}]
         stock = {i: 0 for i in range(4)}
@@ -1003,6 +1091,7 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
         day_rows = []
 
         for day in range(1, days + 1):
+            price_mult = forecast_price_mult(day)
             # 开工先付工钱（StartDay → PayDailyWages），在买家具与备料之前
             wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward)
             silver -= wage_paid
@@ -1038,36 +1127,35 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
             if menu_ids is not None:
                 cabinets = sum(1 for f in owned if TAG_STORAGE in f["tags"])
                 capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
-                ing_spent += restock_daily(stock, capacity)
+                ing_spent += restock_daily(stock, capacity, price_mult)
                 if daily_buy:
                     for ing, target in daily_buy.items():
                         # 补到目标库存，不是每天固定买 N 份 —— 固定买会在库存里堆钱，把「卖贵菜」
                         # 的毛利全压成存货，模拟出来的结论就不是玩家的真实选择
                         need = max(0, target - stock.get(ing, 0))
-                        affordable = min(need, silver // max(1, ING_PRICE[ing]))
-                        ing_spent += buy_ingredient(stock, ing, affordable, capacity)
+                        affordable = min(need, silver // max(1, round(ING_PRICE[ing] * price_mult)))
+                        ing_spent += buy_ingredient(stock, ing, affordable, capacity, price_mult)
 
             bonus = expand_count * cfg["expandGuestBonus"]
-            town_flow = rng.randint(cfg["guestsPerDayMin"] + bonus, cfg["guestsPerDayMax"] + bonus)
-            # 与 InnRival.TakeGuests 同口径：份额按声誉差算，小数部分跨天累积
-            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
-            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
-            want = town_flow * steal_rate + rival_carry
-            stolen = int(want)
-            stolen = min(stolen, max(0, town_flow - 1))
-            rival_carry = max(0.0, min(1.0, want - stolen))
+            town_flow = max(1, rng.randint(cfg["guestsPerDayMin"] + bonus, cfg["guestsPerDayMax"] + bonus) + forecast_guest_delta(day))
+            # 与 InnRivals.TakeGuests 同口径：两家各按本镇总客流算份额（并行），
+            # 按先后顺序发额度（串行、老店优先），小数各自跨天累积，至少留 1 位给玩家。
+            stolen = take_rival_guests(rivals, town_flow, reputation)
 
             row = simulate_day(day, owned, rooms, silver, satisfaction, cfg, guests, rng, bonus,
                                target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
                                steward=steward, menu_ids=menu_ids, recipes=recipes, stock=stock,
                                waiter=waiter_on, cook=cook_on,
-                               dao_bonus=dao_bonus, qinggong_mul=qinggong_mul)
+                               dao_bonus=dao_bonus, qinggong_mul=qinggong_mul,
+                               forecast_fee_bonus=forecast_room_fee_bonus(day),
+                               patience_mul=1.0)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
-            rival_rep += cfg["rivalDailyGrowth"]
+            for rv in rivals:
+                rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
-            row["rivalRep"] = rival_rep
+            row["rivalRep"] = rivals[0][1]
             row["wage"] = wage_paid
             row["wageUnpaid"] = wage_unpaid
             row["expense"] = spent + ing_spent + wage_paid
@@ -1154,14 +1242,16 @@ def aggregate(name, results):
 def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False,
                    menu_ids=None, recipes=None, daily_buy=None, seed=20261202,
                    staff=None, dao_bonus=0.0, qinggong_mul=1.0,
-                   storyteller=False, tea_seats=0, guard=False):
+                   storyteller=False, tea_seats=0, guard=False, difficulty=None):
     """固定布局跑 N 天：不买东西、不扩建，只回答「这套摆法一天能挣多少」。
 
     菜谱模式与客房标签模式都用它 —— 那两块的变量是菜单和挂牌，不是攒钱节奏。
     staff / dao_bonus / qinggong_mul 是第 15 周的三个开关：谁在岗、刀法几级、轻功几级。
     storyteller / tea_seats 是第 15 周第 3 步：雇了说书人没有、大堂有几个餐位。
     **在岗 ≠ 开讲**（InnStoryteller.CanPerform）：餐位不够就是每天白付 18 两工钱。
+    difficulty 是第 17 周的三档预设：改开局银两 / 日薪 / 耐心，不改房费与菜价。
     """
+    tier = difficulty_tier(difficulty)
     results = []
 
     staff = staff or {}
@@ -1172,38 +1262,40 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
 
     for t in range(trials):
         rng = random.Random(seed + t)
-        silver = 150
+        silver = round(150 * tier["silver"])
         satisfaction = INITIAL_SATISFACTION
         reputation = INITIAL_REPUTATION
-        rival_rep = cfg["rivalReputation"]
-        rival_carry = 0.0
+        rivals = [[cfg["rivalName"] if "rivalName" in cfg else "悦来客栈",
+                   cfg["rivalReputation"], cfg["rivalDailyGrowth"],
+                   cfg["rivalStealBase"], cfg["rivalStealPerPoint"], 0.0],
+                  [cfg["rival2Name"], cfg["rival2Reputation"], cfg["rival2DailyGrowth"],
+                   cfg["rival2StealBase"], cfg["rival2StealPerPoint"], 0.0]]
         stock = {i: 0 for i in range(4)}
         cabinets = sum(1 for f in layout if TAG_STORAGE in f["tags"])
         capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
         day_rows = []
 
         for day in range(1, days + 1):
+            price_mult = forecast_price_mult(day)
             wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward, storyteller,
-                                               guard)
+                                               guard, tier["wage"])
             silver -= wage_paid
 
             ing_spent = 0
             if menu_ids is not None:
-                ing_spent += restock_daily(stock, capacity)
+                ing_spent += restock_daily(stock, capacity, price_mult)
                 if daily_buy:
                     for ing, target in daily_buy.items():
                         # 补到目标库存，不是每天固定买 N 份 —— 固定买会在库存里堆钱，把「卖贵菜」
                         # 的毛利全压成存货，模拟出来的结论就不是玩家的真实选择
                         need = max(0, target - stock.get(ing, 0))
-                        affordable = min(need, silver // max(1, ING_PRICE[ing]))
-                        ing_spent += buy_ingredient(stock, ing, affordable, capacity)
+                        affordable = min(need, silver // max(1, round(ING_PRICE[ing] * price_mult)))
+                        ing_spent += buy_ingredient(stock, ing, affordable, capacity, price_mult)
 
-            town_flow = rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"])
-            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
-            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
-            want = town_flow * steal_rate + rival_carry
-            stolen = min(int(want), max(0, town_flow - 1))
-            rival_carry = max(0.0, min(1.0, want - stolen))
+            town_flow = max(1, rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"]) + forecast_guest_delta(day))
+            # 与 InnRivals.TakeGuests 同口径：两家各按本镇总客流算份额（并行），
+            # 按先后顺序发额度（串行、老店优先），小数各自跨天累积，至少留 1 位给玩家。
+            stolen = take_rival_guests(rivals, town_flow, reputation)
 
             # 第 15 周第 3 步：说书人招来的文人是**增量客流**，接在分账之后加
             target = town_flow - stolen
@@ -1216,13 +1308,16 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
                                capacity=capacity, waiter=waiter_on, cook=cook_on,
                                dao_bonus=dao_bonus, qinggong_mul=qinggong_mul,
                                scholar_count=STORYTELLER_SCHOLAR_PER_DAY if performing else 0,
-                               storyteller=performing, guard=guard)
+                               storyteller=performing, guard=guard,
+                               forecast_fee_bonus=forecast_room_fee_bonus(day),
+                               patience_mul=tier["patience"])
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
-            rival_rep += cfg["rivalDailyGrowth"]
+            for rv in rivals:
+                rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
-            row["rivalRep"] = rival_rep
+            row["rivalRep"] = rivals[0][1]
             row["wage"] = wage_paid
             row["wageUnpaid"] = wage_unpaid
             row["expense"] = ing_spent + wage_paid
@@ -1301,8 +1396,11 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
         silver = 150
         satisfaction = INITIAL_SATISFACTION
         reputation = INITIAL_REPUTATION
-        rival_rep = cfg["rivalReputation"]
-        rival_carry = 0.0
+        rivals = [[cfg["rivalName"] if "rivalName" in cfg else "悦来客栈",
+                   cfg["rivalReputation"], cfg["rivalDailyGrowth"],
+                   cfg["rivalStealBase"], cfg["rivalStealPerPoint"], 0.0],
+                  [cfg["rival2Name"], cfg["rival2Reputation"], cfg["rival2DailyGrowth"],
+                   cfg["rival2StealBase"], cfg["rival2StealPerPoint"], 0.0]]
         stock = {i: 0 for i in range(4)}
         cabinets = sum(1 for f in layout if TAG_STORAGE in f["tags"])
         capacity = INV_BASE_CAP + cabinets * INV_CAP_PER_CABINET
@@ -1312,19 +1410,20 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
         min_favor = {f: 0.0 for f in FAVOR_FACTIONS}
 
         for day in range(1, days + 1):
+            price_mult = forecast_price_mult(day)
             favor.begin_day()
 
             # 工钱开工预付，和真机 StartDay 同序（先付人，再备料）
             wage_paid, wage_unpaid = pay_wages(cfg, silver, waiter_on, cook_on, steward)
             silver -= wage_paid
 
-            ing_spent = restock_daily(stock, capacity)
+            ing_spent = restock_daily(stock, capacity, price_mult)
             if daily_buy:
                 for ing, target_stock in daily_buy.items():
                     # 补到目标库存（不是每天固定买 N 份），与 simulate_round 同口径
                     need = max(0, target_stock - stock.get(ing, 0))
-                    affordable = min(need, silver // max(1, ING_PRICE[ing]))
-                    ing_spent += buy_ingredient(stock, ing, affordable, capacity)
+                    affordable = min(need, silver // max(1, round(ING_PRICE[ing] * price_mult)))
+                    ing_spent += buy_ingredient(stock, ing, affordable, capacity, price_mult)
             # 食材钱当场扣（simulate_fixed 里这笔没从银两里减，只记在 expense；
             # 势力模式要看 15 天的钱够不够买肉买酒，所以这里扣实）
             silver -= ing_spent
@@ -1357,23 +1456,23 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
                     menu_today.append(rid)
                     unlocked_on.setdefault(fac, day)
 
-            town_flow = rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"])
-            steal_rate = cfg["rivalStealBase"] + (rival_rep - reputation) * cfg["rivalStealPerPoint"]
-            steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
-            want = town_flow * steal_rate + rival_carry
-            stolen = min(int(want), max(0, town_flow - 1))
-            rival_carry = max(0.0, min(1.0, want - stolen))
+            town_flow = max(1, rng.randint(cfg["guestsPerDayMin"], cfg["guestsPerDayMax"]) + forecast_guest_delta(day))
+            stolen = take_rival_guests(rivals, town_flow, reputation)
 
             row = simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng,
                                target=town_flow - stolen, town_flow=town_flow, rival_stolen=stolen,
                                steward=steward, menu_ids=menu_today, recipes=recipes, stock=stock,
                                capacity=capacity, favor=favor,
-                               waiter=waiter_on, cook=cook_on)
+                               waiter=waiter_on, cook=cook_on,
+                               forecast_fee_bonus=forecast_room_fee_bonus(day),
+                               patience_mul=1.0)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
             reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
-            rival_rep += cfg["rivalDailyGrowth"]
+            for rv in rivals:
+                rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
+            row["rivalRep"] = rivals[0][1]
             row["ingExpense"] = ing_spent
             row["eventCost"] = event_cost
             row["wage"] = wage_paid
@@ -1875,10 +1974,12 @@ def main():
     print(f"配置：房费基准 {cfg['baseRoomFee']}、餐饮 {cfg['mealPrice']}、本镇客流 "
           f"{cfg['guestsPerDayMin']}–{cfg['guestsPerDayMax']}、到达间隔 "
           f"{cfg['spawnIntervalMin']:.0f}–{cfg['spawnIntervalMax']:.0f}s、静修距离 ≥{cfg['quietDistance']} 格")
-    print(f"对街：声誉 {cfg['rivalReputation']:.0f}（每天 +{cfg['rivalDailyGrowth']:.1f}）、"
-          f"基准份额 {cfg['rivalStealBase'] * 100:.0f}%、每点声誉差 {cfg['rivalStealPerPoint'] * 100:.1f}%"
-          f" → 玩家开局声誉 {INITIAL_REPUTATION:.0f} 时约被分走 "
-          f"{(cfg['rivalStealBase'] + (cfg['rivalReputation'] - INITIAL_REPUTATION) * cfg['rivalStealPerPoint']) * 100:.0f}%")
+    print(f"对街两家：{cfg['rivalName']}（声誉 {cfg['rivalReputation']:.0f} / +{cfg['rivalDailyGrowth']:.1f} / "
+          f"基准 {cfg['rivalStealBase'] * 100:.0f}% / 每点 {cfg['rivalStealPerPoint'] * 100:.1f}%）+ "
+          f"{cfg['rival2Name']}（声誉 {cfg['rival2Reputation']:.0f} / +{cfg['rival2DailyGrowth']:.1f} / "
+          f"基准 {cfg['rival2StealBase'] * 100:.0f}% / 每点 {cfg['rival2StealPerPoint'] * 100:.1f}%）")
+    print("          两家各按本镇总客流算份额（并行）、按顺序发额度（老店优先、至少留 1 位给玩家）")
+    print("前瞻风闻：第 4 天起 8 天循环 —— 涨价（食材 ×2）/ 节日（房费 +4、客流 +2）/ 淡日（客流 −2），今日预告明日生效")
     print()
     print("客人：" + "、".join(
         f'{g["name"]}(×{g["mult"]}, {FACTION_NAME[g["faction"]]}, 耐心{g["patience"]:.0f}s, '
@@ -2263,8 +2364,69 @@ def main():
     else:
         tail = (f'连「冷淡 ≤{FAVOR_COLD_AT}」都还没压到（最低 {crush_low:.0f}），'
                 f'负向两条分支仍然等于没上线。')
+
+    print()
+    simulate_difficulty_section(cfg, guests, trials, menu_layout, menu_rooms, recipes, base_menu)
+    simulate_event_section(os.path.join(ROOT, "Assets", "script", "InnEventCatalog.cs"))
     print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
           f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
+
+
+def simulate_difficulty_section(cfg, guests, trials, layout, rooms, recipes, base_menu, days=10):
+    """第 17 周：同一套满配布局跑三档，量「本钱 / 工钱 / 净额 / 回本」差多少。
+
+    难度不改房费与菜价 —— 收入端完全一致，差异全来自开局银两、日薪和客人耐心。
+    耐心只影响客人离场时刻（当日时长），不影响接客判定，所以这里不会凭空多出收入。
+    """
+    print("## 三档难度（第 17 周：同一套满配布局 + 同一份菜单）")
+    print()
+    print("| 档位 | 开局银两 | 日薪合计 | 第10天净额 | 第10天声誉 | 当日时长 | 回本天数 |")
+    print("| :-- | --: | --: | --: | --: | --: | --: |")
+    rows = []
+    for label, tier in DIFFICULTIES.items():
+        r = simulate_fixed(label, days, layout, rooms, cfg, guests, trials,
+                           menu_ids=base_menu, recipes=recipes, difficulty=label)
+        d = r["days"][-1]
+        starting = round(150 * tier["silver"])
+        wage = d["wage"][0]
+        net = d["income"][0] - d["expense"][0]
+        payback = starting / net if net > 0 else float("inf")
+        rows.append((label, starting, wage, net, d["reputation"][0], d["seconds"][0], payback))
+        print(f'| {label} | {starting} 两 | {wage:.0f} 两 | {net:.0f} 两/日 | '
+              f'{d["reputation"][0]:.0f} | {d["seconds"][0] / 60:.1f} 分 | {payback:.2f} 天 |')
+    print()
+    base = rows[1]
+    print(f'  相对基准：闲云开局多 {rows[0][1] - base[1]} 两、日薪少 {base[2] - rows[0][2]:.0f} 两，'
+          f'净额 {rows[0][3] - base[3]:+.0f} 两/日；龙门开局少 {base[1] - rows[2][1]} 两、'
+          f'日薪多 {rows[2][2] - base[2]:.0f} 两，净额 {rows[2][3] - base[3]:+.0f} 两/日。')
+    print('  事件率 0.35 / 0.45 / 0.585 是另一层压力：龙门不是把账本打折，是「钱更紧 + 事更多」。')
+    print()
+
+
+def simulate_event_section(catalog_path, days=10, trials=500, seed=20261211):
+    """第 17 周：经营事件密度。只量「10 天能遇到几件」，后果结算走 C# 自检钉死。"""
+    with open(catalog_path, encoding="utf-8") as f:
+        src = f.read()
+    total = src.count("new InnEvent(")
+    print(f"## 随机事件（第 17 周：{total} 条经营事件 + 势力事件八条，两类互斥）")
+    print()
+    print("| 档位 | 事件触发率/天 | 10 天遇到件数 | 见到不同件数（上界） |")
+    print("| :-- | --: | --: | --: |")
+    for label, tier in DIFFICULTIES.items():
+        chance = min(1.0, max(0.0, 0.45 * tier["chance"]))
+        counts = []
+        for t in range(trials):
+            rng = random.Random(seed + t)
+            counts.append(sum(1 for _ in range(days) if rng.random() < chance))
+        mean = statistics.mean(counts)
+        distinct = min(total, mean)
+        print(f"| {label} | {chance:.3f} | {mean:.1f} 件 | {distinct:.1f}/{total} |")
+    print()
+    print(f'  默认 10 天局约 {0.45 * days:.1f} 件经营事件 + 势力事件约 {0.5 * days:.1f} 件，'
+          f'合计远超「2 小时遇到 3 种」的里程碑。')
+    print('  注意：这是「今天有没有事」的频率，不含冷却去重；同一条至少隔 4 天，'
+          '真实不同件数会低于上界。事件后果由 InnDirector.TryResolveInnEventOption 兑现。')
+    print()
 
 
 if __name__ == "__main__":

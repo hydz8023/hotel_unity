@@ -11,7 +11,20 @@ public class PlayerWallet : MonoBehaviour
     [SerializeField] private int initialSilver = 150;
     [SerializeField] private int silver;
 
+    /// <summary>
+    /// 开档难度（第 17 周）。真源在主界面选择时写进 PlayerPrefs，钱包在 Awake / ResetToInitial 时读。
+    /// 不在 Inspector 里改：难度是「一局开始就定死」的口径，和布局存档无关。
+    /// </summary>
+    private InnDifficultyLevel difficulty = InnDifficultyLevel.Normal;
+
     public int Silver => silver;
+
+    /// <summary>未乘难度系数的基准开局银两（面板展示「这一档开局多少两」用）。</summary>
+    public int BaseInitialSilver => initialSilver;
+
+    public InnDifficultyLevel Difficulty => difficulty;
+
+    public InnDifficultyTier DifficultyTier => InnDifficultyTable.Get(difficulty);
 
     /// <summary>银两变化时触发（参数为最新银两）。</summary>
     public System.Action<int> OnSilverChanged;
@@ -25,7 +38,17 @@ public class PlayerWallet : MonoBehaviour
         }
 
         Instance = this;
-        silver = initialSilver;
+        ApplyDifficulty(InnDifficultyTable.FromValue(PlayerPrefs.GetInt(InnDifficultyTable.PrefsKey, 1)));
+    }
+
+    /// <summary>
+    /// 主界面选档后调用：重新按难度算开局银两。
+    /// 只有「还没开工」时才有意义 —— 开局后调用等于白送钱/白扣钱，所以 MainScreenPanel 之外不要调。
+    /// </summary>
+    public void ApplyDifficulty(InnDifficultyLevel level)
+    {
+        difficulty = InnDifficultyTable.Get(level).level;
+        ResetToInitial();
     }
 
     private void OnDestroy()
@@ -69,7 +92,7 @@ public class PlayerWallet : MonoBehaviour
     /// <summary>重置到起始银两（playtest 重开一局用）。</summary>
     public void ResetToInitial()
     {
-        silver = initialSilver;
+        silver = InnDifficultyTable.StartingSilver(initialSilver, DifficultyTier);
         OnSilverChanged?.Invoke(silver);
     }
 }

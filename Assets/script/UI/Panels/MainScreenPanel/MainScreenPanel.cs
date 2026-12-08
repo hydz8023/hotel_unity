@@ -4,10 +4,22 @@ using UnityEngine.UI;
 /// <summary>
 /// 主界面：启动时展示，点击「开始经营」关闭自身并打开 HUD 进入游戏。
 /// 生成器模式：字段绑定位于 MainScreenPanelBase，此处仅承载业务逻辑。
+///
+/// 第 17 周起多一段**开档难度选择**：三档按钮动态建在根 RectTransform 上，
+/// 不碰预制体（改 prefab 会被生成器覆盖）。选择即写 PlayerPrefs + 重算开局银两，
+/// 进游戏后难度锁死，只有 F8 重开一局回主界面才能换。
 /// </summary>
 public class MainScreenPanel : MainScreenPanelBase
 {
+    private static readonly Color NormalButtonColor = new Color(0.24f, 0.25f, 0.29f, 0.96f);
+    private static readonly Color SelectedButtonColor = new Color(0.42f, 0.34f, 0.18f, 0.98f);
+    private static readonly Color SelectedTextColor = new Color(1f, 0.88f, 0.58f);
+    private static readonly Color NormalTextColor = new Color(0.88f, 0.88f, 0.9f);
+
     private bool enteringGame;
+    private bool difficultyBuilt;
+    private readonly Button[] difficultyButtons = new Button[InnDifficultyTable.Count];
+    private Text difficultyDesc;
 
     private void Awake()
     {
@@ -19,6 +31,8 @@ public class MainScreenPanel : MainScreenPanelBase
     public override void OnShow(object param)
     {
         enteringGame = false;
+        BuildDifficultyUi();
+        RefreshDifficultyUi();
 
         if (button != null)
         {
@@ -52,6 +66,142 @@ public class MainScreenPanel : MainScreenPanelBase
         {
             RequestClose();
         }
+    }
+
+    // ── 开档难度 ────────────────────────────────────────────
+
+    private void BuildDifficultyUi()
+    {
+        if (difficultyBuilt)
+        {
+            return;
+        }
+
+        difficultyBuilt = true;
+
+        Text label = CreateText(transform, "DifficultyLabel", "开档难度（开局后不可改）",
+            TextAnchor.MiddleCenter, 17);
+        label.color = new Color(0.82f, 0.76f, 0.62f);
+        Place(label.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-330f, 108f), new Vector2(330f, 150f));
+
+        for (int i = 0; i < InnDifficultyTable.Count; i++)
+        {
+            int captured = i;
+            InnDifficultyTier tier = InnDifficultyTable.At(i);
+            Button btn = CreateButton(transform, "Difficulty" + tier.level, tier.name, NormalButtonColor);
+            Place(btn.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(-330f + i * 220f, 20f), new Vector2(-120f + i * 220f, 96f));
+            btn.onClick.AddListener(() => SelectDifficulty(captured));
+            difficultyButtons[i] = btn;
+        }
+
+        difficultyDesc = CreateText(transform, "DifficultyDesc", string.Empty,
+            TextAnchor.MiddleCenter, 15);
+        difficultyDesc.color = new Color(0.74f, 0.75f, 0.78f);
+        Place(difficultyDesc.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-380f, -32f), new Vector2(380f, 12f));
+    }
+
+    private void RefreshDifficultyUi()
+    {
+        int current = InnDifficultyTable.ToValue(CurrentDifficulty());
+        for (int i = 0; i < difficultyButtons.Length; i++)
+        {
+            if (difficultyButtons[i] == null)
+            {
+                continue;
+            }
+
+            bool selected = i == current;
+            difficultyButtons[i].GetComponent<Image>().color =
+                selected ? SelectedButtonColor : NormalButtonColor;
+            Text text = difficultyButtons[i].GetComponentInChildren<Text>(true);
+            if (text != null)
+            {
+                text.color = selected ? SelectedTextColor : NormalTextColor;
+            }
+        }
+
+        if (difficultyDesc != null)
+        {
+            InnDifficultyTier tier = InnDifficultyTable.At(current);
+            int baseSilver = PlayerWallet.Instance != null
+                ? PlayerWallet.Instance.BaseInitialSilver
+                : InnDifficultyTable.NormalStartingSilver;
+            int silver = InnDifficultyTable.StartingSilver(baseSilver, tier);
+            difficultyDesc.text = $"{tier.name}：{tier.summary}　开局 {silver} 两";
+        }
+    }
+
+    private static InnDifficultyLevel CurrentDifficulty()
+    {
+        return InnDifficultyTable.FromValue(PlayerPrefs.GetInt(InnDifficultyTable.PrefsKey, 1));
+    }
+
+    private void SelectDifficulty(int index)
+    {
+        InnDifficultyLevel level = InnDifficultyTable.At(index).level;
+        PlayerPrefs.SetInt(InnDifficultyTable.PrefsKey, InnDifficultyTable.ToValue(level));
+        PlayerPrefs.Save();
+
+        // 钱包还没开始营业，直接重算开局银两。HUD 若已订阅 OnSilverChanged 会同步刷新。
+        if (PlayerWallet.Instance != null)
+        {
+            PlayerWallet.Instance.ApplyDifficulty(level);
+        }
+
+        RefreshDifficultyUi();
+    }
+
+    // ── 造控件（与代码搭面板同一套）────────────────────────
+
+    private static Text CreateText(Transform parent, string name, string content, TextAnchor anchor, int size)
+    {
+        GameObject obj = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+        obj.layer = LayerMask.NameToLayer("UI");
+        obj.transform.SetParent(parent, false);
+
+        Text text = obj.GetComponent<Text>();
+        Font font = UIFontFallback.Resolve();
+        text.font = font != null ? font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.fontSize = size;
+        text.alignment = anchor;
+        text.color = Color.white;
+        text.text = content;
+        text.raycastTarget = false;
+        return text;
+    }
+
+    private static Button CreateButton(Transform parent, string name, string label, Color color)
+    {
+        GameObject obj = new GameObject(name,
+            typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+        obj.layer = LayerMask.NameToLayer("UI");
+        obj.transform.SetParent(parent, false);
+
+        Image bg = obj.GetComponent<Image>();
+        bg.color = color;
+        Button btn = obj.GetComponent<Button>();
+        btn.targetGraphic = bg;
+        btn.transition = Selectable.Transition.None;
+
+        Text text = CreateText(obj.transform, "Label", label, TextAnchor.MiddleCenter, 18);
+        RectTransform rect = text.rectTransform;
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        return btn;
+    }
+
+    private static void Place(RectTransform rect, Vector2 anchorMin, Vector2 anchorMax,
+        Vector2 offsetMin, Vector2 offsetMax)
+    {
+        rect.anchorMin = anchorMin;
+        rect.anchorMax = anchorMax;
+        rect.offsetMin = offsetMin;
+        rect.offsetMax = offsetMax;
     }
 
     private static Transform FindRecursive(Transform root, string name)

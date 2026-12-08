@@ -47,6 +47,7 @@ public class LedgerPanel : UIPanelBase
 
     private Text bankLineText;
     private Text bankHintText;
+    private Text alignmentText;
     private Text loanLabel;
 
     // 江湖关系：按 InnFavor.Factions 的顺序（正 / 邪 / 朝廷 / 商帮）固定四行
@@ -178,15 +179,22 @@ public class LedgerPanel : UIPanelBase
             rowTop += FavorRowHeight;
         }
 
+        // 第 17 周：正邪秤单列一行，不加进四行好感 —— 那是四本账，这是全店一杆秤。
+        alignmentText = CreateText(window, "Alignment", string.Empty, TextAnchor.MiddleLeft, 18);
+        alignmentText.color = SectionColor;
+        Place(alignmentText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(28f, -736f), new Vector2(-28f, -698f));
+
         Text favorHintText = CreateText(window, "FavorHint",
             "每接待该势力一位客人 +1（每家每天最多 +3）；敌对（≤ −35）该势力客人就不来了。\n" +
-            "摸到「敬重 +35」解锁该势力独家菜（标 ★）：正派素斋 / 邪派炭火烤肉 / 朝廷一品锅 / 商帮八宝鸭。",
-            TextAnchor.UpperLeft, 15);
+            "摸到「敬重 +35」解锁该势力独家菜（标 ★）。正邪只由江湖事件的选择改动：\n" +
+            "侠义 / 邪道让对应客人多两成、对头少两成；侠义 + 正派敬重时，踢馆有人帮腔。",
+            TextAnchor.UpperLeft, 14);
         favorHintText.color = HintColor;
 
-        // 两行 15 号字约 44 高；行四底部在 −690，留 6 空
+        // 三行 14 号字约 54 高；正邪行底部在 −736
         Place(favorHintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(28f, -748f), new Vector2(-28f, -696f));
+            new Vector2(28f, -806f), new Vector2(-28f, -740f));
 
         Button closeButton = CreateButton(window, "CloseButton", "合上账本", new Color(0.34f, 0.28f, 0.22f));
         Place(closeButton.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f),
@@ -271,6 +279,16 @@ public class LedgerPanel : UIPanelBase
         SetButtonLabel("RepayButton", bank.HasDebt ? $"还 {Mathf.Min(step, bank.Principal)} 两" : "无债可还");
 
         RefreshFavor(director);
+
+        if (alignmentText != null)
+        {
+            InnAlignment alignment = director.Alignment;
+            alignmentText.text = $"正邪　{alignment.Describe()}";
+            Color c = alignment.Tier == InnAlignmentTier.Just ? new Color(0.62f, 0.86f, 0.68f)
+                : alignment.Tier == InnAlignmentTier.Wicked ? new Color(0.88f, 0.55f, 0.52f)
+                : new Color(0.82f, 0.82f, 0.85f);
+            alignmentText.color = c;
+        }
     }
 
     /// <summary>

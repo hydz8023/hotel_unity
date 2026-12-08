@@ -13,8 +13,9 @@ using UnityEngine.UI;
 /// 3. **付不起的选项置灰但不隐藏**：玩家得看见「这里有条花钱的路，我现在走不了」，
 ///    这比凭空少一个按钮更让人记住钱紧。
 ///
-/// 面板只调 InnDirector 的 CanAffordFactionEventOption / TryResolveFactionEvent，
-/// 自己不判数值、不碰钱包 —— 和 LedgerPanel 同一套边界。
+/// 第 17 周起这同一个面板也给经营事件用（十条江湖事），两类事件共用选项按钮。
+/// 面板只调 InnDirector 的 CanAffordFactionEventOption / TryResolveEventOption，
+/// 「这选项属于哪一类事件」由导演判 —— 自己不判数值、不碰钱包，和 LedgerPanel 同一套边界。
 /// </summary>
 public class FactionEventPanel : UIPanelBase
 {
@@ -227,7 +228,7 @@ public class FactionEventPanel : UIPanelBase
             return;
         }
 
-        if (!director.TryResolveFactionEvent(current, index, out string message))
+        if (!director.TryResolveEventOption(current, index, out string message))
         {
             if (!string.IsNullOrEmpty(message))
             {

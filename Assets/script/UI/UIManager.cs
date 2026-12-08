@@ -371,6 +371,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(StaffPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(RivalPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(RivalPanel));
+        }
 
         if (go == null)
         {
@@ -522,6 +526,16 @@ public class UIManager : MonoBehaviour
 
         // 伙计（第 15 周）：雇人 + 词条，代码搭的面板，普通可关
         if (panelId == ResolvePanelId(typeof(StaffPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 对街情报（第 16 周）：只读面板，代码搭，普通可关
+        if (panelId == ResolvePanelId(typeof(RivalPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

@@ -57,7 +57,13 @@ public class InnRival
     /// 从本镇客流里分走若干位（含跨天的小数累计）。至少给玩家留下 1 位：
     /// 一位客人都分不到的局面没有可玩性，只会让玩家觉得被系统针对。
     /// </summary>
-    public int TakeGuests(int townFlow, float playerReputation)
+    /// <summary>
+    /// 从本镇客流里分走若干位（含跨天的小数累计）。至少给玩家留下 1 位。
+    /// <paramref name="maxTake"/> 是第 16 周加的**外部额度**：多家客栈共享一个客流池时，
+    /// 前一家先拿，后一家只能拿剩下的 —— 不传时和单家版行为完全一致。
+    /// 被额度截断的那部分不做废：继续留在 carry 里，明天还能抢。
+    /// </summary>
+    public int TakeGuests(int townFlow, float playerReputation, int maxTake = -1)
     {
         if (townFlow <= 0)
         {
@@ -67,6 +73,11 @@ public class InnRival
         float want = townFlow * StealRate(playerReputation) + carry;
         int taken = (int)want;                       // want ≥ 0，向下取整即可
         int limit = Math.Max(0, townFlow - 1);       // 至少留 1 位给玩家
+        if (maxTake >= 0)
+        {
+            limit = Math.Min(limit, maxTake);
+        }
+
         if (taken > limit)
         {
             taken = limit;

@@ -130,6 +130,20 @@ public class UIDemoController : MonoBehaviour
             }
         }
 
+        // V：对街情报（第 16 周）。R 被家具旋转占了，取「View rivals」。
+        // 只读面板，开关方式和账房 / 伙计一致
+        if (Input.GetKeyDown(KeyCode.V))
+        {
+            if (UIManager.Instance.IsOpen<RivalPanel>())
+            {
+                UIManager.Instance.Close("Rival");
+            }
+            else if (!UIManager.Instance.IsOpen<MainScreenPanel>() && !UIManager.Instance.IsOpen<ShopPanel>())
+            {
+                UIManager.ShowPanel<RivalPanel>();
+            }
+        }
+
         // N：伙计（雇人 + 武功词条，第 15 周）。字母键盘上还没被占的位置不多，
         // N 取「人」的读音，和 H/C/P 三个单键雇人并列
         if (Input.GetKeyDown(KeyCode.N))
