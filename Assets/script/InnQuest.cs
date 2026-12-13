@@ -25,7 +25,13 @@ public enum InnQuestGoal
     RumorRead = 6,
 
     /// <summary>完成过指定事件（按事件 id 匹配，如 challenge）。</summary>
-    EventCleared = 7
+    EventCleared = 7,
+
+    /// <summary>包打听已入职（第 21 周，第 4 章快照目标）。</summary>
+    AnalystHired = 8,
+
+    /// <summary>累计收到 N 份昨夜动向（第 21 周，第 4 章）。雇了包打听后每早 +1。</summary>
+    NightIntelRead = 9
 }
 
 /// <summary>

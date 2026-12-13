@@ -21,6 +21,10 @@ public class MainScreenPanel : MainScreenPanelBase
     private readonly Button[] difficultyButtons = new Button[InnDifficultyTable.Count];
     private Text difficultyDesc;
 
+    private bool scenarioBuilt;
+    private readonly Button[] scenarioButtons = new Button[InnScenarioTable.Count];
+    private Text scenarioDesc;
+
     private void Awake()
     {
         // 兜底：prefab 字段未绑定时按节点名查找，避免重新生成 prefab 后丢引用
@@ -31,8 +35,17 @@ public class MainScreenPanel : MainScreenPanelBase
     public override void OnShow(object param)
     {
         enteringGame = false;
+        BuildScenarioUi();
+        RefreshScenarioUi();
         BuildDifficultyUi();
         RefreshDifficultyUi();
+
+        // 玩家上次选过的剧本要在进游戏前落到钱包，否则 Awake 的 ResetToInitial
+        // 用的是 Inspector 基准 150，繁华镇店会白拿 60 两
+        if (PlayerWallet.Instance != null)
+        {
+            PlayerWallet.Instance.ApplyScenario(CurrentScenario());
+        }
 
         if (button != null)
         {
@@ -66,6 +79,88 @@ public class MainScreenPanel : MainScreenPanelBase
         {
             RequestClose();
         }
+    }
+
+    // ── 开局剧本（第 21 周）────────────────────────────────────
+
+    private void BuildScenarioUi()
+    {
+        if (scenarioBuilt)
+        {
+            return;
+        }
+
+        scenarioBuilt = true;
+
+        Text label = CreateText(transform, "ScenarioLabel", "开局剧本（决定家底与名声）",
+            TextAnchor.MiddleCenter, 17);
+        label.color = new Color(0.82f, 0.76f, 0.62f);
+        Place(label.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-330f, 280f), new Vector2(330f, 320f));
+
+        for (int i = 0; i < InnScenarioTable.Count; i++)
+        {
+            int captured = i;
+            InnScenarioInfo info = InnScenarioTable.At(i);
+            Button btn = CreateButton(transform, "Scenario" + i, info.name, NormalButtonColor);
+            Place(btn.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(-330f + i * 220f, 210f), new Vector2(-120f + i * 220f, 270f));
+            btn.onClick.AddListener(() => SelectScenario(captured));
+            scenarioButtons[i] = btn;
+        }
+
+        scenarioDesc = CreateText(transform, "ScenarioDesc", string.Empty, TextAnchor.MiddleCenter, 15);
+        scenarioDesc.color = new Color(0.74f, 0.75f, 0.78f);
+        Place(scenarioDesc.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-380f, 160f), new Vector2(380f, 202f));
+    }
+
+    private void RefreshScenarioUi()
+    {
+        int current = InnScenarioTable.ToValue(CurrentScenario());
+        for (int i = 0; i < scenarioButtons.Length; i++)
+        {
+            if (scenarioButtons[i] == null)
+            {
+                continue;
+            }
+
+            bool selected = i == current;
+            scenarioButtons[i].GetComponent<Image>().color =
+                selected ? SelectedButtonColor : NormalButtonColor;
+            Text text = scenarioButtons[i].GetComponentInChildren<Text>(true);
+            if (text != null)
+            {
+                text.color = selected ? SelectedTextColor : NormalTextColor;
+            }
+        }
+
+        if (scenarioDesc != null)
+        {
+            InnScenarioInfo info = InnScenarioTable.At(current);
+            scenarioDesc.text = $"{info.summary}　开局 {info.silver} 两、声誉 {info.reputation:0}";
+        }
+    }
+
+    private static InnScenario CurrentScenario()
+    {
+        return InnScenarioTable.FromValue(PlayerPrefs.GetInt(InnScenarioTable.PrefsKey, 0));
+    }
+
+    private void SelectScenario(int index)
+    {
+        InnScenario scenario = InnScenarioTable.At(index).scenario;
+        PlayerPrefs.SetInt(InnScenarioTable.PrefsKey, InnScenarioTable.ToValue(scenario));
+        PlayerPrefs.Save();
+
+        // 银两基准来自剧本，难度倍率在其上；钱包还没开工，直接重算
+        if (PlayerWallet.Instance != null)
+        {
+            PlayerWallet.Instance.ApplyScenario(scenario);
+        }
+
+        RefreshScenarioUi();
+        RefreshDifficultyUi();   // 难度描述里的「开局 N 两」也跟着剧本变
     }
 
     // ── 开档难度 ────────────────────────────────────────────

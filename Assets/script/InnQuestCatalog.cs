@@ -62,6 +62,20 @@ public static class InnQuestCatalog
     /// <summary>第三章：升到名号客栈（4 级）。</summary>
     public const string MainRank4Id = "main_rank4";
 
+    // ── 第四、五章（第 21 周）：情报线 → 结局线 ──
+
+    /// <summary>第四章：请乞儿做包打听（引用乞儿链尾作为前置）。</summary>
+    public const string MainAnalystId = "main_analyst";
+
+    /// <summary>第四章：收够 N 份昨夜动向。</summary>
+    public const string MainIntelId = "main_intel";
+
+    /// <summary>第五章：声誉达到结局门槛。</summary>
+    public const string MainEndingRepId = "main_ending_rep";
+
+    /// <summary>第五章：走完主线结局（由正邪秤裁定是哪一条）。</summary>
+    public const string MainEndingId = "main_ending";
+
     // ── 支线「乞儿入行」（第 18 周）：三步前置链，完整入职留 v1.0 ──
 
     /// <summary>第一步：接待 3 位乞丐。</summary>
@@ -84,6 +98,12 @@ public static class InnQuestCatalog
 
     /// <summary>主线第三章的声誉目标。</summary>
     public const int MainFameTarget = 85;
+
+    /// <summary>第四章：收够 3 份昨夜动向才叫「情报线立住」。</summary>
+    public const int MainIntelTarget = 3;
+
+    /// <summary>第五章的声誉门槛：比第三章的 85 再高一档。</summary>
+    public const int MainEndingRepTarget = 90;
 
     /// <summary>新建一份委托列表（每次开局都是新实例，进度不跨局）。</summary>
     public static List<InnQuest> BuildAll()
@@ -181,6 +201,55 @@ public static class InnQuestCatalog
                 rewardFurnitureId = DeluxeBedId,
                 rewardFurnitureName = DeluxeBedName,
                 chapter = 3
+            },
+
+            // ── 主线 第四章（第 21 周）：情报线 ──
+            new InnQuest
+            {
+                id = MainAnalystId,
+                title = "乞儿入伙",
+                description = "走完乞儿链后，请他做包打听",
+                goal = InnQuestGoal.AnalystHired,
+                target = 1,
+                rewardSilver = 40,
+                rewardReputation = 2f,
+                chapter = 4,
+                requiresId = BeggarGuardId
+            },
+            new InnQuest
+            {
+                id = MainIntelId,
+                title = "知己知彼",
+                description = $"收够 {MainIntelTarget} 份昨夜动向",
+                goal = InnQuestGoal.NightIntelRead,
+                target = MainIntelTarget,
+                rewardSilver = 50,
+                chapter = 4,
+                requiresId = MainAnalystId
+            },
+
+            // ── 主线 第五章（第 21 周）：结局线 ──
+            new InnQuest
+            {
+                id = MainEndingRepId,
+                title = "名动一方",
+                description = $"声誉达到 {MainEndingRepTarget}",
+                goal = InnQuestGoal.Reputation,
+                target = MainEndingRepTarget,
+                rewardSilver = 80,
+                chapter = 5
+            },
+            new InnQuest
+            {
+                id = MainEndingId,
+                title = "客栈的去处",
+                description = $"声誉达到 {MainEndingRepTarget}，由你这些日子的作为定结局",
+                goal = InnQuestGoal.Reputation,
+                target = MainEndingRepTarget,
+                rewardSilver = 100,
+                rewardReputation = 5f,
+                chapter = 5,
+                requiresId = MainEndingRepId
             },
 
             // ── 支线（v0.3 原有 5 条，第 18 周删掉与主线重复的「初来乍到」，剩 4 条）──

@@ -85,7 +85,7 @@ public static class InnRecipeLabSelfTest
         Check("归因文案只对正数", string.IsNullOrEmpty(InnDishRanking.Describe(0)), true);
 
         // ── 5. 存档 v10 ──
-        Check("存档升到 v10", InnLayoutData.CurrentVersion, 10);
+        Check("存档升到 v11", InnLayoutData.CurrentVersion, 11);
         InnLayoutData fresh = new InnLayoutData();
         Check("新档研发空串", fresh.researchedRecipes, string.Empty);
         Check("新档火候空串", fresh.recipeMastery, string.Empty);

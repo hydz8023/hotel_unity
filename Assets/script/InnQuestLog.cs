@@ -230,10 +230,12 @@ public class InnQuestLog
     }
 
     /// <summary>
-    /// 快照类目标：等级 / 扩建次数 / 风闻已读。
-    /// 这三样都是「当前值」而不是「增量」，所以直接覆盖进度，重复调用不会虚增。
+    /// 快照类目标：等级 / 扩建次数 / 风闻已读 / 包打听入职 / 昨夜动向份数。
+    /// 这些都是「当前值」而不是「增量」，所以直接覆盖进度，重复调用不会虚增。
+    /// 后两个参数给默认值，旧调用点与旧自检不用改。
     /// </summary>
-    public List<InnQuest> RegisterMilestone(int rank, int expandCount, int rumorRead)
+    public List<InnQuest> RegisterMilestone(int rank, int expandCount, int rumorRead,
+        bool analystHired = false, int nightIntelRead = 0)
     {
         List<InnQuest> completed = new List<InnQuest>();
         for (int i = 0; i < states.Count; i++)
@@ -254,6 +256,12 @@ public class InnQuestLog
                     break;
                 case InnQuestGoal.RumorRead:
                     state.progress = rumorRead;
+                    break;
+                case InnQuestGoal.AnalystHired:
+                    state.progress = analystHired ? 1 : 0;
+                    break;
+                case InnQuestGoal.NightIntelRead:
+                    state.progress = nightIntelRead;
                     break;
                 default:
                     continue;

@@ -17,10 +17,16 @@ public class PlayerWallet : MonoBehaviour
     /// </summary>
     private InnDifficultyLevel difficulty = InnDifficultyLevel.Normal;
 
+    /// <summary>
+    /// 开局剧本给的基准银两（第 21 周）。-1 = 没选剧本，用 Inspector 的 initialSilver。
+    /// 不直接改 initialSilver：那是难度面板展示的基准，改了会让「难度开局多少两」跟着剧本乱跳。
+    /// </summary>
+    private int scenarioSilverOverride = -1;
+
     public int Silver => silver;
 
     /// <summary>未乘难度系数的基准开局银两（面板展示「这一档开局多少两」用）。</summary>
-    public int BaseInitialSilver => initialSilver;
+    public int BaseInitialSilver => scenarioSilverOverride >= 0 ? scenarioSilverOverride : initialSilver;
 
     public InnDifficultyLevel Difficulty => difficulty;
 
@@ -89,10 +95,21 @@ public class PlayerWallet : MonoBehaviour
         OnSilverChanged?.Invoke(silver);
     }
 
+    /// <summary>
+    /// 主界面选剧本后调用：记下剧本给的基准银两并重算开局银两。
+    /// 剧本先给基准、难度再套系数，两个数不互相覆盖 ——
+    /// 「繁华镇店 + 龙门档」应该是 90×难度系数，不是 150×系数。
+    /// </summary>
+    public void ApplyScenario(InnScenario scenario)
+    {
+        scenarioSilverOverride = InnScenarioTable.Get(scenario).silver;
+        ResetToInitial();
+    }
+
     /// <summary>重置到起始银两（playtest 重开一局用）。</summary>
     public void ResetToInitial()
     {
-        silver = InnDifficultyTable.StartingSilver(initialSilver, DifficultyTier);
+        silver = InnDifficultyTable.StartingSilver(BaseInitialSilver, DifficultyTier);
         OnSilverChanged?.Invoke(silver);
     }
 }

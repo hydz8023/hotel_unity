@@ -29,7 +29,7 @@ public static class InnStorySelfTest
 
         // ── 1. 委托表结构 ──
         List<InnQuest> all = InnQuestCatalog.BuildAll();
-        Check("委托总数", all.Count, 15);
+        Check("委托总数", all.Count, 19);
 
         HashSet<string> ids = new HashSet<string>();
         int mainCount = 0;
@@ -43,7 +43,7 @@ public static class InnStorySelfTest
             if (quest.IsMain) mainCount++; else sideCount++;
         }
 
-        Check("主线条数", mainCount, 8);
+        Check("主线条数", mainCount, 12);
         Check("支线条数", sideCount, 7);
 
         // 章节归属：三章各有委托，且章号连续

@@ -2370,6 +2370,7 @@ def main():
     simulate_event_section(os.path.join(ROOT, "Assets", "script", "InnEventCatalog.cs"))
     simulate_night_section(trials)
     simulate_competition_section(trials)
+    simulate_story_section(trials)
     print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
           f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
 
@@ -2520,6 +2521,35 @@ def simulate_competition_section(trials=500, days=10):
           "换今夜绝不被抄。两点玩家（说书在岗或中级）才能「造谣/偷菜 + 守夜」兼得。")
     print("  被偷只扣声誉 2-3 + 对手声誉 +1，不罚银两；次日预警走 RumorBook.MarkUnread，"
           "不会再静默扣。")
+    print()
+
+
+def simulate_story_section(trials=500, days=10):
+    """第 21 周验收：开局剧本的声誉差带来的分客差，与包打听的情报节奏。不做逐日经济模拟。"""
+    print("## 包打听与主线（第 21 周：剧本取舍与情报节奏，不改变上面的经营表）")
+    print()
+    print("| 开局剧本 | 开局银两 | 开局声誉 | 首日对街分走（基准70声誉对手） |")
+    print("| :-- | --: | --: | --: |")
+
+    # 对街份额 = clamp(6% + (对手声誉 - 玩家声誉)*0.4%, 2%, 40%)，与 InnRival 对齐
+    def share(player_rep, rival_rep=70.0):
+        return min(0.40, max(0.02, 0.06 + (rival_rep - player_rep) * 0.004))
+
+    for label, silver, rep in [("破败路边店", 150, 45), ("繁华镇店", 90, 60)]:
+        p = share(rep)
+        flow = 8  # 开局基准客流（InnConfig guestsPerDayMin）
+        print(f"| {label} | {silver} 两 | {rep} | {flow * p:.1f} 位（份额 {p:.1%}） |")
+    print()
+    print("  繁华镇店开局声誉高 15 点 → 对街少分走约 0.5 位/日，但少 60 两 —— "
+          "省下的分客要很多天才抵得回 60 两家具钱，剧本不是「繁华更强」。")
+    print()
+    print("| 包打听 | 每早情报 | 旧风闻上限 | 第 4 章「收 3 份动向」达成 |")
+    print("| :-- | :-- | --: | :-- |")
+    print("| 没雇 | 只提示门口有 N 条闲话 | 1 条/日 | 不会达成（目标锁着） |")
+    print("| 雇了 | 昨夜动向 + 今晨分客逐家点名 | 2 条/日 | 入职后第 3 个早上达成 |")
+    print()
+    print("  情报份数 nightIntelCount 随存档走：读档不清零，F8 重开才清。"
+          "章节门仍只在 InnQuestLog.RefreshLocks 一处，扩到 5 章没加第二套锁。")
     print()
 
 

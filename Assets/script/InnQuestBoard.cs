@@ -101,7 +101,8 @@ public class InnQuestBoard : MonoBehaviour
             return;
         }
 
-        Grant(log.RegisterMilestone(director.RankLevel, director.ExpandCount, RumorBook.ReadCount));
+        Grant(log.RegisterMilestone(director.RankLevel, director.ExpandCount, RumorBook.ReadCount,
+            director.AnalystHired, director.NightIntelCount));
     }
 
     /// <summary>某件事做成了（第 18 周只有踢馆赢）：推进「完成过指定事件」类委托。</summary>
@@ -236,6 +237,11 @@ public class InnQuestBoard : MonoBehaviour
             string keyHint = quest.GrantsFurniture ? "（按 G 领取家具）" : string.Empty;
             UIToast.Show($"委托完成：{quest.title}　奖 {quest.RewardText}{keyHint}", 7f);
             Debug.Log($"[InnQuestBoard] 委托完成 {quest.id}「{quest.title}」奖励 {quest.RewardText}");
+
+            if (quest.id == InnQuestCatalog.MainEndingId && director != null)
+            {
+                director.NotifyMainEnding();
+            }
         }
 
         // 报喜声放最后：一次落定可能同时完成两条，响一次就够，别叠成一串

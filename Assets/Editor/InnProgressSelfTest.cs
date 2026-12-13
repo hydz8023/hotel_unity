@@ -127,7 +127,7 @@ public static class InnProgressSelfTest
         InnQuestLog log = new InnQuestLog(InnQuestCatalog.BuildAll());
         Check("初始没有已完成委托", log.CompletedCount, 0);
         // 第 18 周：主线 8 + 支线 7 = 15（删掉了与主线第一章重复的「初来乍到」）
-        Check("委托总数 15", log.TotalCount, 15);
+        Check("委托总数 19", log.TotalCount, 19);
 
         // 普通接待 3 位 → 初来乍到完成，且只完成这一条
         List<InnQuest> done = null;
@@ -191,7 +191,7 @@ public static class InnProgressSelfTest
     private static void CheckCatalog()
     {
         List<InnQuest> quests = InnQuestCatalog.BuildAll();
-        Check("委托数 15 条", quests.Count, 15);
+        Check("委托数 19 条", quests.Count, 19);
 
         HashSet<string> ids = new HashSet<string>();
         bool unique = true;

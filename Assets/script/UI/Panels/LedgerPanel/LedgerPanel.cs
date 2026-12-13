@@ -24,7 +24,7 @@ public class LedgerPanel : UIPanelBase
     private static readonly Color BarMidColor = new Color(0.42f, 0.43f, 0.47f, 1f);
 
     private const float WindowWidth = 780f;
-    private const float WindowHeight = 840f;
+    private const float WindowHeight = 920f;
 
     // 好感条：一行 36 高，条本身 12 高、垂直居中
     private const float FavorRowHeight = 36f;
@@ -49,6 +49,8 @@ public class LedgerPanel : UIPanelBase
     private Text bankHintText;
     private Text alignmentText;
     private Text loanLabel;
+    private Text analystText;
+    private Button analystButton;
 
     // 江湖关系：按 InnFavor.Factions 的顺序（正 / 邪 / 朝廷 / 商帮）固定四行
     private FavorRow[] favorRows;
@@ -196,6 +198,17 @@ public class LedgerPanel : UIPanelBase
         Place(favorHintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(28f, -806f), new Vector2(-28f, -740f));
 
+        // ── 第四段：包打听（第 21 周）──
+        analystText = CreateText(window, "AnalystLine", string.Empty, TextAnchor.MiddleLeft, 16);
+        analystText.color = BodyColor;
+        Place(analystText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(28f, -866f), new Vector2(-28f, -818f));
+
+        analystButton = CreateButton(window, "AnalystButton", "请乞儿入行", new Color(0.3f, 0.33f, 0.27f));
+        Place(analystButton.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(540f, -864f), new Vector2(752f, -820f));
+        analystButton.onClick.AddListener(OnAnalystClicked);
+
         Button closeButton = CreateButton(window, "CloseButton", "合上账本", new Color(0.34f, 0.28f, 0.22f));
         Place(closeButton.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f),
             new Vector2(-208f, 20f), new Vector2(-28f, 68f));
@@ -289,6 +302,52 @@ public class LedgerPanel : UIPanelBase
                 : new Color(0.82f, 0.82f, 0.85f);
             alignmentText.color = c;
         }
+
+        RefreshAnalyst(director);
+    }
+
+    /// <summary>包打听：入职后显示今晨情报；没入职写清门槛，避免玩家不知道去哪解锁。</summary>
+    private void RefreshAnalyst(InnDirector director)
+    {
+        if (analystText == null || analystButton == null)
+        {
+            return;
+        }
+
+        if (director.AnalystHired)
+        {
+            analystText.text = "<color=#9FC49A>包打听在岗</color>　" +
+                (string.IsNullOrEmpty(director.MorningIntel) ? "明早送出第一份情报" : director.MorningIntel);
+            analystButton.interactable = false;
+            SetButtonLabel("AnalystButton", "已在岗");
+            return;
+        }
+
+        analystText.text = director.BeggarChainDone
+            ? "<color=#D8C49A>乞儿链已走完，可请他入行</color>　不花银两、不领工钱"
+            : "<color=#8A8F96>请先走完「乞儿入行」三步</color>　赠食 → 听风闻 → 击退混混";
+        analystButton.interactable = director.BeggarChainDone;
+        SetButtonLabel("AnalystButton", "请乞儿入行");
+    }
+
+    private void OnAnalystClicked()
+    {
+        InnDirector director = InnDirector.Instance;
+        if (director == null)
+        {
+            return;
+        }
+
+        if (director.TryHireAnalyst(out string message))
+        {
+            UIToast.Show(message, 5f);
+        }
+        else
+        {
+            UIToast.ShowWarning(message);
+        }
+
+        Refresh();
     }
 
     /// <summary>

@@ -23,7 +23,7 @@ public sealed class InnChapter
 
 public static class InnStory
 {
-    public const int ChapterCount = 3;
+    public const int ChapterCount = 5;
 
     private static readonly InnChapter[] Chapters =
     {
@@ -56,6 +56,28 @@ public static class InnStory
                 InnQuestCatalog.MainFameId,
                 InnQuestCatalog.MainProfitId,
                 InnQuestCatalog.MainRank4Id
+            }
+        },
+        new InnChapter
+        {
+            index = 4,
+            title = "第四章 · 街巷耳目",
+            summary = "字号站稳了，该知道街对面在盘算什么。乞儿入了行，夜里的动静就瞒不住你。",
+            questIds = new[]
+            {
+                InnQuestCatalog.MainAnalystId,
+                InnQuestCatalog.MainIntelId
+            }
+        },
+        new InnChapter
+        {
+            index = 5,
+            title = "第五章 · 一店之志",
+            summary = "声誉传到镇外。是侠义客栈、黑店魁首，还是一方安稳字号——由你这些日子的作为定。",
+            questIds = new[]
+            {
+                InnQuestCatalog.MainEndingRepId,
+                InnQuestCatalog.MainEndingId
             }
         }
     };

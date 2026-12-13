@@ -222,6 +222,10 @@ public class InnDirector : MonoBehaviour
     private readonly InnStolenRecipeBook stolenRecipes = new InnStolenRecipeBook();
     private readonly InnDynamicRecipeBook dynamicRecipes = new InnDynamicRecipeBook();  // 第 20 周：招牌/时令
     private readonly InnRecipeMastery recipeMastery = new InnRecipeMastery();           // 第 20 周：火候
+    private readonly InnAnalystBook analyst = new InnAnalystBook();                      // 第 21 周：包打听
+    private readonly InnEndingBook endingBook = new InnEndingBook();                     // 第 21 周：结局
+    private int nightIntelCount;             // 本局累计收到的昨夜动向份数（第 4 章主线目标）
+    private string morningIntel = string.Empty;   // 今晨推送的情报（HUD/风闻簿读它，不自己拼）
     private int dishFlowBonus;   // 第 20 周：菜品排行给当日带来的增量客流
     private string currentSeasonalId;   // 换季时从动态层摘掉昨天那道
     private bool nightActive;
@@ -304,6 +308,19 @@ public class InnDirector : MonoBehaviour
 
     /// <summary>第 index 家今天分走几位。</summary>
     public int RivalTakenBy(int index) => rivals != null ? rivals.TakenBy(index) : 0;
+
+    /// <summary>包打听是否已入职（第 21 周）。乞儿链三步完成才能请，入职后每早自动推昨夜动向。</summary>
+    public bool AnalystHired => analyst.Hired;
+
+    /// <summary>今晨情报正文。没雇包打听时只有风闻提示，雇了才有昨夜动向 + 分客明细。</summary>
+    public string MorningIntel => morningIntel;
+
+    /// <summary>本局累计收到的昨夜动向份数（第 21 周第 4 章主线目标）。</summary>
+    public int NightIntelCount => nightIntelCount;
+
+    /// <summary>已达成的结局（第 21 周第 5 章）。</summary>
+    public bool EndingReached => endingBook.Reached;
+    public string EndingId => endingBook.ReachedId;
 
     /// <summary>今日被对街分走的客人数。</summary>
     public int StolenToday => stolenToday;
@@ -980,6 +997,116 @@ public class InnDirector : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 开局剧本给的声誉。真源是主界面选择写进的 PlayerPrefs；读档时 by 存档覆盖，
+    /// F8 重开才重新读这里 —— 这样读老档不会被新选的剧本偷偷改声誉。
+    /// </summary>
+    private static float InitialReputation()
+    {
+        InnScenario scenario = InnScenarioTable.FromValue(
+            PlayerPrefs.GetInt(InnScenarioTable.PrefsKey, (int)InnScenario.Roadside));
+        return InnScenarioTable.Get(scenario).reputation;
+    }
+
+    private static int ParseScenarioId(string raw)
+    {
+        int value;
+        return int.TryParse(raw, out value) ? value : 0;
+    }
+
+    /// <summary>
+    /// 乞儿链是否走完。委托板自举比导演晚，可能暂时取不到 —— 那时按「没完成」兜底，
+    /// 玩家晚一帧再点就有结果，不会误开门。
+    /// </summary>
+    public bool BeggarChainDone
+    {
+        get
+        {
+            InnQuestLog log = InnQuestBoard.Instance != null ? InnQuestBoard.Instance.Log : null;
+            if (log == null)
+            {
+                return false;
+            }
+
+            InnQuestState feed = log.Find(InnQuestCatalog.BeggarFeedId);
+            InnQuestState ear = log.Find(InnQuestCatalog.BeggarEarId);
+            InnQuestState guard = log.Find(InnQuestCatalog.BeggarGuardId);
+            return InnAnalystBook.CanHire(feed != null && feed.done,
+                ear != null && ear.done, guard != null && guard.done);
+        }
+    }
+
+    /// <summary>
+    /// 请乞儿做包打听（第 21 周）。乞儿是报恩入职，**不花钱也不领日薪** ——
+    /// 一旦挂进工资表就会推翻第 17 周配平的经济，而他的产出是信息，不是接客。
+    /// </summary>
+    public bool TryHireAnalyst(out string message)
+    {
+        if (analyst.Hired)
+        {
+            message = "包打听已经在店里了";
+            return false;
+        }
+
+        if (!BeggarChainDone)
+        {
+            message = "先走完「乞儿入行」三步（赠食 → 听风闻 → 击退混混）";
+            return false;
+        }
+
+        analyst.TryHire(true, true, true, day);
+        message = "乞儿入了行：明早开始，他会把昨夜对街的动静讲给你听";
+        ShowToast(message, 6f);
+        return true;
+    }
+
+    /// <summary>
+    /// 天亮推送情报：昨夜动向从夜账读（判定不在这里重做），今日分客现算。
+    /// 没雇包打听时只留一句风闻提示 —— 量化验收的「每天最多 1 条旧风闻」由
+    /// <see cref="InnIntelRules.RumorsToPush"/> 控制，这里不替乞丐把风闻全部标已读。
+    /// </summary>
+    private void PushMorningIntel()
+    {
+        if (!analyst.Hired)
+        {
+            morningIntel = $"门口老乞丐今天有 {RumorBook.UnreadCount} 条闲话（点他听一条）";
+            return;
+        }
+
+        List<string> names = new List<string>();
+        List<int> taken = new List<int>();
+        if (rivals != null)
+        {
+            for (int i = 0; i < rivals.Count; i++)
+            {
+                names.Add(rivals.All[i].Name);
+                taken.Add(RivalTakenBy(i));
+            }
+        }
+
+        morningIntel = InnIntelRules.DescribeNightReport(nightBook.LastNightReport)
+            + "；" + InnIntelRules.DescribeFlow(stolenToday, names, taken);
+        nightIntelCount++;
+        UIToast.Show(morningIntel, 7f);
+    }
+
+    /// <summary>
+    /// 第五章「客栈的去处」完成时裁定结局。判定只看正邪秤（<see cref="InnEndingRules.Decide"/>），
+    /// 触发与否看委托（第五章章节门已保证前四章走完），两件事分开才不会「声誉够了却提前结局」。
+    /// </summary>
+    public void NotifyMainEnding()
+    {
+        InnEnding ending = InnEndingRules.Decide(alignment.Value);
+        if (!endingBook.TryReach(ending))
+        {
+            return;
+        }
+
+        string text = $"结局 · {InnEndingRules.TitleOf(ending)}：{InnEndingRules.Describe(ending)}";
+        ShowToast(text, 12f);
+        Debug.Log("[InnDirector] 主线结局：" + InnEndingRules.IdOf(ending));
+    }
+
     /// <summary>夜间状态写进布局档（v9）。旧档读空串 = 从没在夜里动过手。</summary>
     public void ExportNightTo(InnLayoutData layout)
     {
@@ -989,6 +1116,11 @@ public class InnDirector : MonoBehaviour
         }
         layout.nightAlert = nightBook.ExportAlert();
         layout.nightStolenRecipes = nightBook.ExportRecipes();
+        layout.analystState = analyst.Export();
+        layout.endingId = endingBook.Export();
+        layout.nightIntelCount = nightIntelCount;
+        layout.scenarioId = InnScenarioTable.ToValue(
+            InnScenarioTable.FromValue(PlayerPrefs.GetInt(InnScenarioTable.PrefsKey, 0))).ToString();
         ExportKitchenLabTo(layout);
     }
 
@@ -1038,6 +1170,21 @@ public class InnDirector : MonoBehaviour
             return;
         }
         nightBook.Import(layout.nightAlert, layout.nightStolenRecipes);
+        analyst.Import(layout.analystState);
+        endingBook.Import(layout.endingId);
+        nightIntelCount = layout.nightIntelCount < 0 ? 0 : layout.nightIntelCount;
+
+        // 开局剧本随存档走：读老档时把剧本写回 PlayerPrefs 与钱包基准，
+        // 否则 F8 重开会拿「当前主界面选的剧本」而不是这一局开档时的剧本。
+        InnScenario scenario = InnScenarioTable.FromValue(string.IsNullOrEmpty(layout.scenarioId)
+            ? 0
+            : ParseScenarioId(layout.scenarioId));
+        PlayerPrefs.SetInt(InnScenarioTable.PrefsKey, InnScenarioTable.ToValue(scenario));
+        if (PlayerWallet.Instance != null)
+        {
+            PlayerWallet.Instance.ApplyScenario(scenario);
+        }
+
         stolenRecipes.Reset();
         if (nightBook.StolenRecipes != null)
         {
@@ -1422,7 +1569,7 @@ public class InnDirector : MonoBehaviour
         }
 
         satisfaction = initialSatisfaction;
-        reputation = new InnReputation();
+        reputation = new InnReputation(InitialReputation());
         rivals = CreateRivals(config);
 
         // 独家菜解锁（第 14 周）：菜单本身不看好感，由这里把「该势力够不够敬重」塞进去。
@@ -2018,6 +2165,10 @@ public class InnDirector : MonoBehaviour
             ? rivals.TakeGuests(townFlowToday, reputation.Value)
             : 0;
         targetGuestsToday = Mathf.Max(1, townFlowToday - stolenToday);
+
+        // 第 21 周：天亮推情报。放在分客之后 —— 包打听的晨报要报「今晨被抢了几位」，
+        // 提前一行就是昨天数，玩家会对不上账。
+        PushMorningIntel();
 
         // ── 第 15 周：说书人开讲 ──
         // 他招来的是**增量客流**（镇上本来不来的人，听说了才来），所以接在声誉分账之后加，
@@ -3616,7 +3767,7 @@ public class InnDirector : MonoBehaviour
 
         day = 1;
         satisfaction = initialSatisfaction;
-        reputation.ResetTo();
+        reputation.ResetTo(InitialReputation());
         rivals = CreateRivals(config);
         inventory.PriceMultiplier = 1f;
         townFlowToday = 0;
@@ -3715,6 +3866,10 @@ public class InnDirector : MonoBehaviour
         nightPlan.Reset();
         nightBook.Reset();
         stolenRecipes.Reset();
+        analyst.Reset();       // 第 21 周：包打听是本局入职，F8 重开要重新走乞儿链
+        endingBook.Reset();
+        nightIntelCount = 0;
+        morningIntel = string.Empty;
         nightActive = false;
         nightRivalIndex = 0;
         pendingRaidIndex = -1;

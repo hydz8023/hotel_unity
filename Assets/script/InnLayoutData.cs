@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 10;
+    public const int CurrentVersion = 11;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -80,6 +80,18 @@ public class InnLayoutData
 
     /// <summary>每道菜的出锅次数（第 20 周，version 10 起），格式 `菜id:次数`，"|" 分隔。</summary>
     public string recipeMastery = string.Empty;
+
+    /// <summary>包打听是否入职（第 21 周，version 11 起）。格式 `1:入职天数`，空串=没雇。</summary>
+    public string analystState = string.Empty;
+
+    /// <summary>开局剧本 id（第 21 周，version 11 起）。空串=默认「破败老店」。</summary>
+    public string scenarioId = string.Empty;
+
+    /// <summary>主线已达成的结局 id（第 21 周，version 11 起）。空串=还没走到结局。</summary>
+    public string endingId = string.Empty;
+
+    /// <summary>本局累计收到的昨夜动向份数（第 21 周，version 11 起），第 4 章主线目标。</summary>
+    public int nightIntelCount;
 
     public int version = CurrentVersion;
 }
