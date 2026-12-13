@@ -26,8 +26,11 @@ public static class InnEventSelfTest
             failures.Add($"{label}：期望 {expected:0.###}，实际 {actual:0.###}");
         }
 
-        // ── 1. 十条事件，id 不重 ──
-        Check("事件总数", InnEventCatalog.Count, 10);
+        // ── 1. 十三条事件（第 20 周补三条竞争事件），id 不重 ──
+        Check("事件总数", InnEventCatalog.Count, 13);
+        Check("黑店事件在表里", InnEventCatalog.Exists(InnEventCatalog.BlackInnOpenId), true);
+        Check("撞见抄菜事件在表里", InnEventCatalog.Exists(InnEventCatalog.StolenDishSightedId), true);
+        Check("夜间动静事件在表里", InnEventCatalog.Exists(InnEventCatalog.NightLanternId), true);
         HashSet<string> ids = new HashSet<string>();
         for (int i = 0; i < InnEventCatalog.Count; i++)
         {

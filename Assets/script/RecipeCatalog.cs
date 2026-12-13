@@ -198,10 +198,16 @@ public static class RecipeCatalog
     /// 只让 ById 多查一层：菜单、厨房、库存都走 ById，副本菜因此自动获得完整的做菜链路。
     /// </summary>
     private static InnStolenRecipeBook stolenBook;
+    private static InnDynamicRecipeBook dynamicBook;   // 第 20 周：研发招牌菜 / 时令菜
 
     public static void SetStolenBook(InnStolenRecipeBook book)
     {
         stolenBook = book;
+    }
+
+    public static void SetDynamicBook(InnDynamicRecipeBook book)
+    {
+        dynamicBook = book;
     }
 
     public static Recipe ById(string id)
@@ -219,7 +225,8 @@ public static class RecipeCatalog
             }
         }
 
-        return stolenBook != null ? stolenBook.Find(id) : null;
+        Recipe found = stolenBook != null ? stolenBook.Find(id) : null;
+        return found != null ? found : (dynamicBook != null ? dynamicBook.Find(id) : null);
     }
 
     public static Recipe At(int index)

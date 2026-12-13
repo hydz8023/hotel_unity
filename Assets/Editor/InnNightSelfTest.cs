@@ -198,11 +198,23 @@ public static class InnNightSelfTest
         Check("F8 清注册表后查不到", RecipeCatalog.ById("stolen_0"), null);
 
         // ── 13. 存档 v9：新字段旧档空串 ──
-        Check("存档升到 v9", InnLayoutData.CurrentVersion, 9);
+        // 第 20 周升到 v10：这里只钉「至少 v9」，版本号本身由 InnRecipeLabSelfTest 钉死。
+        Check("存档至少 v9", InnLayoutData.CurrentVersion >= 9, true);
         InnLayoutData fresh = new InnLayoutData();
         Check("新档警觉空串", fresh.nightAlert, string.Empty);
         Check("新档菜谱空串", fresh.nightStolenRecipes, string.Empty);
         Check("新档非独占字段", fresh.nightAlert == null, false);
+
+        // ── 14. 第 20 周：黑店反击与记仇 ──
+        Check("黑店记仇 1.5", InnRivals.CreateDefault().All[2].Grudge, 1.5f);
+        Check("没来不预警", InnCounterRaid.Resolve(2, 0.35f, false, 0.9f, 0f).NeedsWarning, false);
+        Check("守夜挡下", InnCounterRaid.Resolve(2, 0.35f, true, 0.1f, 0f).outcome, InnRaidOutcome.Blocked);
+        Check("挡下不扣声誉", InnCounterRaid.Resolve(2, 0.35f, true, 0.1f, 0f).selfRepDelta, 0);
+        Check("被偷掉声誉", InnCounterRaid.Resolve(2, 0.35f, false, 0.1f, 1f).selfRepDelta, -3);
+        Check("被偷次日必预警", InnCounterRaid.Resolve(2, 0.35f, false, 0.1f, 0f).NeedsWarning, true);
+        Check("黑店反噬加重", InnNightSettlement.BackfireWithGrudge(1f, 1.5f), 8);
+        Check("寻常脾气不放大", InnNightSettlement.BackfireWithGrudge(1f, 1f), 5);
+        Check("预警在风闻目录里", RumorCatalog.IndexOf(InnCounterRaid.TheftWarningRumorId) >= 0, true);
 
         string report = $"夜间行动自检：{passed} 条通过，{failures.Count} 条失败";
         if (failures.Count > 0)

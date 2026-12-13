@@ -220,7 +220,20 @@ public class InnDirector : MonoBehaviour
     private readonly InnNightPlan nightPlan = new InnNightPlan();
     private readonly InnNightBook nightBook = new InnNightBook();
     private readonly InnStolenRecipeBook stolenRecipes = new InnStolenRecipeBook();
+    private readonly InnDynamicRecipeBook dynamicRecipes = new InnDynamicRecipeBook();  // 第 20 周：招牌/时令
+    private readonly InnRecipeMastery recipeMastery = new InnRecipeMastery();           // 第 20 周：火候
+    private int dishFlowBonus;   // 第 20 周：菜品排行给当日带来的增量客流
+    private string currentSeasonalId;   // 换季时从动态层摘掉昨天那道
     private bool nightActive;
+
+    // 第 20 周：夜间目标选择与对手反击。反击在 BeginNight 掷「来不来」，睡觉时统一结算，
+    // 这样玩家在最后一刻选守夜也能挡下（守夜就是留给这种时刻的保险）。
+    private int nightRivalIndex;
+    private int pendingRaidIndex = -1;
+    private float pendingRaidRoll;
+    private float pendingRaidRepRoll;
+    private bool raidGuardedTonight;
+    private bool raidSettled;
 
     private int day = 1;
     private int dayIncome;
@@ -693,7 +706,64 @@ public class InnDirector : MonoBehaviour
         nightPlan.BeginNight(day, innRank, storytellerOnDuty);
         nightBook.BeginNight();
         nightActive = true;
+        raidGuardedTonight = false;
+        raidSettled = false;
+        pendingRaidIndex = -1;
+
+        // 对手今夜来不来：按名单顺序掷，第一家命中就停（每晚最多一家得手）。
+        // 掷骰放在夜间开始时，结算放在睡觉时 —— 玩家不知道今夜谁来，但守夜一定挡得住。
+        if (rivals != null && rivals.Count > 0)
+        {
+            nightRivalIndex = Mathf.Clamp(nightRivalIndex, 0, rivals.Count - 1);
+            for (int i = 0; i < rivals.Count; i++)
+            {
+                float roll = UnityEngine.Random.value;
+                if (roll < InnCounterRaid.ChanceFor(rivals.All[i].CounterChance))
+                {
+                    pendingRaidIndex = i;
+                    pendingRaidRoll = roll;
+                    pendingRaidRepRoll = UnityEngine.Random.value;
+                    break;
+                }
+            }
+        }
+
         OpenNightPanel();
+    }
+
+    /// <summary>可选目标数（面板据此生成按钮，不再写死「悦来」一家）。</summary>
+    public int NightRivalCount => rivals != null ? rivals.Count : 0;
+
+    public int NightRivalIndex => nightRivalIndex;
+
+    public string NightRivalName(int index)
+    {
+        return rivals != null && index >= 0 && index < rivals.Count
+            ? rivals.All[index].Name : string.Empty;
+    }
+
+    /// <summary>面板上一行写完对手性格：声誉、记仇、夜里来不来。</summary>
+    public string DescribeNightRival(int index)
+    {
+        if (rivals == null || index < 0 || index >= rivals.Count)
+        {
+            return "无对手";
+        }
+        InnRival rival = rivals.All[index];
+        string grudge = rival.Grudge > 1f ? $"记仇 ×{rival.Grudge:0.0}" : "寻常脾气";
+        string raid = rival.CounterChance > 0f
+            ? $"夜里 {InnCounterRaid.PercentText(rival.CounterChance)} 摸店" : "不来夜里";
+        return $"{rival.Name}｜声誉 {Mathf.RoundToInt(rival.Reputation)}｜{grudge}｜{raid}";
+    }
+
+    /// <summary>面板切目标：只改选择，不扣点、不算判定。</summary>
+    public void SelectNightRival(int index)
+    {
+        if (rivals == null || rivals.Count == 0)
+        {
+            return;
+        }
+        nightRivalIndex = Mathf.Clamp(index, 0, rivals.Count - 1);
     }
 
     /// <summary>
@@ -731,8 +801,9 @@ public class InnDirector : MonoBehaviour
             return "需先雇说书人";
         }
 
-        float chance = NightChance(type, 0);
-        string extra = type == InnNightActionType.StealRecipe && IsRivalAlerted(0) ? "（对街有防备）" : string.Empty;
+        float chance = NightChance(type, nightRivalIndex);
+        string extra = type == InnNightActionType.StealRecipe && IsRivalAlerted(nightRivalIndex)
+            ? "（对街有防备）" : string.Empty;
         return InnNightActionRules.ChanceText(chance) + " " + info.name + extra;
     }
 
@@ -802,7 +873,7 @@ public class InnDirector : MonoBehaviour
                 IsRivalAlerted(rivalIndex), roll, repRoll);
             if (result.success)
             {
-                Recipe source = RecipeCatalog.ById(RecipeCatalog.WineChicken);  // 第 20 周按对手菜单挑
+                Recipe source = RecipeCatalog.ById(InnRivals.SignatureRecipeId(rivalIndex));
                 if (source != null && stolenRecipes.Add(rivalIndex, source))
                 {
                     line = $"从{rivals.All[rivalIndex].Name}抄来一道菜谱";
@@ -822,14 +893,16 @@ public class InnDirector : MonoBehaviour
         {
             float rivalRep = rivals.All[rivalIndex].Reputation;
             result = InnNightSettlement.Rumor(reputation.Value, rivalRep,
-                skills.LevelOf(InnStaffRole.Storyteller), roll, repRoll);
+                skills.LevelOf(InnStaffRole.Storyteller), roll, repRoll,
+                rivals.All[rivalIndex].Grudge);   // 黑店记仇 ×1.5，反噬更重
             line = result.success
                 ? $"说书人放话，{rivals.All[rivalIndex].Name}名声受损"
-                : $"造谣被识破，自己声誉 −" + (-result.selfRepDelta);
+                : $"造谣被识破，{rivals.All[rivalIndex].Name}记仇，自己声誉 −" + (-result.selfRepDelta);
         }
         else
         {
             result = InnNightSettlement.Guard(roll);
+            raidGuardedTonight = true;            // 守夜兑现：今夜对手摸店必被挡下
             line = "守了一夜，店里平安";
         }
 
@@ -846,6 +919,7 @@ public class InnDirector : MonoBehaviour
 
         if (nightPlan.IsDone)
         {
+            SettleCounterRaid();                  // 点用完了也照常结算反击，不能跳过
             nightActive = false;
             UIManager.Instance?.Close("Night");
         }
@@ -860,7 +934,50 @@ public class InnDirector : MonoBehaviour
             return;
         }
         nightPlan.EndNight();
+        SettleCounterRaid();
         nightActive = false;
+    }
+
+    /// <summary>
+    /// 结算对手今夜的反击。只走一次：点数用尽与点「睡觉」都会到达这里，不能双重扣声誉。
+    /// 被偷是唯一会惊动风闻的分支 —— 「不许静默扣」是第 20 周的验收条件。
+    /// </summary>
+    private void SettleCounterRaid()
+    {
+        if (raidSettled || pendingRaidIndex < 0 || rivals == null
+            || pendingRaidIndex >= rivals.Count)
+        {
+            return;
+        }
+        raidSettled = true;
+
+        InnRival attacker = rivals.All[pendingRaidIndex];
+        InnCounterRaidResult result = InnCounterRaid.Resolve(
+            pendingRaidIndex, attacker.CounterChance, raidGuardedTonight,
+            pendingRaidRoll, pendingRaidRepRoll);
+
+        if (result.outcome == InnRaidOutcome.None)
+        {
+            return;   // 没来就不要写「今夜平安」，否则每天一条噪声冲淡真预警
+        }
+
+        string line = InnCounterRaid.Describe(result, attacker.Name, false);
+        nightBook.Note(line);
+
+        if (result.outcome == InnRaidOutcome.Stolen)
+        {
+            if (result.selfRepDelta != 0)
+            {
+                AddReputation(result.selfRepDelta);
+            }
+            attacker.AddReputation(1f);   // 抄到菜后胆子变大：次日分流略多，代价可测
+            RumorBook.MarkUnread(InnCounterRaid.TheftWarningRumorId);
+            ShowToast(line + "；明日风闻有预警", 6f);
+        }
+        else
+        {
+            ShowToast(line, 4f);
+        }
     }
 
     /// <summary>夜间状态写进布局档（v9）。旧档读空串 = 从没在夜里动过手。</summary>
@@ -872,6 +989,45 @@ public class InnDirector : MonoBehaviour
         }
         layout.nightAlert = nightBook.ExportAlert();
         layout.nightStolenRecipes = nightBook.ExportRecipes();
+        ExportKitchenLabTo(layout);
+    }
+
+    /// <summary>第 20 周：只存研发菜，时令菜按 day 重算 —— 存了会在换季后变成「昨天的菜」。</summary>
+    public void ExportKitchenLabTo(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        foreach (string id in dynamicRecipes.Ids)
+        {
+            if (InnSignatureRecipes.IsSeasonalId(id))
+            {
+                continue;
+            }
+            if (sb.Length > 0)
+            {
+                sb.Append("|");
+            }
+            sb.Append(id);
+        }
+        layout.researchedRecipes = sb.ToString();
+        layout.recipeMastery = recipeMastery.Export();
+    }
+
+    /// <summary>旧档空串 = 没研发过、没攒火候；时令菜由 StartDay 按天注册。</summary>
+    public void SetKitchenLabFromSave(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+        dynamicRecipes.ImportIds(layout.researchedRecipes, InnSignatureRecipes.Rebuild);
+        recipeMastery.Import(layout.recipeMastery);
+        currentSeasonalId = string.Empty;   // StartDay 会按新的 day 重新挂应季菜
+        dishFlowBonus = 0;
     }
 
     /// <summary>读档恢复夜间账本；顺带把副本菜重新注册到菜单链路。</summary>
@@ -885,14 +1041,17 @@ public class InnDirector : MonoBehaviour
         stolenRecipes.Reset();
         if (nightBook.StolenRecipes != null)
         {
-            Recipe source = RecipeCatalog.ById(RecipeCatalog.WineChicken);
             for (int i = 0; i < nightBook.StolenRecipes.Count; i++)
             {
                 int rivalIndex;
-                if (int.TryParse(nightBook.StolenRecipes[i].Replace(InnStolenRecipeBook.IdPrefix, string.Empty), out rivalIndex)
-                    && source != null)
+                if (int.TryParse(nightBook.StolenRecipes[i].Replace(InnStolenRecipeBook.IdPrefix, string.Empty), out rivalIndex))
                 {
-                    stolenRecipes.Add(rivalIndex, source);
+                    // 与偷菜时同一张招牌表：读档前后副本菜的售价/食材必须一致
+                    Recipe source = RecipeCatalog.ById(InnRivals.SignatureRecipeId(rivalIndex));
+                    if (source != null)
+                    {
+                        stolenRecipes.Add(rivalIndex, source);
+                    }
                 }
             }
         }
@@ -1272,6 +1431,95 @@ public class InnDirector : MonoBehaviour
 
         // 夜间副本菜（第 19 周）：接到 RecipeCatalog.ById 的动态层，走完整上架/做菜链路
         RecipeCatalog.SetStolenBook(stolenRecipes);
+
+        // 第 20 周：招牌菜 / 时令菜走同一套动态层的第二本，与副本菜分开存、一起查
+        RecipeCatalog.SetDynamicBook(dynamicRecipes);
+    }
+
+    /// <summary>研发招牌菜：扣银两与食材，成功注册一道比副本菜更强的自家菜。失败不改任何状态。</summary>
+    public bool TryResearchSignature(out string message)
+    {
+        message = string.Empty;
+        if (dynamicRecipes.Contains(InnSignatureRecipes.SignatureId))
+        {
+            message = "秘制花雕鸡已经研发过了";
+            return false;
+        }
+        if (config == null)
+        {
+            message = "配置缺失，无法研发";
+            return false;
+        }
+
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet == null || wallet.Silver < config.signatureResearchSilver)
+        {
+            message = $"研发要 {config.signatureResearchSilver} 两，银子不够";
+            return false;
+        }
+        // 研发费走和做菜同一条扣料路径：造一张「只扣料、不上架」的临时配方，
+        // 免得库存里再开一个「按类型扣 N 份」的平行真源。
+        Recipe researchCost = new Recipe(
+            "research_cost", "研发备料", 0, 0f, GuestFaction.None,
+            new[] { IngredientType.Wine, IngredientType.Meat },
+            new[] { config.signatureResearchWine, config.signatureResearchMeat });
+        if (!inventory.CanCook(researchCost))
+        {
+            message = $"研发要酒×{config.signatureResearchWine}、肉×{config.signatureResearchMeat}，料不够";
+            return false;
+        }
+
+        Recipe recipe = InnSignatureRecipes.Signature();
+        if (recipe == null || !dynamicRecipes.Add(recipe))
+        {
+            message = "这道菜已经会做了";
+            return false;
+        }
+
+        wallet.TrySpend(config.signatureResearchSilver);
+        inventory.TryConsume(researchCost);
+        dayExpense += config.signatureResearchSilver;
+        message = $"研出「{recipe.name}」：售价 {recipe.price} 两，比抄来的菜体面";
+        ShowToast(message, 5f);
+        return true;
+    }
+
+    /// <summary>面板列出所有能上架的菜：静态 10 道 + 副本菜 + 研发/时令菜。</summary>
+    public IReadOnlyList<string> KnownRecipeIds()
+    {
+        List<string> ids = new List<string>();
+        for (int i = 0; i < RecipeCatalog.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.At(i);
+            if (recipe != null)
+            {
+                ids.Add(recipe.id);
+            }
+        }
+        if (stolenRecipes.Ids != null)
+        {
+            foreach (string id in stolenRecipes.Ids)
+            {
+                ids.Add(id);
+            }
+        }
+        foreach (string id in dynamicRecipes.Ids)
+        {
+            ids.Add(id);
+        }
+        return ids;
+    }
+
+    public int SignatureResearchSilver => config != null ? config.signatureResearchSilver : 60;
+
+    public bool HasResearchedSignature => dynamicRecipes.Contains(InnSignatureRecipes.SignatureId);
+
+    /// <summary>当前菜品排行与客流加成（面板/日结都读这里，不自己算）。</summary>
+    public string DescribeDishRanking()
+    {
+        int bonus = InnDishRanking.FlowBonus(menu.ServedIds, recipeMastery);
+        string detail = InnDishRanking.Describe(bonus);
+        return string.IsNullOrEmpty(detail) ? "菜品排行平平，没招来额外的客" : detail;
     }
 
     /// <summary>按配置建对街对手（阶段一只争白日客流）。</summary>
@@ -1285,10 +1533,16 @@ public class InnDirector : MonoBehaviour
         return new InnRivals(
             new InnRival(
                 source.rivalName, source.rivalReputation, source.rivalDailyGrowth,
-                source.rivalStealBase, source.rivalStealPerPoint),
+                source.rivalStealBase, source.rivalStealPerPoint,
+                source.rivalGrudge, source.rivalCounterChance),
             new InnRival(
                 source.rival2Name, source.rival2Reputation, source.rival2DailyGrowth,
-                source.rival2StealBase, source.rival2StealPerPoint));
+                source.rival2StealBase, source.rival2StealPerPoint,
+                source.rival2Grudge, source.rival2CounterChance),
+            new InnRival(
+                source.rival3Name, source.rival3Reputation, source.rival3DailyGrowth,
+                source.rival3StealBase, source.rival3StealPerPoint,
+                source.rival3Grudge, source.rival3CounterChance));
     }
 
     private IEnumerator Start()
@@ -1742,8 +1996,20 @@ public class InnDirector : MonoBehaviour
         // 刻意和扩建加成并列相加、不乘倍率 —— 乘起来会让「先升级再扩建」变成唯一正解。
         int rankBonus = Rank.guestBonus;
 
-        int guestMin = config.guestsPerDayMin + expandBonus + rankBonus;
-        int guestMax = config.guestsPerDayMax + expandBonus + rankBonus;
+        // 第 20 周：换季菜每天更新（昨天的那道从动态层摘掉，菜单里的旧项由 EnsureValid 清），
+        // 菜品排行给当日客流一个可归因的小加成 —— 排行只由「在售菜 + 火候」算，不掷骰。
+        if (!string.IsNullOrEmpty(currentSeasonalId) && currentSeasonalId != InnSignatureRecipes.SeasonalForDay(day).id)
+        {
+            dynamicRecipes.Remove(currentSeasonalId);
+        }
+        Recipe seasonal = InnSignatureRecipes.SeasonalForDay(day);
+        dynamicRecipes.Add(seasonal);
+        currentSeasonalId = seasonal.id;
+        menu.EnsureValid();
+        dishFlowBonus = InnDishRanking.FlowBonus(menu.ServedIds, recipeMastery);
+
+        int guestMin = config.guestsPerDayMin + expandBonus + rankBonus + dishFlowBonus;
+        int guestMax = config.guestsPerDayMax + expandBonus + rankBonus + dishFlowBonus;
         townFlowToday = Mathf.Max(1, Random.Range(guestMin, guestMax + 1) + InnForecast.GuestDelta(day));
 
         // 本镇客流先按声誉分账：对街分走的部分不进生成队列（不是"来了再走"，而是根本没来）。
@@ -1954,7 +2220,8 @@ public class InnDirector : MonoBehaviour
         {
             // 营业中雇/解雇厨子、加灶台都会改变速度，所以这里每次现算（快照有缓存，代价可忽略）
             kitchen.Speed = KitchenSpeed(GetSnapshot());
-            kitchen.Tick(Time.deltaTime);
+            float mastery = recipeMastery.CookSpeedFactor(kitchen.FrontRecipeId);
+            kitchen.Tick(mastery > 0f ? Time.deltaTime / mastery : Time.deltaTime);
         }
 
         KitchenOrder order;
@@ -1976,6 +2243,7 @@ public class InnDirector : MonoBehaviour
         mealIncomeToday += Mathf.Max(0, order.income);
         mealsServedToday++;
         dishesSoldToday++;
+        recipeMastery.AddCook(order.recipeId);   // 第 20 周：每道菜的火候按出锅次数涨
 
         PlayerWallet wallet = PlayerWallet.Instance;
         if (wallet != null && order.income > 0)
@@ -2275,6 +2543,8 @@ public class InnDirector : MonoBehaviour
         // 餐饮明细（第 11 周）：菜单、端出去几道菜、缺料、食材支出 —— 全写出来，
         // 否则玩家看不出「换菜单/囤料」到底有没有用。
         sb.Append($"\n菜单 {menu.ServedCount} 道：{menu.DescribeServed()}");
+        // 第 20 周：招牌/时令/火候值不值，要在日结里能归因（客流 +N 从这里来）
+        sb.Append($"\n菜品排行：{DescribeDishRanking()}（本镇客流 +{dishFlowBonus}）");
         if (dishesSoldToday > 0)
         {
             sb.Append($"\n今日餐饮 {mealIncomeToday} 两（端出 {dishesSoldToday} 道，餐位 {DiningSeatsNow}）");
@@ -3446,6 +3716,16 @@ public class InnDirector : MonoBehaviour
         nightBook.Reset();
         stolenRecipes.Reset();
         nightActive = false;
+        nightRivalIndex = 0;
+        pendingRaidIndex = -1;
+        raidGuardedTonight = false;
+        raidSettled = false;
+
+        // 第 20 周：研发菜、时令菜、火候都属于这一局，F8 全清
+        dynamicRecipes.Reset();
+        recipeMastery.Reset();
+        currentSeasonalId = string.Empty;
+        dishFlowBonus = 0;
         UIManager.Instance?.Close("Night");
 
         StartCoroutine(DayLoop(sessionId));

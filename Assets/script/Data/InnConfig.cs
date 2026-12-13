@@ -36,7 +36,7 @@ public class InnConfig : ScriptableObject
     public float spawnIntervalMin = 20f;
     public float spawnIntervalMax = 35f;
 
-    [Header("对街对手（阶段一：只争白日客流，没有夜间动作）")]
+    [Header("对街对手（白日分流 + 第 20 周夜间反击）")]
     [Tooltip("对手客栈的名字，出现在日结、委托面板与 HUD 提示里")]
     public string rivalName = "悦来客栈";
     [Tooltip("对手开局声誉。比玩家高就会分走更多客人（玩家起始 50）")]
@@ -54,6 +54,34 @@ public class InnConfig : ScriptableObject
     public float rival2DailyGrowth = 1.8f;
     public float rival2StealBase = 0.03f;
     public float rival2StealPerPoint = 0.006f;
+
+    [Tooltip("记仇系数：造谣被识破时自己掉的声誉 × 这个数。悦来/醉仙楼 1.0")]
+    public float rivalGrudge = 1f;
+    [Tooltip("每晚趁夜摸店的概率。守夜可挡；每晚最多一家得手")]
+    public float rivalCounterChance = 0.12f;
+    [Tooltip("醉仙楼的记仇系数")]
+    public float rival2Grudge = 1f;
+    [Tooltip("醉仙楼的夜间摸店概率")]
+    public float rival2CounterChance = 0.18f;
+
+    [Tooltip("第 20 周第三家：黑店型。声誉低但抢得凶、涨得快、最记仇、夜里还来摸店")]
+    public string rival3Name = "黑风栈";
+    public float rival3Reputation = 40f;
+    public float rival3DailyGrowth = 2.4f;
+    public float rival3StealBase = 0.09f;
+    public float rival3StealPerPoint = 0.005f;
+    [Tooltip("黑店的记仇系数：造谣被识破时声誉反噬 ×1.5")]
+    public float rival3Grudge = 1.5f;
+    [Tooltip("黑店的夜间摸店概率 0.35 —— 放着不管，夜里就别想安稳")]
+    public float rival3CounterChance = 0.35f;
+
+    [Header("菜谱研发（第 20 周）")]
+    [Tooltip("研发秘制花雕鸡的银两成本。招牌菜要比偷来的菜强，代价必须真金白银")]
+    public int signatureResearchSilver = 60;
+    [Tooltip("研发招牌菜要额外备的酒")]
+    public int signatureResearchWine = 2;
+    [Tooltip("研发招牌菜要额外备的肉")]
+    public int signatureResearchMeat = 2;
 
     [Header("接待能力")]
     [Tooltip("一张床每天最多接待几位客人。1 = 一床一人（推荐）：这样\"能接几位\"由床的数量决定，空间与钱才真正稀缺")]

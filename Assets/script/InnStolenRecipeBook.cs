@@ -133,7 +133,7 @@ public static class InnNightSettlement
     /// </summary>
     public static Result Rumor(
         float playerReputation, float rivalReputation, int storytellerSkill,
-        float roll, float repRoll)
+        float roll, float repRoll, float grudge = 1f)
     {
         float chance = InnNightActionRules.Chance(
             InnNightActionType.SpreadRumor, storytellerSkill, playerReputation, rivalReputation, false);
@@ -144,8 +144,17 @@ public static class InnNightSettlement
             return new Result(true, chance, roll, 0, -loss, null);
         }
 
-        int backfire = InnNightActionRules.SelfReputationLoss(InnNightActionType.SpreadRumor, repRoll);
+        // 第 20 周：黑店「最记仇」落在反噬上（系数从对手性格读，不写死在面板）。
+        int backfire = BackfireWithGrudge(repRoll, grudge);
         return new Result(false, chance, roll, -backfire, 0, null);
+    }
+
+    /// <summary>反噬声誉 = 基础反噬 × 对手记仇系数，四舍五入；系数 ≤0 按 1 处理。</summary>
+    public static int BackfireWithGrudge(float repRoll, float grudge)
+    {
+        int baseLoss = InnNightActionRules.SelfReputationLoss(InnNightActionType.SpreadRumor, repRoll);
+        float factor = grudge <= 0f ? 1f : grudge;
+        return Math.Max(1, (int)Math.Round(baseLoss * factor, MidpointRounding.AwayFromZero));
     }
 
     /// <summary>守夜：不掷骰、不结算，留给第 5 步的防御流程兑现。</summary>

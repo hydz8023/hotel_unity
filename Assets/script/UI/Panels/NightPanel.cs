@@ -22,6 +22,9 @@ public class NightPanel : UIPanelBase
 
     private Text bodyText;
     private Text hintText;
+    private Text targetText;
+    private readonly List<Button> targetButtons = new List<Button>();
+    private int targetIndex;
     private bool built;
 
     public override void OnShow(object param)
@@ -63,16 +66,35 @@ public class NightPanel : UIPanelBase
         title.text = "夜 · 街对面的灯还亮着";
         SetRect(title.rectTransform, 0f, -18f, WindowWidth - 40f, 34f, new Vector2(0.5f, 1f));
 
-        bodyText = MakeText(window, "Body", 17, Color.white, TextAnchor.UpperLeft);
-        SetRect(bodyText.rectTransform, 26f, -66f, WindowWidth - 52f, WindowHeight - 170f, new Vector2(0.5f, 1f));
+        bodyText = MakeText(window, "Body", 16, Color.white, TextAnchor.UpperLeft);
+        SetRect(bodyText.rectTransform, 26f, -66f, WindowWidth - 52f, WindowHeight - 245f, new Vector2(0.5f, 1f));
 
-        hintText = MakeText(window, "Hint", 14, new Color(0.85f, 0.82f, 0.72f), TextAnchor.LowerCenter);
-        SetRect(hintText.rectTransform, 26f, 14f, WindowWidth - 52f, 44f, new Vector2(0.5f, 0f));
+        // 第 20 周：三家对手可选，按钮按实际对手数生成，不写死悦来一家。
+        targetText = MakeText(window, "Target", 14, TitleColor, TextAnchor.MiddleCenter);
+        SetRect(targetText.rectTransform, 26f, 176f, WindowWidth - 52f, 26f, new Vector2(0.5f, 0f));
+        targetText.rectTransform.pivot = new Vector2(0.5f, 0f);
 
-        MakeButton(window, "偷菜谱", new Vector2(-200f, 54f), () => Act(InnNightActionType.StealRecipe));
-        MakeButton(window, "说书造谣", new Vector2(0f, 54f), () => Act(InnNightActionType.SpreadRumor));
-        MakeButton(window, "守夜", new Vector2(200f, 54f), () => Act(InnNightActionType.GuardNight));
-        MakeButton(window, "睡觉（结束今夜）", new Vector2(0f, 8f), Sleep, new Vector2(240f, 38f));
+        RectTransform targetRow = MakePanel(window, "TargetRow", 660f, 40f, new Color(0.16f, 0.17f, 0.22f, 1f));
+        targetRow.anchorMin = new Vector2(0.5f, 0f);
+        targetRow.anchorMax = new Vector2(0.5f, 0f);
+        targetRow.pivot = new Vector2(0.5f, 0f);
+        targetRow.anchoredPosition = new Vector2(0f, 132f);
+        for (int i = 0; i < 3; i++)
+        {
+            int index = i;
+            Button button = MakeButton(targetRow, "对手" + (i + 1),
+                new Vector2(-220f + i * 220f, 20f), () => Select(index), new Vector2(200f, 34f));
+            targetButtons.Add(button);
+        }
+
+        MakeButton(window, "偷菜谱", new Vector2(-200f, 74f), () => Act(InnNightActionType.StealRecipe));
+        MakeButton(window, "说书造谣", new Vector2(0f, 74f), () => Act(InnNightActionType.SpreadRumor));
+        MakeButton(window, "守夜", new Vector2(200f, 74f), () => Act(InnNightActionType.GuardNight));
+        MakeButton(window, "睡觉（结束今夜）", new Vector2(0f, 26f), Sleep, new Vector2(240f, 36f));
+
+        hintText = MakeText(window, "Hint", 13, new Color(0.85f, 0.82f, 0.72f), TextAnchor.LowerCenter);
+        SetRect(hintText.rectTransform, 26f, 100f, WindowWidth - 52f, 18f, new Vector2(0.5f, 0f));
+        hintText.rectTransform.pivot = new Vector2(0.5f, 0f);
     }
 
     private void Refresh()
@@ -82,6 +104,25 @@ public class NightPanel : UIPanelBase
         {
             bodyText.text = "（导演未就绪）";
             return;
+        }
+
+        int count = director.NightRivalCount;
+        targetIndex = count > 0 ? Mathf.Clamp(director.NightRivalIndex, 0, count - 1) : 0;
+        for (int i = 0; i < targetButtons.Count; i++)
+        {
+            targetButtons[i].gameObject.SetActive(i < count);
+            if (i < count)
+            {
+                Text label = targetButtons[i].GetComponentInChildren<Text>();
+                if (label != null)
+                {
+                    label.text = director.NightRivalName(i);
+                }
+            }
+        }
+        if (count > 0)
+        {
+            targetText.text = "今夜目标：" + director.DescribeNightRival(targetIndex);
         }
 
         StringBuilder sb = new StringBuilder();
@@ -108,7 +149,19 @@ public class NightPanel : UIPanelBase
         {
             return;
         }
-        director.TryNightAction(type, 0);   // 目标对手：0 = 悦来；第 20 周第三家接入后改由列表选
+        director.SelectNightRival(targetIndex);
+        director.TryNightAction(type, targetIndex);
+        Refresh();
+    }
+
+    private void Select(int index)
+    {
+        targetIndex = index;
+        InnDirector director = InnDirector.Instance;
+        if (director != null)
+        {
+            director.SelectNightRival(index);
+        }
         Refresh();
     }
 

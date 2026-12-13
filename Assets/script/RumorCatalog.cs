@@ -77,7 +77,14 @@ public static class RumorCatalog
         new RumorEntry(
             "beggar",
             "老乞丐的话",
-            "门口那老乞丐，问一次多一条风闻。听过的不再算新。\n风闻簿只记规矩，不替你拿主意。")
+            "门口那老乞丐，问一次多一条风闻。听过的不再算新。\n风闻簿只记规矩，不替你拿主意。"),
+
+        // 第 20 周：被抄菜谱后的次日预警。id 固定，被偷时重新变未读（见 RumorBook.MarkUnread）。
+        // 文案不写对手名 —— 风闻是「镇上传的话」，具体是谁由日结与昨夜账本说。
+        new RumorEntry(
+            "night_theft",
+            "后厨少了东西",
+            "镇上有人传，昨夜对街摸进了你家后厨，抄走一道菜。\n夜里点「守夜」能挡下这种事；白日声誉低了，也更容易被人惦记。")
     };
 
     public static IReadOnlyList<RumorEntry> All => Entries;

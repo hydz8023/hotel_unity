@@ -2369,6 +2369,7 @@ def main():
     simulate_difficulty_section(cfg, guests, trials, menu_layout, menu_rooms, recipes, base_menu)
     simulate_event_section(os.path.join(ROOT, "Assets", "script", "InnEventCatalog.cs"))
     simulate_night_section(trials)
+    simulate_competition_section(trials)
     print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
           f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
 
@@ -2478,6 +2479,47 @@ def simulate_night_section(trials=500, days=10, seed=20261319):
           '警觉会压低连偷第二晚的期望，上表是「无警觉」的上界。')
     print('  副本菜售价 ×0.9、被点权重 ×0.8，占在售 5 道名额 —— '
           '偷来的菜不会比研发/独家菜更强，第 20 周的招牌菜仍有位置。')
+    print()
+
+
+def simulate_competition_section(trials=500, days=10):
+    """第 20 周验收：招牌菜客流与被偷预警。不做逐日经济模拟——会推翻第 9-17 周的表。"""
+    print("## 竞争与菜谱深化（第 20 周：两项量化验收，不改变上面的经营表）")
+    print()
+    print("| 菜单方案 | 在售菜均分 | 客流加成 |")
+    print("| :-- | --: | --: |")
+
+    # 与 InnDishRanking.Score 对齐：score = round(price/4) + 招牌3 + 时令2 - 副本2 + 火候级
+    def score(price, bonus=0, mastery=0):
+        return int(price / 4 + 0.5) + bonus + mastery
+
+    def bonus(avg):
+        return 2 if avg >= 7.0 else (1 if avg >= 4.5 else 0)
+
+    plans = [
+        ("开局三道家常（白粥/时蔬/阳春面）", [score(10), score(10), score(11)]),
+        ("两家常 + 研发招牌（21两）", [score(10), score(10), score(21, bonus=3)]),
+        ("招牌火候3级 + 时令羊肉汤 + 一道家常", [score(21, bonus=3, mastery=3), score(19, bonus=2), score(10)]),
+    ]
+    for label, scores in plans:
+        avg = sum(scores) / len(scores)
+        print(f"| {label} | {avg:.1f} | +{bonus(avg)} 位/天 |")
+    print()
+    print("  招牌 21 两 vs 偷来的花雕鸡 16 两：研发花的 60 两 + 酒肉各 2 份，换来售价高 5 两、"
+          "出菜快 1.6 秒、被点权重 ×1.25（副本 ×0.8）。偷是省钱，研发是变强，两条路不重叠。")
+    print()
+
+    print("| 夜里情形 | 黑店摸店概率 | 10 夜至少一次 | 次日风闻预警 |")
+    print("| :-- | --: | --: | :-- |")
+    p = 0.35
+    at_least_once = 1.0 - (1.0 - p) ** days
+    print(f"| 不守夜 | {p:.0%} | {at_least_once:.1%} | 必出 1 条（night_theft） |")
+    print(f"| 守夜（花 1 点） | 0% | 0% | 不出（没被偷就不惊动） |")
+    print()
+    print("  守夜的价值不是「提高成功率」，而是把另一条路完全关掉：花掉唯一一点，"
+          "换今夜绝不被抄。两点玩家（说书在岗或中级）才能「造谣/偷菜 + 守夜」兼得。")
+    print("  被偷只扣声誉 2-3 + 对手声誉 +1，不罚银两；次日预警走 RumorBook.MarkUnread，"
+          "不会再静默扣。")
     print()
 
 

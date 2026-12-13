@@ -33,9 +33,12 @@ public class MenuPanel : UIPanelBase
     private const float ListBottom = 540f;
 
     private RectTransform root;
+    private RectTransform contentRect;
+    private ScrollRect scroll;
     private Text titleText;
     private Text stockText;
     private Text hintText;
+    private Text researchText;
     private readonly List<Text> rowTexts = new List<Text>();
     private readonly List<Image> rowBackgrounds = new List<Image>();
     private readonly List<string> rowRecipeIds = new List<string>();
@@ -115,19 +118,17 @@ public class MenuPanel : UIPanelBase
         Stretch(viewportRect);
         viewportHit.gameObject.AddComponent<RectMask2D>();
 
-        float contentHeight = RecipeCatalog.Count * RowStep;
         GameObject contentObj = new GameObject("Content", typeof(RectTransform));
         contentObj.layer = LayerMask.NameToLayer("UI");
         contentObj.transform.SetParent(viewportRect, false);
 
-        RectTransform contentRect = contentObj.GetComponent<RectTransform>();
+        contentRect = contentObj.GetComponent<RectTransform>();
         contentRect.anchorMin = new Vector2(0f, 1f);
         contentRect.anchorMax = new Vector2(1f, 1f);
         contentRect.pivot = new Vector2(0.5f, 1f);
         contentRect.anchoredPosition = Vector2.zero;
-        contentRect.sizeDelta = new Vector2(0f, contentHeight);
 
-        ScrollRect scroll = listObj.GetComponent<ScrollRect>();
+        scroll = listObj.GetComponent<ScrollRect>();
         scroll.viewport = viewportRect;
         scroll.content = contentRect;
         scroll.horizontal = false;
@@ -135,10 +136,46 @@ public class MenuPanel : UIPanelBase
         scroll.movementType = ScrollRect.MovementType.Clamped;
         scroll.scrollSensitivity = 40f;
 
-        float top = 0f;
-        for (int i = 0; i < RecipeCatalog.Count; i++)
+        RebuildRows(InnDirector.Instance);
+
+        // 底部：采买 + 研发招牌菜 + 关闭
+        Button researchButton = CreateButton(window, "ResearchButton", "研发招牌菜", new Color(0.34f, 0.30f, 0.40f));
+        Place(researchButton.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-110f, 20f), new Vector2(110f, 68f));
+        researchButton.onClick.AddListener(OnResearchClicked);
+        researchText = researchButton.GetComponentInChildren<Text>();
+        Button buyButton = CreateButton(window, "BuyButton", "采买一批", new Color(0.30f, 0.40f, 0.30f));
+        Place(buyButton.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f),
+            new Vector2(28f, 20f), new Vector2(208f, 68f));
+        buyButton.onClick.AddListener(OnBuyClicked);
+
+        Button closeButton = CreateButton(window, "CloseButton", "关门配菜", new Color(0.34f, 0.28f, 0.22f));
+        Place(closeButton.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f),
+            new Vector2(-208f, 20f), new Vector2(-28f, 68f));
+        closeButton.onClick.AddListener(RequestClose);
+    }
+
+    /// <summary>
+    /// 按当前已知菜谱重建列表。第 19 周的副本菜、第 20 周的招牌/时令菜都是运行时才出现的，
+    /// 静态表只有 10 道 —— 不重建的话玩家偷到、研出了菜也点不到「上架」。
+    /// </summary>
+    private void RebuildRows(InnDirector director)
+    {
+        rowRecipeIds.Clear();
+        rowTexts.Clear();
+        rowBackgrounds.Clear();
+        for (int i = contentRect.childCount - 1; i >= 0; i--)
         {
-            Recipe recipe = RecipeCatalog.At(i);
+            Destroy(contentRect.GetChild(i).gameObject);
+        }
+
+        IReadOnlyList<string> ids = director != null
+            ? director.KnownRecipeIds()
+            : new List<string>();
+        float top = 0f;
+        for (int i = 0; i < ids.Count; i++)
+        {
+            Recipe recipe = RecipeCatalog.ById(ids[i]);
             if (recipe == null)
             {
                 continue;
@@ -147,7 +184,7 @@ public class MenuPanel : UIPanelBase
             GameObject row = new GameObject("Row_" + recipe.id,
                 typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             row.layer = LayerMask.NameToLayer("UI");
-            row.transform.SetParent(contentObj.transform, false);
+            row.transform.SetParent(contentRect, false);
 
             RectTransform rect = row.GetComponent<RectTransform>();
             Place(rect, new Vector2(0f, 1f), new Vector2(1f, 1f),
@@ -172,16 +209,27 @@ public class MenuPanel : UIPanelBase
             top -= RowStep;
         }
 
-        // 底部：采买 + 关闭
-        Button buyButton = CreateButton(window, "BuyButton", "采买一批", new Color(0.30f, 0.40f, 0.30f));
-        Place(buyButton.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f),
-            new Vector2(28f, 20f), new Vector2(208f, 68f));
-        buyButton.onClick.AddListener(OnBuyClicked);
+        contentRect.sizeDelta = new Vector2(0f, Mathf.Max(1f, -top));
+        if (scroll != null)
+        {
+            scroll.verticalNormalizedPosition = 1f;
+        }
+    }
 
-        Button closeButton = CreateButton(window, "CloseButton", "关门配菜", new Color(0.34f, 0.28f, 0.22f));
-        Place(closeButton.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f),
-            new Vector2(-208f, 20f), new Vector2(-28f, 68f));
-        closeButton.onClick.AddListener(RequestClose);
+    private static bool SameIds(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        if (a == null || b == null || a.Count != b.Count)
+        {
+            return false;
+        }
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i])
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ── 刷新 ───────────────────────────────────────────
@@ -202,6 +250,19 @@ public class MenuPanel : UIPanelBase
             }
 
             return;
+        }
+
+        // 偷到/研出/换季菜会改变可上架列表；不重建就点不到新菜
+        IReadOnlyList<string> currentIds = director.KnownRecipeIds();
+        if (!SameIds(currentIds, rowRecipeIds))
+        {
+            RebuildRows(director);
+        }
+        if (researchText != null)
+        {
+            researchText.text = director.HasResearchedSignature
+                ? "招牌已研出"
+                : $"研发招牌菜（{director.SignatureResearchSilver} 两）";
         }
 
         InnInventory inventory = director.Inventory;
@@ -285,6 +346,25 @@ public class MenuPanel : UIPanelBase
             UIToast.ShowWarning(message);
         }
 
+        Refresh();
+    }
+
+    private void OnResearchClicked()
+    {
+        InnDirector director = InnDirector.Instance;
+        if (director == null)
+        {
+            return;
+        }
+        if (director.TryResearchSignature(out string message))
+        {
+            UIToast.Show(message, 4f);
+            RebuildRows(director);   // 新菜立刻出现在列表里，不用关面板重开
+        }
+        else if (!string.IsNullOrEmpty(message))
+        {
+            UIToast.ShowWarning(message);
+        }
         Refresh();
     }
 

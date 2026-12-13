@@ -66,7 +66,13 @@ public static class InnRivalsSelfTest
 
         // ── 4. 性格：默认第二家起点低、成长快 ──
         InnRivals def = InnRivals.CreateDefault();
-        Check("默认两家", def.Count, 2);
+        Check("默认三家（第 20 周加黑店）", def.Count, 3);
+        Check("第三家叫黑风栈", def.All[2].Name, "黑风栈");
+        Check("黑店声誉最低", def.All[2].Reputation < def.All[1].Reputation, true);
+        Check("黑店成长最快", def.All[2].DailyGrowth > def.All[1].DailyGrowth, true);
+        Check("黑店最记仇", def.All[2].Grudge > def.All[0].Grudge, true);
+        Check("黑店夜里会来", def.All[2].CounterChance > def.All[0].CounterChance, true);
+        Check("招牌菜按目标分", InnRivals.SignatureRecipeId(2), RecipeCatalog.Pork);
         Check("老店叫悦来", def.All[0].Name, "悦来客栈");
         Check("第二家叫醉仙楼", def.All[1].Name, "醉仙楼");
         Check("老店声誉更高", def.All[0].Reputation > def.All[1].Reputation, true);
@@ -78,6 +84,7 @@ public static class InnRivalsSelfTest
         for (int i = 0; i < 15; i++) { def.AdvanceDay(); }
         CheckNear("老店 15 天后 88", def.All[0].Reputation, 88f);
         CheckNear("醉仙楼 15 天后 82", def.All[1].Reputation, 82f);
+        CheckNear("黑风栈 15 天后 76", def.All[2].Reputation, 76f);
         Check("差距缩小", def.All[0].Reputation - def.All[1].Reputation < 70f - 55f, true);
 
         // ── 5. 声誉越高、被分走越少 ──

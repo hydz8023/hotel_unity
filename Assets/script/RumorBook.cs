@@ -46,6 +46,27 @@ public static class RumorBook
         }
     }
 
+    /// <summary>
+    /// 把一条风闻重新变成未读（第 20 周：自家菜被抄后的次日预警）。
+    /// 只有目录里存在的 id 才能进 —— 否则未读数会凭空多一条，玩家翻不到。
+    /// 已被玩家读过也没关系：新事件发生就该重新提醒一次，这是预警而非说明书。
+    /// </summary>
+    public static bool MarkUnread(string id)
+    {
+        if (string.IsNullOrEmpty(id) || RumorCatalog.IndexOf(id) < 0)
+        {
+            return false;
+        }
+
+        if (!Read.Remove(id))
+        {
+            return false;   // 本来就没读过，不需要写盘
+        }
+
+        Save();
+        return true;
+    }
+
     public static void MarkAllRead()
     {
         bool changed = false;

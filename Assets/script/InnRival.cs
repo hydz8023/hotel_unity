@@ -21,14 +21,27 @@ public class InnRival
         float reputation,
         float dailyGrowth,
         float stealBase,
-        float stealPerPoint)
+        float stealPerPoint,
+        float grudge = 1f,
+        float counterChance = 0f)
     {
         Name = string.IsNullOrEmpty(name) ? "悦来客栈" : name;
         Reputation = Clamp(reputation);
         DailyGrowth = Math.Max(0f, dailyGrowth);
         StealBase = Clamp01(stealBase);
         StealPerPoint = Math.Max(0f, stealPerPoint);
+        Grudge = Math.Max(0f, grudge);
+        CounterChance = Clamp01(counterChance);
     }
+
+    /// <summary>
+    /// 记仇系数（第 20 周）：说书造谣被识破时，反噬声誉 × 这个数。
+    /// 悦来/醉仙楼 1.0，黑店 1.5 —— 「最记仇」要有可测的代价，不是文案里写一句。
+    /// </summary>
+    public float Grudge { get; }
+
+    /// <summary>每晚趁夜摸店的基准概率（第 20 周）。守夜可挡；每晚最多一家反击成功。</summary>
+    public float CounterChance { get; }
 
     public string Name { get; }
 

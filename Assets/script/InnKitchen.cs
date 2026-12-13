@@ -101,6 +101,9 @@ public class InnKitchen
         return order;
     }
 
+    /// <summary>队首菜 id（第 20 周熟练度：出菜速度按这道菜的火候加成）。</summary>
+    public string FrontRecipeId => queue.Count > 0 ? queue[0].recipeId : null;
+
     /// <summary>推进队首。只做一道 —— 队列的意义就是「做不过来要排队」。</summary>
     public void Tick(float deltaSeconds)
     {

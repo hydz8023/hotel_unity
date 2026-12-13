@@ -201,8 +201,22 @@ public class InnMenu
     {
         // 副本菜（偷来的）来源可疑，客人点得少两成：权重按 catalog 系数折算。
         // 用 id 前缀识别而不是加字段，是为了不改 Recipe 的构造签名（10 道静态菜全部不动）。
-        float factor = recipe.id != null && recipe.id.StartsWith(InnStolenRecipeBook.IdPrefix, StringComparison.Ordinal)
-            ? InnNightActionCatalog.StolenRecipeWeightFactor : 1f;
+        float factor = 1f;
+        if (recipe.id != null)
+        {
+            if (recipe.id.StartsWith(InnStolenRecipeBook.IdPrefix, StringComparison.Ordinal))
+            {
+                factor = InnNightActionCatalog.StolenRecipeWeightFactor;
+            }
+            else if (recipe.id == InnSignatureRecipes.SignatureId)
+            {
+                factor = InnSignatureRecipes.SignatureWeightFactor;   // 自家招牌，客人更愿意点
+            }
+            else if (InnSignatureRecipes.IsSeasonalId(recipe.id))
+            {
+                factor = InnSignatureRecipes.SeasonalWeightFactor;    // 应季菜
+            }
+        }
 
         int weight = 1;
         if (recipe.crowd != GuestFaction.None && recipe.crowd == faction)

@@ -24,7 +24,10 @@ public static class RumorBookSelfTest
         IReadOnlyList<RumorEntry> all = RumorCatalog.All;
 
         // ── 文案表约束 ──
-        Check("条数在 5–10 条之间（TimeLine v0.3 第 6 周）", all.Count >= 5 && all.Count <= 10, true);
+        // 第 20 周新增「后厨少了东西」预警（night_theft），上限放宽到 20。
+        // 钉住下界即可：再加风闻不该把自检改红，但一条不剩必须抓。
+        Check("条数在 5–20 条之间", all.Count >= 5 && all.Count <= 20, true);
+        Check("被抄菜预警在目录里", RumorCatalog.IndexOf("night_theft") >= 0, true);
         Check("Count 与列表一致", RumorCatalog.Count, all.Count);
 
         HashSet<string> ids = new HashSet<string>();

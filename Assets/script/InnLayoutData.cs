@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 9;
+    public const int CurrentVersion = 10;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -74,6 +74,12 @@ public class InnLayoutData
     /// 存 id 不存整道菜：价格/食材由 Rice 菜谱+系数算出来，避免存档里塞一份可能过期的副本。
     /// </summary>
     public string nightStolenRecipes = string.Empty;
+
+    /// <summary>研发出的招牌菜 id（第 20 周，version 10 起），"|" 分隔。时令菜按天重算，不落盘。</summary>
+    public string researchedRecipes = string.Empty;
+
+    /// <summary>每道菜的出锅次数（第 20 周，version 10 起），格式 `菜id:次数`，"|" 分隔。</summary>
+    public string recipeMastery = string.Empty;
 
     public int version = CurrentVersion;
 }

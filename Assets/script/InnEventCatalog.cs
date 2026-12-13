@@ -67,6 +67,10 @@ public static class InnEventCatalog
     public const string DuelId = "sword_duel";
     public const string FairId = "temple_fair";
     public const string RecipeThiefId = "recipe_thief";
+    // 第 20 周：三条竞争事件，与第 19 周夜间行动呼应但独立冷却
+    public const string BlackInnOpenId = "black_inn_open";
+    public const string StolenDishSightedId = "stolen_dish_sighted";
+    public const string NightLanternId = "night_lantern";
 
     private static readonly InnEvent[] Entries =
     {
@@ -287,6 +291,67 @@ public static class InnEventCatalog
                     "算了，改几道新菜",
                     "不追了，老配方就此作废",
                     0, -2).WithOutcome(0, -1))),
+
+        // ── 11. 第 20 周：黑店开张。免费选项要有代价（得罪江湖客），不能白捡声望 ──
+        new InnEvent(BlackInnOpenId, InnEventKind.Choice, InnEventEffect.None,
+            new FactionEvent(
+                BlackInnOpenId, "街尾亮起新灯", "茶客",
+                "街尾那间空了半年的铺子重新开了张，门口挂着黑布帘。\n" +
+                "茶客压低声音：那家夜里也做买卖，专抄别家的菜谱。",
+                new FactionEventOption(
+                    "送两坛酒过去",
+                    "低头认这个邻居，破财换一夜安稳",
+                    12, 0,
+                    new FavorDelta(GuestFaction.Evil, 4)).WithOutcome(2, 0),
+                new FactionEventOption(
+                    "贴榜揭它的底",
+                    "不花钱，但江湖客嫌你多事",
+                    0, 2,
+                    new FavorDelta(GuestFaction.Evil, -6)).WithOutcome(-2, 0),
+                new FactionEventOption(
+                    "装没看见",
+                    "省心一时，夜里该来的照样来",
+                    0, -2).WithOutcome(0, 0))),
+
+        // ── 12. 第 20 周：抄菜被撞见。与第 19 周风闻预警呼应，但两处独立触发 ──
+        new InnEvent(StolenDishSightedId, InnEventKind.Bad, InnEventEffect.None,
+            new FactionEvent(
+                StolenDishSightedId, "对街端出了你的菜", "熟客",
+                "熟客吃完对街一盘菜，回来指着你的菜单笑：这味道，跟你家一模一样。\n" +
+                "后厨那本旧菜谱，看来是被人翻过了。",
+                new FactionEventOption(
+                    "降价抢回头客",
+                    "花银子把人请回来，菜谱的事暂时按下不表",
+                    10, 1).WithOutcome(0, 0),
+                new FactionEventOption(
+                    "请说书人把事讲明白",
+                    "不花钱，但得罪爱占便宜的那路人",
+                    0, 2,
+                    new FavorDelta(GuestFaction.Guild, -4)).WithOutcome(1, 0),
+                new FactionEventOption(
+                    "照旧开门做菜",
+                    "不追究，客人自然有比较",
+                    0, -2).WithOutcome(0, 0))),
+
+        // ── 13. 第 20 周：夜里有动静。守夜是不是值得，在这里给一个白日答案 ──
+        new InnEvent(NightLanternId, InnEventKind.Choice, InnEventEffect.None,
+            new FactionEvent(
+                NightLanternId, "夜里有灯笼晃过", "更夫",
+                "更夫说后半夜有人贴着墙根走，灯笼灭了一下又亮。\n" +
+                "不一定是偷菜的，但你的后厨确实靠着那条墙。",
+                new FactionEventOption(
+                    "今晚亲自守",
+                    "不花钱，熬一宿，白天精神差些",
+                    0, 1).WithOutcome(0, 0),
+                new FactionEventOption(
+                    "请护院巡街",
+                    "花钱买安稳，江湖上也记住你有靠山",
+                    14, 2,
+                    new FavorDelta(GuestFaction.Evil, -2)).WithOutcome(1, 0),
+                new FactionEventOption(
+                    "不当回事",
+                    "省了钱，掉的是声誉",
+                    0, -2).WithOutcome(0, 0))),
     };
 
     public static int Count => Entries.Length;

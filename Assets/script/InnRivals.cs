@@ -39,17 +39,36 @@ public class InnRivals
         }
     }
 
-    /// <summary>按默认配置建两家（config 缺失时的兜底，数值与 InnConfig.asset 一致）。</summary>
+    /// <summary>
+    /// 按默认配置建三家（config 缺失时的兜底，数值与 InnConfig.asset 一致）。
+    /// 第 3 家黑店型（第 20 周）：声誉低但抢得凶、涨得快、造谣反噬重、夜里会来摸店 ——
+    /// 它的威胁不在白日分流那一栏，而在「不管它，夜里就别想安稳」。
+    /// </summary>
     public static InnRivals CreateDefault()
     {
         return new InnRivals(
-            new InnRival("悦来客栈", 70f, 1.2f, 0.06f, 0.004f),
-            new InnRival("醉仙楼", 55f, 1.8f, 0.03f, 0.006f));
+            new InnRival("悦来客栈", 70f, 1.2f, 0.06f, 0.004f, 1f, 0.12f),
+            new InnRival("醉仙楼", 55f, 1.8f, 0.03f, 0.006f, 1f, 0.18f),
+            new InnRival("黑风栈", 40f, 2.4f, 0.09f, 0.005f, 1.5f, 0.35f));
     }
 
     public IReadOnlyList<InnRival> All => rivals;
 
     public int Count => rivals.Count;
+
+    /// <summary>
+    /// 各家后厨的招牌：偷菜成功时按目标抄对应的那道（第 20 周）。
+    /// 三家三道，不再所有对手都掉同一道菜；索引越界兜回老店那道，不让读档脏值炸掉。
+    /// </summary>
+    public static string SignatureRecipeId(int rivalIndex)
+    {
+        switch (rivalIndex)
+        {
+            case 1: return RecipeCatalog.DrunkenFish;
+            case 2: return RecipeCatalog.Pork;
+            default: return RecipeCatalog.WineChicken;
+        }
+    }
 
     /// <summary>第一家（老店）。日结/HUD 的旧字段仍指它，兼容第 7 周以来的口径。</summary>
     public InnRival Primary => rivals.Count > 0 ? rivals[0] : null;

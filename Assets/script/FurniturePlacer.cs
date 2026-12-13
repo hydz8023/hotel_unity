@@ -685,6 +685,7 @@ public class FurniturePlacer : MonoBehaviour
             director.ExportFavorTo(layout);        // 四势力好感 + 已演过的事件（第 14 周）
             director.ExportSkillsTo(layout);       // 武功词条等级（第 15 周）
             director.ExportNightTo(layout);        // 夜间警觉 + 偷到的菜谱（第 19 周）
+            director.ExportKitchenLabTo(layout);   // 研发招牌菜 + 每道菜的火候（第 20 周）
         }
 
         LayoutSaver.SaveLayout(layout);
@@ -764,6 +765,7 @@ public class FurniturePlacer : MonoBehaviour
             director.SetSkillsFromSave(layout);
             // 夜间记录（第 19 周）：旧档空串 → 没干过夜活，副本菜表也为空
             director.SetNightFromSave(layout);
+            director.SetKitchenLabFromSave(layout);
             director.InvalidateSnapshot();
         }
 
