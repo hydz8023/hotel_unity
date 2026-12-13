@@ -199,12 +199,19 @@ public class InnMenu
 
     private static int WeightOf(Recipe recipe, GuestFaction faction)
     {
-        if (recipe.crowd == GuestFaction.None)
+        // 副本菜（偷来的）来源可疑，客人点得少两成：权重按 catalog 系数折算。
+        // 用 id 前缀识别而不是加字段，是为了不改 Recipe 的构造签名（10 道静态菜全部不动）。
+        float factor = recipe.id != null && recipe.id.StartsWith(InnStolenRecipeBook.IdPrefix, StringComparison.Ordinal)
+            ? InnNightActionCatalog.StolenRecipeWeightFactor : 1f;
+
+        int weight = 1;
+        if (recipe.crowd != GuestFaction.None && recipe.crowd == faction)
         {
-            return 1;
+            weight = CrowdWeight;
         }
 
-        return recipe.crowd == faction ? CrowdWeight : 1;
+        // 加权后至少 1：整道菜被压成 0 权重等于「上了架却永远没人点」，和没上架一样，玩家看不懂。
+        return Math.Max(1, (int)Math.Round(weight * factor, MidpointRounding.AwayFromZero));
     }
 
     private static readonly Random SharedRandom = new Random();

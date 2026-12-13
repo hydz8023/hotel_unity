@@ -103,6 +103,12 @@ public class UIDemoController : MonoBehaviour
             UIToast.Show($"风闻已读已清空：{RumorBook.UnreadCount} 条未读");
         }
 
+        // F10 夜间面板（调试）：正常流程是日结关闭后自动弹，字母键全占满了，这里留个手动入口
+        if (Input.GetKeyDown(KeyCode.F10) && InnDirector.Instance != null)
+        {
+            InnDirector.Instance.OpenNightPanel();
+        }
+
         // L：委托面板（Popup，暂停玩法；再按一次合上）。不用 Q —— Q 是相机左旋
         if (Input.GetKeyDown(KeyCode.L))
         {

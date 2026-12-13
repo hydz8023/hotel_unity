@@ -228,7 +228,7 @@ public static class InnCandidateSelfTest
         Check("词条上限仍是 2", InnStaffSkill.MaxLevel, 2);
         Check("等级钳到 1", InnRank.Clamp(0), 1);
         Check("等级钳到 4", InnRank.Clamp(99), 4);
-        Check("存档仍是 v7（候选池不落盘）", InnLayoutData.CurrentVersion, 7);
+        Check("存档版本 ≥8（候选池不落盘，第 17 周起带正邪秤）", InnLayoutData.CurrentVersion >= 8, true);
     }
 
     // ── 取舍本身：一次付清比「先雇白身再请师傅」便宜，但不是白送 ──

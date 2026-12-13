@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -62,6 +62,18 @@ public class InnLayoutData
     /// 十条表和八条势力表各自记各自的 —— 共用会让「刚演完查案」把踢馆一起挡掉。
     /// </summary>
     public List<string> eventSeen = new List<string>();
+
+    /// <summary>
+    /// 夜间对手警觉记录（第 19 周，version 9 起），格式 `对手序号:被抓天数`，"|" 分隔。
+    /// 旧档读出空串 = 从没在夜里动过手，正是新局状态。
+    /// </summary>
+    public string nightAlert = string.Empty;
+
+    /// <summary>
+    /// 偷到的副本菜 id（第 19 周，version 9 起），"|" 分隔。读档时在菜单链路里重建。
+    /// 存 id 不存整道菜：价格/食材由 Rice 菜谱+系数算出来，避免存档里塞一份可能过期的副本。
+    /// </summary>
+    public string nightStolenRecipes = string.Empty;
 
     public int version = CurrentVersion;
 }

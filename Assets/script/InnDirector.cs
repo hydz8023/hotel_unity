@@ -214,6 +214,14 @@ public class InnDirector : MonoBehaviour
     private int townFlowToday;
     private int stolenToday;
 
+    // ── 第 19 周：夜间竞争 ──
+    // 行动点每夜重置、不累积；账本记跨夜的对手警觉/昨夜动向；副本菜是这一局的战利品。
+    // 三者都是纯 C#，判定在 InnNightActionRules / InnNightSettlement，导演只负责落账。
+    private readonly InnNightPlan nightPlan = new InnNightPlan();
+    private readonly InnNightBook nightBook = new InnNightBook();
+    private readonly InnStolenRecipeBook stolenRecipes = new InnStolenRecipeBook();
+    private bool nightActive;
+
     private int day = 1;
     private int dayIncome;
     private int dayExpense;
@@ -674,6 +682,222 @@ public class InnDirector : MonoBehaviour
         alignment.Set(layout.alignment);   // 旧档读出 0 = 不偏不倚，正是新局状态
     }
 
+    // ── 第 19 周：夜间竞争的对外出口 ──
+    // 面板只读这些方法，不自己判点数/声誉/成功率。结算全部走 InnNightSettlement。
+
+    public bool NightActive => nightActive;
+
+    /// <summary>日结面板关闭后由打烊流程调用：开一夜的点数，并弹面板。</summary>
+    public void BeginNight()
+    {
+        nightPlan.BeginNight(day, innRank, storytellerOnDuty);
+        nightBook.BeginNight();
+        nightActive = true;
+        OpenNightPanel();
+    }
+
+    /// <summary>
+    /// F10 调试入口；正常流程 BeginNight 已弹过。
+    /// 白天按 F10 不给开 —— 那时 nightActive=false，面板显示的会是昨夜状态，
+    /// 玩家点了行动全被拒，只会以为系统坏了。
+    /// </summary>
+    public void OpenNightPanel()
+    {
+        if (!nightActive || UIManager.Instance == null)
+        {
+            ShowToast("夜间只在打烊后开放", 2f);
+            return;
+        }
+        if (!UIManager.Instance.IsOpen<NightPanel>())
+        {
+            UIManager.ShowPanel<NightPanel>();
+        }
+    }
+
+    /// <summary>今夜点数与条件的说明（面板直接显示）。</summary>
+    public string DescribeNight()
+    {
+        return $"第 {day} 夜｜" + nightPlan.Describe() +
+            (storytellerOnDuty ? "（说书人在岗）" : string.Empty) +
+            (innRank >= InnNightPlan.RankBonusLevel ? "（中级客栈）" : string.Empty);
+    }
+
+    /// <summary>每种行动的成功率与门槛（面板只读，不算）。</summary>
+    public string DescribeNightAction(InnNightActionType type)
+    {
+        InnNightActionInfo info = InnNightActionCatalog.Get(type);
+        if (type == InnNightActionType.SpreadRumor && !storytellerOnDuty)
+        {
+            return "需先雇说书人";
+        }
+
+        float chance = NightChance(type, 0);
+        string extra = type == InnNightActionType.StealRecipe && IsRivalAlerted(0) ? "（对街有防备）" : string.Empty;
+        return InnNightActionRules.ChanceText(chance) + " " + info.name + extra;
+    }
+
+    public string DescribeLastNight()
+    {
+        IReadOnlyList<string> lines = nightBook.LastNightReport;
+        if (lines == null || lines.Count == 0)
+        {
+            return "头一夜，还没人出去过";
+        }
+        return string.Join("；", lines);
+    }
+
+    private bool IsRivalAlerted(int index)
+    {
+        return nightBook.IsAlerted(index, day);
+    }
+
+    private float NightChance(InnNightActionType type, int rivalIndex)
+    {
+        float rivalRep = rivals != null && rivals.Count > rivalIndex
+            ? rivals.All[rivalIndex].Reputation : 50f;
+        int skill = type == InnNightActionType.SpreadRumor
+            ? skills.LevelOf(InnStaffRole.Storyteller)
+            : Mathf.Max(skills.LevelOf(InnStaffRole.Waiter), skills.LevelOf(InnStaffRole.Guard));
+        return InnNightActionRules.Chance(type, skill, reputation.Value, rivalRep, IsRivalAlerted(rivalIndex));
+    }
+
+    /// <summary>
+    /// 执行一次夜间行动。点数不足、未开局、门槛不满足都拒绝且不扣点。
+    /// 判成派在 InnNightSettlement：成功写副本菜/压对手声誉，失败扣声誉并让对手警觉 —— **不罚银两**。
+    /// </summary>
+    public bool TryNightAction(InnNightActionType type, int rivalIndex)
+    {
+        if (!nightActive || nightPlan.IsDone)
+        {
+            ShowToast("今夜没有行动点了，点「睡觉」收工", 3f);
+            return false;
+        }
+
+        if (rivals == null || rivals.Count == 0)
+        {
+            ShowToast("镇上没有对手客栈，今夜无事可做", 3f);
+            return false;
+        }
+
+        rivalIndex = Mathf.Clamp(rivalIndex, 0, rivals.Count - 1);
+        if (type == InnNightActionType.SpreadRumor && !storytellerOnDuty)
+        {
+            ShowToast("造谣得有说书人在岗", 3f);
+            return false;
+        }
+
+        // 门槛全过了才扣点：造谣没雇说书人被拒时白扣一点，玩家会觉得系统坑人。
+        nightPlan.TrySpend();
+
+        float roll = UnityEngine.Random.value;
+        float repRoll = UnityEngine.Random.value;
+        InnNightSettlement.Result result;
+        string line;
+
+        if (type == InnNightActionType.StealRecipe)
+        {
+            float rivalRep = rivals.All[rivalIndex].Reputation;
+            int skill = Mathf.Max(skills.LevelOf(InnStaffRole.Waiter), skills.LevelOf(InnStaffRole.Guard));
+            result = InnNightSettlement.Steal(rivalIndex, reputation.Value, rivalRep, skill,
+                IsRivalAlerted(rivalIndex), roll, repRoll);
+            if (result.success)
+            {
+                Recipe source = RecipeCatalog.ById(RecipeCatalog.WineChicken);  // 第 20 周按对手菜单挑
+                if (source != null && stolenRecipes.Add(rivalIndex, source))
+                {
+                    line = $"从{rivals.All[rivalIndex].Name}抄来一道菜谱";
+                }
+                else
+                {
+                    line = $"去了{rivals.All[rivalIndex].Name}，菜谱已经抄过了";
+                }
+            }
+            else
+            {
+                nightBook.MarkCaught(rivalIndex, day);
+                line = $"夜探{rivals.All[rivalIndex].Name}失手，声誉 −" + (-result.selfRepDelta);
+            }
+        }
+        else if (type == InnNightActionType.SpreadRumor)
+        {
+            float rivalRep = rivals.All[rivalIndex].Reputation;
+            result = InnNightSettlement.Rumor(reputation.Value, rivalRep,
+                skills.LevelOf(InnStaffRole.Storyteller), roll, repRoll);
+            line = result.success
+                ? $"说书人放话，{rivals.All[rivalIndex].Name}名声受损"
+                : $"造谣被识破，自己声誉 −" + (-result.selfRepDelta);
+        }
+        else
+        {
+            result = InnNightSettlement.Guard(roll);
+            line = "守了一夜，店里平安";
+        }
+
+        if (result.selfRepDelta != 0)
+        {
+            AddReputation(result.selfRepDelta);
+        }
+        if (result.rivalRepDelta != 0)
+        {
+            rivals.All[rivalIndex].AddReputation(result.rivalRepDelta);
+        }
+        nightBook.Note(line);
+        ShowToast(line + $"（成功率 {InnNightActionRules.ChanceText(result.chance)}）", 5f);
+
+        if (nightPlan.IsDone)
+        {
+            nightActive = false;
+            UIManager.Instance?.Close("Night");
+        }
+        return true;
+    }
+
+    /// <summary>睡觉/外力关面板：结束今夜。夜间记录属于这一局，随存档走，F8 才清。</summary>
+    public void EndNight()
+    {
+        if (!nightActive)
+        {
+            return;
+        }
+        nightPlan.EndNight();
+        nightActive = false;
+    }
+
+    /// <summary>夜间状态写进布局档（v9）。旧档读空串 = 从没在夜里动过手。</summary>
+    public void ExportNightTo(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+        layout.nightAlert = nightBook.ExportAlert();
+        layout.nightStolenRecipes = nightBook.ExportRecipes();
+    }
+
+    /// <summary>读档恢复夜间账本；顺带把副本菜重新注册到菜单链路。</summary>
+    public void SetNightFromSave(InnLayoutData layout)
+    {
+        if (layout == null)
+        {
+            return;
+        }
+        nightBook.Import(layout.nightAlert, layout.nightStolenRecipes);
+        stolenRecipes.Reset();
+        if (nightBook.StolenRecipes != null)
+        {
+            Recipe source = RecipeCatalog.ById(RecipeCatalog.WineChicken);
+            for (int i = 0; i < nightBook.StolenRecipes.Count; i++)
+            {
+                int rivalIndex;
+                if (int.TryParse(nightBook.StolenRecipes[i].Replace(InnStolenRecipeBook.IdPrefix, string.Empty), out rivalIndex)
+                    && source != null)
+                {
+                    stolenRecipes.Add(rivalIndex, source);
+                }
+            }
+        }
+    }
+
     /// <summary>这条选项现在付得起吗（面板据此禁用按钮）。免费选项恒为 true。</summary>
     public bool CanAffordFactionEventOption(FactionEventOption option)
     {
@@ -1045,6 +1269,9 @@ public class InnDirector : MonoBehaviour
         // 独家菜解锁（第 14 周）：菜单本身不看好感，由这里把「该势力够不够敬重」塞进去。
         // 判定写在一处，上架 / 补菜 / 点菜三条路径就都跑同一个口径，不会出现「面板能上架、客人点不到」。
         menu.SetUnlockCheck(recipe => recipe.UnlockMet(favor.Get(recipe.requiredFaction)));
+
+        // 夜间副本菜（第 19 周）：接到 RecipeCatalog.ById 的动态层，走完整上架/做菜链路
+        RecipeCatalog.SetStolenBook(stolenRecipes);
     }
 
     /// <summary>按配置建对街对手（阶段一只争白日客流）。</summary>
@@ -1951,7 +2178,23 @@ public class InnDirector : MonoBehaviour
             yield break;
         }
 
-        // 对街也在过日子：日结之后才涨，玩家看到的是「今天赢/输在谁的声誉上」
+        // 第 19 周：日结关掉 → 夜间行动 → 玩家睡觉后才进次日。
+        // 顺序是硬口径（doc/v1.0-plan.md）：日结 → 夜间 → 次日事件。
+        // 放在 rivals.AdvanceDay() 之前：夜里的声誉变化要按「今天」的对手声誉算，
+        // 先涨再做夜活会让玩家看到的成功率和结算用的不是一个数。
+        BeginNight();
+        while (nightActive && sid == sessionId)
+        {
+            yield return null;
+        }
+        nightActive = false;
+
+        if (sid != sessionId)
+        {
+            yield break;
+        }
+
+        // 对街也在过日子：夜间收工之后才涨，玩家看到的是「今天赢/输在谁的声誉上」
         if (rivals != null)
         {
             rivals.AdvanceDay();
@@ -2304,6 +2547,13 @@ public class InnDirector : MonoBehaviour
         if (panelId == "DailyReport")
         {
             waitingForReport = false;
+        }
+
+        // 夜间面板被 Esc 关掉：等同「睡觉」，必须收工。
+        // 否则 EndDay 里的 while(nightActive) 会永远挂着，日子再也不往前走。
+        if (panelId == "Night" && nightActive)
+        {
+            EndNight();
         }
 
         // 事件面板被外力关掉（F8 重开、或以后加了「关闭全部」）：不能让 pending 一直挂着 ——
@@ -3190,6 +3440,13 @@ public class InnDirector : MonoBehaviour
 
         // 候选池不落盘：清掉旧局那批，DayLoop 第一次 StartDay 会按新局重刷
         candidatesToday.Clear();
+
+        // 夜间状态属于这一局：点数、警觉、副本菜全清（图鉴/成就跨局保留，不在这里）
+        nightPlan.Reset();
+        nightBook.Reset();
+        stolenRecipes.Reset();
+        nightActive = false;
+        UIManager.Instance?.Close("Night");
 
         StartCoroutine(DayLoop(sessionId));
         ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);

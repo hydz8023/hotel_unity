@@ -684,6 +684,7 @@ public class FurniturePlacer : MonoBehaviour
             layout.innRank = director.RankLevel;   // 等级随布局落盘（第 13 周）
             director.ExportFavorTo(layout);        // 四势力好感 + 已演过的事件（第 14 周）
             director.ExportSkillsTo(layout);       // 武功词条等级（第 15 周）
+            director.ExportNightTo(layout);        // 夜间警觉 + 偷到的菜谱（第 19 周）
         }
 
         LayoutSaver.SaveLayout(layout);
@@ -761,6 +762,8 @@ public class FurniturePlacer : MonoBehaviour
             director.SetFavorFromSave(layout);
             // 武功词条（第 15 周）：旧档没有这两个字段 → 都还没教过
             director.SetSkillsFromSave(layout);
+            // 夜间记录（第 19 周）：旧档空串 → 没干过夜活，副本菜表也为空
+            director.SetNightFromSave(layout);
             director.InvalidateSnapshot();
         }
 

@@ -2368,6 +2368,7 @@ def main():
     print()
     simulate_difficulty_section(cfg, guests, trials, menu_layout, menu_rooms, recipes, base_menu)
     simulate_event_section(os.path.join(ROOT, "Assets", "script", "InnEventCatalog.cs"))
+    simulate_night_section(trials)
     print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
           f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
 
@@ -2426,6 +2427,57 @@ def simulate_event_section(catalog_path, days=10, trials=500, seed=20261211):
           f'合计远超「2 小时遇到 3 种」的里程碑。')
     print('  注意：这是「今天有没有事」的频率，不含冷却去重；同一条至少隔 4 天，'
           '真实不同件数会低于上界。事件后果由 InnDirector.TryResolveInnEventOption 兑现。')
+    print()
+
+
+def simulate_night_section(trials=500, days=10, seed=20261319):
+    """第 19 周：夜间期望收益。只给期望值，不做逐日模拟。
+
+    夜间是玩家决策（去不去、偷哪家、造谁的谣），塞进固定轮会让第 9–17 周那张表
+    全部作废。这里只回答一个问题：点数不够时「造谣还是偷菜」是不是真取舍，
+    以及说书人/中级客栈多给的那一点到底值多少。
+    """
+    print("## 夜间竞争（第 19 周：行动点取舍与期望收益，不改变上面的经营表）")
+    print()
+    print("| 开局条件 | 点数/夜 | 每晚分配方案 | 10 夜期望（偷菜成功 / 压对手声誉） |")
+    print("| :-- | --: | :-- | :-- |")
+
+    base, rumor_base, step, hard_max, hard_min = 0.35, 0.45, 0.06, 0.75, 0.05
+    player_rep, rival_rep = 50.0, 70.0
+    diff = (rival_rep - player_rep) / 10.0
+
+    skills = [("裸店（无说书人）", 0, 0, 1),
+              ("雇说书人（未教）", 0, 0, 2),
+              ("中级 + 轻功入门", 1, 1, 2)]
+    rows = []
+    for label, steal_lv, story_lv, points in skills:
+        steal_chance = min(hard_max, max(hard_min, base + steal_lv * 0.10 - diff * step))
+        rumor_chance = min(hard_max, max(hard_min, rumor_base + story_lv * 0.08))
+
+        # 每晚分配：2 点可以「造谣 + 偷菜」都做；1 点必须二选一。
+        # 1 点时两种极端都列出来 —— 新手要能偷到菜（周里程碑），
+        # 不能因为表中「最优」写了造谣就把偷菜这条路从呈现上抹掉。
+        if points == 1:
+            variants = [("全部偷菜", days, 0), ("全部造谣", 0, days)]
+        else:
+            variants = [("造谣 + 偷菜", days, days)]
+        plan = " / ".join(v[0] for v in variants)
+
+        cells = []
+        for variant, steal_nights, rumor_nights in variants:
+            hits = []
+            for t in range(trials):
+                rng = random.Random(seed + t)
+                hits.append(sum(1 for _ in range(steal_nights) if rng.random() < steal_chance))
+            cells.append(f'{statistics.mean(hits):.1f} 偷 / −{rumor_nights * rumor_chance * 5.0:.0f} 声誉')
+        print(f'| {label} | {points} | {plan} | {"; ".join(cells)} |')
+    print()
+    print('  行动点：裸店 1 点/夜，说书人在岗或中级客栈 2 点，两者都满足仍 2 点（不叠加）。'
+          '第二点的价值是「造谣 + 偷菜可以同一夜都做」，不是把某一件事的成功率翻倍。')
+    print('  失败不罚银两，只扣声誉 2–3 并让对手警觉一夜（次日偷同一家成功率减半）；'
+          '警觉会压低连偷第二晚的期望，上表是「无警觉」的上界。')
+    print('  副本菜售价 ×0.9、被点权重 ×0.8，占在售 5 道名额 —— '
+          '偷来的菜不会比研发/独家菜更强，第 20 周的招牌菜仍有位置。')
     print()
 
 

@@ -192,6 +192,18 @@ public static class RecipeCatalog
 
     public static string[] DefaultServedIds => (string[])defaultServed.Clone();
 
+    /// <summary>
+    /// 运行时副本菜注册表（第 19 周偷菜谱）。**不进静态 All/Count** —— 那张表是「所有玩家开局都有的菜」，
+    /// 被第 11/14 周自检钉死在 10 道；副本菜是这一局的战利品，F8 重开清空，性质不同。
+    /// 只让 ById 多查一层：菜单、厨房、库存都走 ById，副本菜因此自动获得完整的做菜链路。
+    /// </summary>
+    private static InnStolenRecipeBook stolenBook;
+
+    public static void SetStolenBook(InnStolenRecipeBook book)
+    {
+        stolenBook = book;
+    }
+
     public static Recipe ById(string id)
     {
         if (string.IsNullOrEmpty(id))
@@ -207,7 +219,7 @@ public static class RecipeCatalog
             }
         }
 
-        return null;
+        return stolenBook != null ? stolenBook.Find(id) : null;
     }
 
     public static Recipe At(int index)

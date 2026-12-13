@@ -379,6 +379,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(CodexPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(NightPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(NightPanel));
+        }
 
         if (go == null)
         {
@@ -550,6 +554,16 @@ public class UIManager : MonoBehaviour
 
         // 图鉴与成就（第 18 周）：只读，代码搭，普通可关
         if (panelId == ResolvePanelId(typeof(CodexPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 夜间行动（第 19 周）：代码搭，可关（睡觉/关掉都结束今夜，导演兜底）
+        if (panelId == ResolvePanelId(typeof(NightPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

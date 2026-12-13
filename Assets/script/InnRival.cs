@@ -102,6 +102,15 @@ public class InnRival
         Reputation = Clamp(Reputation + DailyGrowth);
     }
 
+    /// <summary>
+    /// 夜间说书造谣压低对手声誉（第 19 周）。delta 传负数；自然成长仍走 AdvanceDay。
+    /// 口径：只由夜间结算调用，别处不许改对手声誉 —— 否则日结的「对街形势」和面板会对不上。
+    /// </summary>
+    public void AddReputation(float delta)
+    {
+        Reputation = Clamp(Reputation + delta);
+    }
+
     /// <summary>日结/提示里的一句话，如「对街悦来客栈分走 1 位（声誉 56 vs 71）」。</summary>
     public string DescribeSteal(int stolen, int townFlow, float playerReputation)
     {
