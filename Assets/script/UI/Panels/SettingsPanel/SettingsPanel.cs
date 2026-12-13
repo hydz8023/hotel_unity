@@ -23,6 +23,9 @@ public class SettingsPanel : UIPanelBase
     private readonly Button[] qualityButtons = new Button[InnSettings.QualityCount];
     private readonly Button[] keyButtons = new Button[InnSettings.KeyActionCount];
 
+    /// <summary>垂直同步（第 23 周）：默认开。关掉才测得出真实帧率上限。</summary>
+    private Button vsyncButton;
+
     private InnKeyAction? pending;
 
     /// <summary>正在等玩家按新键时，其余快捷键必须让开。</summary>
@@ -115,6 +118,17 @@ public class SettingsPanel : UIPanelBase
         UIToast.Show("快捷键已恢复默认", 2f);
     }
 
+    /// <summary>关 vsync 只为测真实帧率：桌面端关着跑会白白空烧显卡，所以默认开。</summary>
+    private void OnToggleVSync()
+    {
+        InnSettingsStore.SetVSync(!InnSettingsStore.VSyncEnabled);
+        InnAudio.Play(InnSfx.Click);
+        RefreshUi();
+        UIToast.Show(InnSettingsStore.VSyncEnabled
+            ? "垂直同步：开（锁刷新率，省电）"
+            : "垂直同步：关（测帧率用，上限 120）", 3f);
+    }
+
     // ── 刷新 ─────────────────────────────────────────────
 
     private void RefreshUi()
@@ -140,6 +154,8 @@ public class SettingsPanel : UIPanelBase
             SetSelected(keyButtons[i], waiting);
             SetLabel(keyButtons[i], waiting ? "按键…" : InnSettings.GetKey(action));
         }
+
+        SetLabel(vsyncButton, InnSettingsStore.VSyncEnabled ? "垂直同步：开" : "垂直同步：关");
     }
 
     private static void SetSelected(Button button, bool selected)
@@ -188,6 +204,11 @@ public class SettingsPanel : UIPanelBase
         root.anchoredPosition = Vector2.zero;
 
         CreateText(transform, "Title", "客栈设置", 430f, 30, AccentColor, 26);
+
+        // 标题行右侧的空位放垂直同步：画质那一行已经被三档按钮和长标签占满，
+        // 塞进去会压到「画质（即时生效…）」这行说明文字
+        vsyncButton = CreateButton(transform, "VSync", "垂直同步：开", 360f, 430f, 210f, 44f);
+        vsyncButton.onClick.AddListener(OnToggleVSync);
 
         CreateText(transform, "BgmLabel", "背景乐音量（M 键仍可一键静音）", 300f, 30, TextColor, 17);
         for (int i = 0; i < VolumeButtonCount; i++)

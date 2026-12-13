@@ -33,6 +33,22 @@ public class GridSystem : MonoBehaviour
     private bool[,] occupiedGrid;  // 占用标记
 
     /// <summary>
+    /// 场地水平范围（世界坐标，含 6 单位高度）。相机遮挡回退用它判断"是否已经出了屋子"（第 23 周）。
+    /// 每次取都按当前 gridSize 重算：扩建会改它，缓存住就会用旧尺寸把相机卡在原地。
+    /// </summary>
+    public Bounds WorldBounds
+    {
+        get
+        {
+            Vector2 corner = GetGridCornerOrigin();
+            float width = gridSize.x * cellSize;
+            float depth = gridSize.y * cellSize;
+            Vector3 center = new Vector3(corner.x + width * 0.5f, 3f, corner.y + depth * 0.5f);
+            return new Bounds(center, new Vector3(width, 6f, depth));
+        }
+    }
+
+    /// <summary>
     /// 将当前配置的中心点换算成网格左下角起点
     /// </summary>
     private Vector2 GetGridCornerOrigin()

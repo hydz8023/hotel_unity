@@ -69,9 +69,17 @@ public class InnWaiter : MonoBehaviour
     private readonly List<float> targetBlocked = new List<float>();
     private readonly Dictionary<Guest, float> blockedUntil = new Dictionary<Guest, float>();
 
+    /// <summary>清理封锁表时的临时篮子。每帧 new 一个 List 就白做了这次优化。</summary>
+    private readonly List<Guest> pruneBuffer = new List<Guest>();
+
     private Guest currentTarget;
     private Vector3 restSpot;
     private bool hasRestSpot;
+
+    // ── 第 23 周：卡住检测 ──
+    private Vector3 lastProgressPos;
+    private float noMoveSeconds;
+    private int abandonStreak;
 
     private bool onDuty;
     private bool spawned;
@@ -248,6 +256,11 @@ public class InnWaiter : MonoBehaviour
         hasRestSpot = false;
         spawned = false;
 
+        // 卡住计数属于上一局：不清的话新局第一次卡顿就会直接触发 Warp
+        noMoveSeconds = 0f;
+        abandonStreak = 0;
+        lastProgressPos = transform.position;
+
         if (stamina == null)
         {
             stamina = BuildStamina();
@@ -340,6 +353,10 @@ public class InnWaiter : MonoBehaviour
 
     private void Think()
     {
+        // 客人池化后对象不会销毁，封锁表里的旧 key 必须靠客人回收时主动清；
+        // 这里再兜一次"被外部销毁"造成的真空引用
+        PruneBlocked();
+
         if (resting)
         {
             if (hasRestSpot)
@@ -351,6 +368,7 @@ public class InnWaiter : MonoBehaviour
                 }
             }
 
+            ResetProgress();
             return;
         }
 
@@ -366,8 +384,11 @@ public class InnWaiter : MonoBehaviour
             if (currentTarget == null)
             {
                 GoHome();
+                ResetProgress();
                 return;
             }
+
+            ResetProgress();
         }
 
         ApplyColor(ColorServing);
@@ -375,8 +396,117 @@ public class InnWaiter : MonoBehaviour
 
         if (Arrived(currentTarget.transform.position))
         {
+            ResetProgress();
             TryServe();
+            return;
         }
+
+        // 第 23 周：走不到就得认。没有这段时，家具挖断 NavMesh 的局里
+        // 跑堂会站在隔断这边一动不动，直到客人超时走人
+        TrackProgress();
+        if (InnWaiterStuckRules.ShouldAbandon(noMoveSeconds))
+        {
+            AbandonStuckTarget();
+        }
+    }
+
+    /// <summary>按 Think 节拍累计"没挪动"的时长；一旦真的走动了就清零。</summary>
+    private void TrackProgress()
+    {
+        Vector3 delta = transform.position - lastProgressPos;
+        lastProgressPos = transform.position;
+
+        if (InnWaiterStuckRules.CountsAsMove(delta.x, delta.z))
+        {
+            noMoveSeconds = 0f;
+            abandonStreak = 0;   // 能在走就说明没被困住，累计次数清零
+            return;
+        }
+
+        noMoveSeconds += ThinkInterval;
+    }
+
+    private void ResetProgress()
+    {
+        lastProgressPos = transform.position;
+        noMoveSeconds = 0f;
+    }
+
+    /// <summary>
+    /// 放弃当前目标：给这位客人上冷却（玩家仍可点他进屋），
+    /// 连续放弃多次说明是自己被困住了，直接回门口重新落位。
+    /// </summary>
+    private void AbandonStuckTarget()
+    {
+        Guest stuck = currentTarget;
+        ClearTarget();
+        ResetProgress();
+
+        if (stuck != null)
+        {
+            blockedUntil[stuck] = Time.time + BlockSeconds;
+        }
+
+        abandonStreak++;
+        if (InnWaiterStuckRules.ShouldWarp(abandonStreak))
+        {
+            abandonStreak = 0;
+            WarpToHome();
+        }
+    }
+
+    /// <summary>把自己拽回门口附近最近的 NavMesh 点，清掉 agent 内部的失效路径。</summary>
+    private void WarpToHome()
+    {
+        if (agent == null)
+        {
+            return;
+        }
+
+        Vector3 home = HomePosition();
+        if (NavMesh.SamplePosition(home, out NavMeshHit hit, 8f, NavMesh.AllAreas))
+        {
+            agent.Warp(hit.position);
+            transform.position = hit.position;
+        }
+
+        ResetProgress();
+    }
+
+    /// <summary>
+    /// 客人被对象池回收时调用：清掉他的封锁记录。
+    /// 不清的话，复用出来的新客人会继承上一位"被跳过"的 3 秒冷却 —— 表现为刚到店就没人管。
+    /// </summary>
+    public static void ForgetGuest(Guest guest)
+    {
+        if (Instance != null && guest != null)
+        {
+            Instance.blockedUntil.Remove(guest);
+        }
+    }
+
+    private void PruneBlocked()
+    {
+        if (blockedUntil.Count == 0)
+        {
+            return;
+        }
+
+        pruneBuffer.Clear();
+        foreach (KeyValuePair<Guest, float> pair in blockedUntil)
+        {
+            if (pair.Key == null)
+            {
+                pruneBuffer.Add(pair.Key);
+            }
+        }
+
+        for (int i = 0; i < pruneBuffer.Count; i++)
+        {
+            blockedUntil.Remove(pruneBuffer[i]);
+        }
+
+        pruneBuffer.Clear();
     }
 
     private void TryServe()

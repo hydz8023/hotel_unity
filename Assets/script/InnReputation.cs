@@ -10,10 +10,19 @@ using System;
 public class InnReputation
 {
     public const float Min = 0f;
-    public const float Max = 100f;
+
+    /// <summary>
+    /// 上限（第 23 周由 100 提到 120）。
+    ///
+    /// 原来第 4–5 天就顶满 100，此后所有与声誉挂钩的长期线（对街份额、候选池里的高手、
+    /// 名号阶位）全部失去意义 —— 一局 30 天，有 25 天这个数是死的。
+    /// 提到 120 并加上 <see cref="OnServed"/> 的递减收益后，顶满要 8–9 天，
+    /// 而且越接近顶越慢，玩家不会在第 5 天就"没有长期目标"。
+    /// </summary>
+    public const float Max = 120f;
     public const float Initial = 50f;
 
-    /// <summary>每接待一位客人涨多少。比扣分温和，玩家「一直接客」才能把对街的份额抢回来。</summary>
+    /// <summary>每接待一位客人涨多少（未计递减）。比扣分温和，玩家「一直接客」才能把对街的份额抢回来。</summary>
     public const float GainPerServed = 1.5f;
 
     /// <summary>差评/罚款型流失扣多少。</summary>
@@ -50,7 +59,11 @@ public class InnReputation
     public float OnServed(float bonus = 0f)
     {
         float before = Value;
-        Add(GainPerServed + bonus);
+
+        // 越高越难涨（第 23 周）：满值处只剩三成速度。
+        // 不做「顶满后溢出转客流」那种新机制 —— 那会让声誉从一个长期目标变成一台印钞机
+        float taper = 1f - 0.7f * (Value / Max);
+        Add((GainPerServed + bonus) * taper);
         return Value - before;
     }
 
@@ -74,13 +87,13 @@ public class InnReputation
         return loss;
     }
 
-    /// <summary>给玩家看的档位描述（面板/日结里的一句话）。</summary>
+    /// <summary>给玩家看的档位描述（面板/日结里的一句话）。阈值按上限 120 等比放大，开局 50 仍是「初露头角」。</summary>
     public static string Tier(float value)
     {
-        if (value >= 80f) return "名动一方";
-        if (value >= 65f) return "小有名气";
-        if (value >= 50f) return "初露头角";
-        if (value >= 35f) return "平平无奇";
+        if (value >= 96f) return "名动一方";
+        if (value >= 76f) return "小有名气";
+        if (value >= 48f) return "初露头角";
+        if (value >= 32f) return "平平无奇";
         return "声名狼藉";
     }
 

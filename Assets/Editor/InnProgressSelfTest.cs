@@ -115,8 +115,9 @@ public static class InnProgressSelfTest
         rep.ResetTo();
         Check("Reset 回到 50", rep.Rounded, 50);
 
-        Check("80 以上是名动一方", InnReputation.Tier(85f), "名动一方");
-        Check("65 是小有名气", InnReputation.Tier(66f), "小有名气");
+        // 第 23 周：上限 100 → 120，档位阈值等比放大（开局 50 仍是「初露头角」）
+        Check("96 以上是名动一方", InnReputation.Tier(100f), "名动一方");
+        Check("76 是小有名气", InnReputation.Tier(80f), "小有名气");
         Check("50 是初露头角", InnReputation.Tier(50f), "初露头角");
         Check("低分是声名狼藉", InnReputation.Tier(20f), "声名狼藉");
     }

@@ -53,9 +53,22 @@ CHECK_INTERVAL = 0.4         # Guest.CheckInterval
 INITIAL_SATISFACTION = 60.0  # InnDirector.initialSatisfaction
 SERVE_SATISFACTION_GAIN = 3.0
 INITIAL_REPUTATION = 50.0     # InnReputation.Initial
+REP_MAX = 120.0               # InnReputation.Max（第 23 周由 100 提到 120）
 REP_GAIN_PER_SERVE = 1.5      # InnReputation.GainPerServed
+REP_TAPER = 0.7               # InnReputation.OnServed 的递减系数：接近上限时只剩三成速度
 REP_LOSS_BAD_REVIEW = 3.0     # InnReputation.LossPerBadReview
 REP_LOSS_TROUBLE = 5.0        # InnReputation.LossPerTrouble
+
+
+def apply_rep_delta(value, delta):
+    """与 InnReputation.OnServed 同口径：正增长按当前值递减，扣分不递减。
+
+    用当天开始时的声誉近似 taper（代码里是逐位实时算），误差在 0.1 点内，
+    不影响「第几天顶满」这个结论。
+    """
+    if delta > 0:
+        delta *= 1.0 - REP_TAPER * (value / REP_MAX)
+    return min(REP_MAX, max(0.0, value + delta))
 
 # 第 15 周第 4 步：护院（InnGuard）。在岗时闹事只按「差评」那一档扣。
 # 口径来源：InnGuard.TroubleLoss —— 5 点压回 3 点，满意度照扣。
@@ -190,7 +203,7 @@ STORYTELLER_RUMOR_BONUS = 0.15     # 江湖传闻触发率 +15 个点
 # 口径来源：Assets/script/InnFavor.cs。阈值与权重必须两边一致，否则仿真会算出
 # 「押一派很划算」而实际游戏里根本摸不到敬重。
 FAVOR_MIN, FAVOR_MAX = -50, 50
-FAVOR_HOSTILE_AT, FAVOR_COLD_AT = -35, -15
+FAVOR_HOSTILE_AT, FAVOR_COLD_AT = -20, -15   # InnFavor.HostileAt（第 23 周由 -35 放宽）
 FAVOR_FRIENDLY_AT, FAVOR_RESPECTED_AT = 15, 35
 FAVOR_PER_SERVED, FAVOR_SERVE_CAP = 1, 3
 FAVOR_FACTIONS = [1, 2, 3, 4]          # 正派 / 邪派 / 朝廷 / 商帮（0 = 旅人，恒权重 1.0）
@@ -1151,7 +1164,7 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                                patience_mul=1.0)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
-            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
@@ -1313,7 +1326,7 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
                                patience_mul=tier["patience"])
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
-            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
@@ -1441,7 +1454,7 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
                     opt = choose_event_option(ev, silver, mode)
                     event_cost = min(opt["cost"], silver)
                     silver -= event_cost
-                    reputation = min(100.0, max(0.0, reputation + opt["rep"]))
+                    reputation = min(REP_MAX, max(0.0, reputation + opt["rep"]))
                     for fac, amount in opt["deltas"].items():
                         favor.add(fac, amount)
                     bucket = event_choices.setdefault(ev["title"], {})
@@ -1468,7 +1481,7 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
                                patience_mul=1.0)
             silver = row["silverEnd"]
             satisfaction = row["satisfaction"]
-            reputation = min(100.0, max(0.0, reputation + row["repDelta"]))
+            reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
             row["reputation"] = reputation
@@ -1853,7 +1866,7 @@ def print_dining_staff_section(section, cfg):
           f'{net(teller_dead) - net(teller_idle):+.1f} 两/日。所以面板上的「缺茶座」必须写在状态列里，'
           f'不能只在日结提一句：玩家会以为雇了个闲人是 bug。')
     print(f'  声望那 +{STORYTELLER_REP_BONUS:.1f}/位在这几天里换不到钱：声誉 '
-          f'{INITIAL_REPUTATION:.0f} 起步、每天接 6–7 位 × 1.5 ≈ +9，第 5 天就顶到 100，'
+          f'{INITIAL_REPUTATION:.0f} 起步、每天接 6–7 位；第 23 周加递减收益 + 上限 {REP_MAX:.0f} 后要 8–9 天才顶满，'
           f'加成只让「顶满」提前一天，折成少被对街分走的一两位客人（一次性、几两银子）。'
           f'说书人的钱在「每天一位文人」上，不在声望上。')
 
@@ -2304,7 +2317,7 @@ def main():
     print(f'  裸开第一天：开局声誉 {INITIAL_REPUTATION:.0f} → 对街分走 {r1d1["rivalStolen"][0]:.0f} 位'
           f'（{r1_share:.0f}%），日终声誉跌到 {r1d1["reputation"][0]:.0f}，次日份额会明显变大 —— '
           f'与「好好接客能把份额抢回来」形成对照。')
-    print(f'  声誉结算：接待 +{REP_GAIN_PER_SERVE:g} / 差评 -{REP_LOSS_BAD_REVIEW:g} / 闹事 -{REP_LOSS_TROUBLE:g}；'
+    print(f'  声誉结算：接待 +{REP_GAIN_PER_SERVE:g}（越接近上限 {REP_MAX:.0f} 越慢）/ 差评 -{REP_LOSS_BAD_REVIEW:g} / 闹事 -{REP_LOSS_TROUBLE:g}；'
           f'床位不够也算差评（客人到店却接不下），所以「先买床」同时也是「保声誉」。')
 
     # 菜谱：边际收益曲线

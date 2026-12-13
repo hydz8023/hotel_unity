@@ -3060,8 +3060,8 @@ public class InnDirector : MonoBehaviour
         Vector3 waitSpot = Vector3.Lerp(entry, outside, 0.75f)
                            + new Vector3(Random.Range(-0.45f, 0.45f), 0f, Random.Range(-0.45f, 0.45f)) * cell;
 
-        GameObject go = new GameObject($"Guest_{data.guestTypeId}");
-        Guest guest = go.AddComponent<Guest>();
+        // 第 23 周：走对象池。长局一天七八位客，全量 new/Destroy 是 GC 尖峰的主因
+        Guest guest = InnGuestPool.Rent();
         guest.Initialize(data, this, outside, waitSpot);
         activeGuests.Add(guest);
     }
@@ -3716,11 +3716,12 @@ public class InnDirector : MonoBehaviour
         {
             if (activeGuests[i] != null)
             {
-                Destroy(activeGuests[i].gameObject);
+                activeGuests[i].RecycleNow();
             }
         }
 
         activeGuests.Clear();
+        InnGuestPool.ResetForNewSession();
 
         if (furniturePlacer != null)
         {
@@ -3890,6 +3891,24 @@ public class InnDirector : MonoBehaviour
         ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);
     }
 
+    /// <summary>当前在场的客人（含正在吃饭/离场表现的）。性能浮层与自检读这个数。</summary>
+    public int ActiveGuestCount
+    {
+        get
+        {
+            int live = 0;
+            for (int i = 0; i < activeGuests.Count; i++)
+            {
+                if (activeGuests[i] != null)
+                {
+                    live++;
+                }
+            }
+
+            return live;
+        }
+    }
+
     /// <summary>立刻来一位客人（调试用）。</summary>
     public void SpawnGuestNow()
     {
@@ -3900,6 +3919,28 @@ public class InnDirector : MonoBehaviour
 
         SpawnGuest();
         spawnedToday++;
+    }
+
+    /// <summary>
+    /// 压力测试入口（第 23 周）：补 N 位客人但**不计入当日客流**。
+    /// 走 SpawnGuestNow 会把 spawnedToday 顶到日目标之上，测完这一天的报表全废，
+    /// 于是单独给一条只影响同屏、不影响结算的路。
+    /// </summary>
+    public int DebugSpawnGuests(int count)
+    {
+        if (!dayRunning || count <= 0)
+        {
+            return 0;
+        }
+
+        int added = 0;
+        for (int i = 0; i < count; i++)
+        {
+            SpawnGuest();
+            added++;
+        }
+
+        return added;
     }
 
     /// <summary>立刻打烊出报表（调试用）：剩余客人无惩罚离场。</summary>

@@ -22,6 +22,12 @@ public sealed class InnAlignment
     public const int Min = -100;
     public const int Max = 100;
     public const int JustThreshold = 35;
+
+    /// <summary>
+    /// 邪道线。**这条是正邪秤，不是势力好感的「敌对」线**（后者在 <see cref="InnFavor.HostileAt"/>）。
+    /// 第 23 周核对时差点改错对象：仿真里「专压一派走不到 −35」说的是势力好感，
+    /// 而结局判定用的正是这里 —— 它由事件选项逐点累积，正常一局能走到，不动。
+    /// </summary>
     public const int WickedThreshold = -35;
 
     private int value;

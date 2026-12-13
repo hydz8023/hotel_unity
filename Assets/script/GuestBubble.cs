@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 客人头顶的需求气泡（世界空间 Canvas，始终正对相机）。
+/// 客人头顶的需求气泡（始终正对相机）。
 /// 为什么要有它：v0.3 的目标是「一眼看出这位客人要什么」——HUD 只有一行字说的是"最急的那位"，
 /// 玩家没法把需求和门口的人对上号，也就看不出自己摆的家具到底算不算数。
 ///
@@ -10,6 +10,9 @@ using UnityEngine.UI;
 /// - **独立根对象**，不挂在客人下面：客人入住/离场时会缩小上升，气泡不能跟着变形。
 /// - **只做展示**：文本与颜色由 <see cref="Guest"/> 传入，本类不读任何玩法数据（不碰 GridSystem / InnDirector）。
 /// - **不加 GraphicRaycaster**：气泡不拦射线，否则会挡住选家具；挂在 Ignore Raycast 层同理。
+/// - **共用 Canvas**（第 23 周）：不再各自 AddComponent&lt;Canvas&gt;，全部挂到
+///   <see cref="GuestBubbleCanvas"/> 下，由它统一驱动位置与朝向。合批以 Canvas 为单位，
+///   20 个独立 Canvas 等于 20 次绘制；合成一个之后这批 Image/Text 才有机会并批。
 /// - 尺寸/字号全在下面的常量里；真机或项目切换成正交相机后看不清，优先调这几个数。
 /// </summary>
 public class GuestBubble : MonoBehaviour
@@ -25,9 +28,6 @@ public class GuestBubble : MonoBehaviour
     /// <summary>长文案（如「屏风离入口太近（需≥4格）」）降到的字号，避免换行溢出盖住第一行。</summary>
     private const int LongDetailFontSize = 24;
 
-    /// <summary>排序：HUD 在 Overlay 层，世界空间气泡只需盖住 3D 物件，取个明显大于默认值的就够。</summary>
-    private const int SortingOrder = 40;
-
     /// <summary>Ignore Raycast 层，与客人本体一致。</summary>
     private const int IgnoreRaycastLayer = 2;
 
@@ -35,10 +35,8 @@ public class GuestBubble : MonoBehaviour
 
     private Transform owner;
     private float height;
-    private Canvas canvas;
     private Text nameText;
     private Text needText;
-    private Camera cam;
     private bool visible;
     private bool built;
 
@@ -49,12 +47,35 @@ public class GuestBubble : MonoBehaviour
     public static GuestBubble Create(Transform owner, float worldHeight)
     {
         GameObject go = new GameObject("GuestBubble", typeof(RectTransform));
+        // 先在共享 Canvas 下落位，再建子节点：UGUI 只在有父 Canvas 时才走合批
+        go.transform.SetParent(GuestBubbleCanvas.Root, false);
         GuestBubble bubble = go.AddComponent<GuestBubble>();
         bubble.owner = owner;
         bubble.height = worldHeight;
         bubble.Build();
         bubble.SetVisible(false);   // 走在路上先不显示，站定等房时才冒出来
         return bubble;
+    }
+
+    /// <summary>
+    /// 回收复用：客人池化后气泡跟着复用，不再重建 4 个 GameObject。
+    /// 文本与颜色必须在之后由 SetContent 覆盖，这里只把归属与可见性重置干净。
+    /// </summary>
+    public void Rebind(Transform newOwner, float worldHeight)
+    {
+        EnsureBuilt();
+        owner = newOwner;
+        height = worldHeight;
+        if (nameText != null)
+        {
+            nameText.text = string.Empty;
+        }
+        if (needText != null)
+        {
+            needText.text = string.Empty;
+        }
+
+        SetVisible(false);
     }
 
     /// <summary>正常状态：第一行「名字 · 势力」，第二行需求/缺失原因，颜色由调用方按状态给。</summary>
@@ -96,37 +117,44 @@ public class GuestBubble : MonoBehaviour
     {
         EnsureBuilt();
         visible = value;
-        if (canvas != null)
+
+        // 没有自己的 Canvas 了，隐藏靠 SetActive：Graphic 仍会渲染 inactive 的父节点下？
+        // 不会 —— 未激活的 GameObject 整棵子树都不参与 UGUI 重建与绘制
+        if (gameObject.activeSelf != value)
         {
-            canvas.enabled = value;
+            gameObject.SetActive(value);
+        }
+
+        if (value)
+        {
+            GuestBubbleCanvas.Register(this);
+        }
+        else
+        {
+            GuestBubbleCanvas.Unregister(this);
         }
     }
 
     public void Dispose()
     {
-        if (this != null)
+        if (this == null)
         {
-            Destroy(gameObject);
+            return;
         }
+
+        GuestBubbleCanvas.Unregister(this);
+        Destroy(gameObject);
     }
 
-    private void LateUpdate()
+    /// <summary>
+    /// 由 <see cref="GuestBubbleCanvas"/> 统一驱动：全场景只取一次相机，
+    /// 定位与朝向在这里做，不再让每个气泡各开一个 LateUpdate。
+    /// </summary>
+    public void Tick(Camera cam)
     {
-        // 客人被销毁后气泡自己收尾，避免留一堆孤儿 Canvas
-        if (owner == null)
-        {
-            Destroy(gameObject);
-            return;
-        }
-
-        if (!visible)
+        if (!visible || owner == null)
         {
             return;
-        }
-
-        if (cam == null)
-        {
-            cam = Camera.main;
         }
 
         transform.position = owner.position + Vector3.up * height;
@@ -164,11 +192,6 @@ public class GuestBubble : MonoBehaviour
         root.sizeDelta = new Vector2(BubbleWidth, BubbleHeight);
         root.pivot = new Vector2(0.5f, 0f);      // 底边贴住锚点，气泡从客人头顶往上长
         root.localScale = Vector3.one * BubbleScale;
-
-        canvas = gameObject.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.WorldSpace;
-        canvas.sortingOrder = SortingOrder;
-        canvas.overrideSorting = true;
 
         // 背景板
         GameObject bgGo = new GameObject("Bg", typeof(RectTransform), typeof(Image));

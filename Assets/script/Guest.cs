@@ -64,6 +64,9 @@ public class Guest : MonoBehaviour
     private GuestBubble bubble;
     private bool notified;
 
+    /// <summary>已还给对象池，不能再被 Update / 结算碰到。重新 Initialize 时清掉。</summary>
+    private bool recycled;
+
     // ── 第 22 周：程序化动作（四肢 + 姿态计时）──
     private Transform bodyTransform;
     private Transform headTransform;
@@ -126,7 +129,28 @@ public class Guest : MonoBehaviour
         remainingPatience = initialPatience;
         bobSeed = Random.Range(0f, Mathf.PI * 2f);
         transform.position = from;
-        BuildVisual();
+        transform.localScale = Vector3.one;      // 上一次离场缩到 0.25，复用前必须还原
+
+        // 池化后这几个标记属于「上一位客人」，不复位会把新人当成已结算/已通知
+        notified = false;
+        recycled = false;
+        ServedIncome = 0;
+        finishElapsed = 0f;
+        greetingUntil = 0f;
+        readySince = 0f;
+        nextCheckTime = 0f;
+        gameObject.name = data != null ? $"Guest_{data.guestTypeId}" : "Guest";
+
+        // 几何只在第一次生成；复用只换颜色，省掉 6 次 CreatePrimitive
+        if (renderers == null)
+        {
+            BuildVisual();
+        }
+        else
+        {
+            SetBodyColor(StateColor(data));
+        }
+
         BuildBubble();
         state = State.Walking;
         stateElapsed = 0f;
@@ -487,7 +511,7 @@ public class Guest : MonoBehaviour
 
         if (finishElapsed >= finishDuration)
         {
-            Destroy(gameObject);
+            Recycle();
         }
     }
 
@@ -582,13 +606,59 @@ public class Guest : MonoBehaviour
     /// <summary>建头顶气泡；多人同时排队时用不同高度错开，否则在门口叠成一坨。</summary>
     private void BuildBubble()
     {
-        int slot = bubbleSlotCursor % 3;
-        bubbleSlotCursor = slot + 1;   // 不直接自增，避免 int 溢出后取模变负数
-        bubble = GuestBubble.Create(transform, 1.55f + slot * 0.42f);
+        float height = 1.55f + NextBubbleSlot() * 0.42f;
+
+        if (bubble == null)
+        {
+            bubble = GuestBubble.Create(transform, height);
+        }
+        else
+        {
+            // 池化复用：气泡跟客人一起还回来，重新挂到新位置上，不重建 UGUI 节点
+            bubble.Rebind(transform, height);
+        }
 
         GuestFaction f = Data != null ? Data.faction : GuestFaction.None;
         GuestFactionInfo.ColorOf(f, out float r, out float g, out float b);
         bubble.SetHeadlineColor(new Color(r, g, b));
+    }
+
+    /// <summary>同屏三位一轮，轮流抬高气泡。</summary>
+    private static int NextBubbleSlot()
+    {
+        int slot = bubbleSlotCursor % 3;
+        bubbleSlotCursor = slot + 1;   // 不直接自增，避免 int 溢出后取模变负数
+        return slot;
+    }
+
+    /// <summary>
+    /// 离场表现结束：还给对象池，不再 Destroy。
+    /// 必须先把「这一位结束了」通知出去，否则导演的 activeGuests 会一直挂着一个不动的引用。
+    /// </summary>
+    private void Recycle()
+    {
+        if (recycled)
+        {
+            return;
+        }
+
+        recycled = true;
+        NotifyFinished();
+        InnWaiter.ForgetGuest(this);   // 别让复用的对象继承上一位的封锁冷却
+
+        if (bubble != null)
+        {
+            bubble.SetVisible(false);
+        }
+
+        state = State.Finishing;   // 归还到下一帧 SetActive(false) 之间，别让 Update 再推进状态机
+        InnGuestPool.Return(this);
+    }
+
+    /// <summary>重开一局/清场：不等离场动画，立刻归还对象池。</summary>
+    public void RecycleNow()
+    {
+        Recycle();
     }
 
     /// <summary>调试或打烊：直接离场，不产生任何惩罚。</summary>

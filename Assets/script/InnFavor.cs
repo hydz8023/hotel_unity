@@ -34,8 +34,15 @@ public class InnFavor
     public const int Max = 50;
     public const int Initial = 0;
 
-    /// <summary>档位阈值。敌对 ≤−35、冷淡 ≤−15、友善 ≥+15、敬重 ≥+35。</summary>
-    public const int HostileAt = -35;
+    /// <summary>
+    /// 档位阈值。冷淡 ≤−15、友善 ≥+15、敬重 ≥+35；敌对原为 ≤−35，**第 23 周改成 ≤−20**。
+    ///
+    /// 依据：仿真里「连压一派 15 天、只挑最伤它的选项」最低只到 −22，
+    /// 阈值 −35 等于这条档位在 demo 时长里不存在 —— 负向文案写了却永远不出现。
+    /// −20 让持续作恶 12–15 天真的能把一家打成敌对（客人不来），
+    /// 同时一次误选（−5 上下）仍然到不了，档位没有被稀释。
+    /// </summary>
+    public const int HostileAt = -20;
     public const int ColdAt = -15;
     public const int FriendlyAt = 15;
     public const int RespectedAt = 35;

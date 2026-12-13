@@ -53,16 +53,16 @@ MonoBehaviour:
   storytellerHireCost: 20
   storytellerDailyWage: 6
   guardHireCost: 8
-  guardDailyWage: 3
+  guardDailyWage: 2
   candidateBasePoolSize: 3
   candidateMaxPoolSize: 5
   candidatePremiumRate: 0.8
   candidateSkill1Reputation: 60
   candidateSkill2Reputation: 85
-  qinggongCost1: 20
-  qinggongCost2: 45
-  daofaCost1: 15
-  daofaCost2: 35
+  qinggongCost1: 12
+  qinggongCost2: 24
+  daofaCost1: 9
+  daofaCost2: 18
   qinggongSpeedMul1: 1.3
   qinggongSpeedMul2: 1.6
   daofaSpeedBonus1: 0.4

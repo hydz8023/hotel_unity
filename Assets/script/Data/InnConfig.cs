@@ -159,9 +159,9 @@ public class InnConfig : ScriptableObject
     [Tooltip("护院的雇金（两）。他站在门口压闹事：侠客饿着走人本来扣 5 点声誉，他在岗只扣 3 点")]
     public int guardHireCost = 8;
     [Tooltip("护院的日薪（两）。仿真里他值多少钱全看布局：缺兵器房又雇了掌柜时 +5.8 两/日，" +
-             "标签房配齐后 0 两/日（没闹事可压）。所以按「正好需要他」那一档定 3 两，" +
-             "是五个岗位里最便宜的 —— 钱紧时他第一个走")]
-    public int guardDailyWage = 3;
+             "标签房配齐后 -2 两/日（没闹事可压）。第 23 周由 3 降到 2：" +
+             "他是五个岗位里唯一的**纯保险**，钱紧时第一个走，价格要贴着「白站一天」的心理线")]
+    public int guardDailyWage = 2;
 
     [Header("招聘（第 15 周第 5 步：候选人每天天亮换一批）")]
     [Tooltip("1 级店每天来几位候选人。等级每高一级多 1 位，封顶 candidateMaxPoolSize")]
@@ -178,14 +178,17 @@ public class InnConfig : ScriptableObject
     public float candidateSkill2Reputation = 85f;
 
     [Header("武功词条（第 15 周：请师傅教，一次性花费，不随雇人重置）")]
-    [Tooltip("轻功学到「入门」的花费（两）。效果是跑堂移速倍率")]
-    public int qinggongCost1 = 20;
-    [Tooltip("轻功学到「精通」的花费（两）")]
-    public int qinggongCost2 = 45;
-    [Tooltip("刀法学到「入门」的花费（两）。效果是厨房出菜速度加成")]
-    public int daofaCost1 = 15;
-    [Tooltip("刀法学到「精通」的花费（两）")]
-    public int daofaCost2 = 35;
+    [Tooltip("轻功学到「入门」的花费（两）。效果是跑堂移速倍率。" +
+             "第 23 周由 20 降到 12：正常日客流下跑堂不是瓶颈（同屏只有 2–4 位、到店间隔 20–35 秒），" +
+             "这门功夫买的是高峰抗压，不该按日均收益定价")]
+    public int qinggongCost1 = 12;
+    [Tooltip("轻功学到「精通」的花费（两）。第 23 周由 45 降到 24，理由同上")]
+    public int qinggongCost2 = 24;
+    [Tooltip("刀法学到「入门」的花费（两）。效果是厨房出菜速度加成。" +
+             "第 23 周由 15 降到 9：厨房队列峰值只有 1 单、上限 3 从不满，刀法只在高客流日显形")]
+    public int daofaCost1 = 9;
+    [Tooltip("刀法学到「精通」的花费（两）。第 23 周由 35 降到 18，理由同上")]
+    public int daofaCost2 = 18;
     [Tooltip("轻功「入门」的移速倍率（1 = 不加速）。乘在 waiterSpeed 上")]
     public float qinggongSpeedMul1 = 1.3f;
     [Tooltip("轻功「精通」的移速倍率")]

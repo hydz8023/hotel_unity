@@ -9,6 +9,7 @@ public static class InnSettingsStore
 {
     private const string KeysPref = "inn_settings_keys";
     private const string QualityPref = "inn_settings_quality";
+    private const string VSyncPref = "inn_settings_vsync";
 
     private static bool loaded;
 
@@ -52,6 +53,20 @@ public static class InnSettingsStore
         ApplyQuality();
     }
 
+    /// <summary>
+    /// 垂直同步（第 23 周）。默认开：桌面端不锁帧会空烧显卡，笔记本掉电也快。
+    /// 关掉是为了**测真实上限** —— 开着 vsync 永远看不到 60 以上，也分不清
+    /// 「掉到 45」是渲染太重还是显示器刷新。
+    /// </summary>
+    public static bool VSyncEnabled => PlayerPrefs.GetInt(VSyncPref, 1) == 1;
+
+    public static void SetVSync(bool enabled)
+    {
+        PlayerPrefs.SetInt(VSyncPref, enabled ? 1 : 0);
+        PlayerPrefs.Save();
+        ApplyQuality();
+    }
+
     public static void SaveKeys()
     {
         EnsureLoaded();
@@ -72,6 +87,11 @@ public static class InnSettingsStore
         QualitySettings.pixelLightCount = preset.pixelLights;
         QualitySettings.shadowDistance = preset.shadowDistance;
         QualitySettings.shadows = (ShadowQuality)preset.shadows;
-        QualitySettings.vSyncCount = 1;
+
+        // 关 vsync 时补一个 120 的软上限：完全不限帧会让调试浮层自己的采样
+        // 变成"跑分模式"，跟玩家实际体验不是一回事
+        bool vsync = VSyncEnabled;
+        QualitySettings.vSyncCount = vsync ? 1 : 0;
+        Application.targetFrameRate = vsync ? -1 : 120;
     }
 }
