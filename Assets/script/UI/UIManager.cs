@@ -383,6 +383,10 @@ public class UIManager : MonoBehaviour
         {
             go = new GameObject(panelId, typeof(RectTransform), typeof(NightPanel));
         }
+        else if (panelId == ResolvePanelId(typeof(SettingsPanel)))
+        {
+            go = new GameObject(panelId, typeof(RectTransform), typeof(SettingsPanel));
+        }
 
         if (go == null)
         {
@@ -564,6 +568,16 @@ public class UIManager : MonoBehaviour
 
         // 夜间行动（第 19 周）：代码搭，可关（睡觉/关掉都结束今夜，导演兜底）
         if (panelId == ResolvePanelId(typeof(NightPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            return config;
+        }
+
+        // 设置（第 22 周）：普通 Popup，暂停玩法，Esc 可关
+        if (panelId == ResolvePanelId(typeof(SettingsPanel)))
         {
             config.layer = UILayer.Popup;
             config.cacheOnClose = true;

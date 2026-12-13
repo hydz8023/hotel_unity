@@ -25,6 +25,8 @@ public class MainScreenPanel : MainScreenPanelBase
     private readonly Button[] scenarioButtons = new Button[InnScenarioTable.Count];
     private Text scenarioDesc;
 
+    private bool settingsBuilt;
+
     private void Awake()
     {
         // 兜底：prefab 字段未绑定时按节点名查找，避免重新生成 prefab 后丢引用
@@ -35,6 +37,7 @@ public class MainScreenPanel : MainScreenPanelBase
     public override void OnShow(object param)
     {
         enteringGame = false;
+        BuildSettingsUi();
         BuildScenarioUi();
         RefreshScenarioUi();
         BuildDifficultyUi();
@@ -79,6 +82,25 @@ public class MainScreenPanel : MainScreenPanelBase
         {
             RequestClose();
         }
+    }
+
+    /// <summary>右上角「设置」：开档前就能调音量/画质/键位，不与下方的剧本/难度区重叠。</summary>
+    private void BuildSettingsUi()
+    {
+        if (settingsBuilt)
+        {
+            return;
+        }
+
+        settingsBuilt = true;
+        Button btn = CreateButton(transform, "SettingsButton", "设置", NormalButtonColor);
+        Place(btn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(-210f, -100f), new Vector2(-40f, -55f));
+        btn.onClick.AddListener(() =>
+        {
+            InnAudio.Play(InnSfx.Click);
+            UIManager.ShowPanel<SettingsPanel>();
+        });
     }
 
     // ── 开局剧本（第 21 周）────────────────────────────────────

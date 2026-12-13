@@ -126,7 +126,8 @@ public static class InnFlavorSelfTest
     private static void CheckAudio()
     {
         System.Array values = System.Enum.GetValues(typeof(InnSfx));
-        Check("音效枚举数量 = 5", values.Length, 5);
+        // 第 22 周补了脚步/落座/吃饭/购买/按钮，循环会逐个验新音效不是静音
+        Check("音效枚举数量 = 10", values.Length, 10);
 
         for (int i = 0; i < values.Length; i++)
         {

@@ -62,6 +62,15 @@ public class QuestPanel : QuestPanelBase
         bodyText.text = board != null
             ? board.BuildPanelText()
             : "委托板未就绪（场景里缺少 InnDirector？）";
+
+        // 第 22 周：引导提示在这里可回看 —— toast 会消失，任务面板不会
+        if (InnTutorialBoard.Instance != null)
+        {
+            string guide = InnTutorialBoard.Finished
+                ? InnOnboardingCatalog.FollowUpHint
+                : InnOnboardingCatalog.Get(InnTutorialBoard.LastStep).hint;
+            bodyText.text += $"\n\n<color=#E8C77A>【新手引导】</color>\n{guide}";
+        }
     }
 
     private void OnCloseClicked()

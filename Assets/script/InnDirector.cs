@@ -723,6 +723,7 @@ public class InnDirector : MonoBehaviour
         nightPlan.BeginNight(day, innRank, storytellerOnDuty);
         nightBook.BeginNight();
         nightActive = true;
+        InnAudio.SetZone(InnBgmZone.Night);   // 第 22 周：夜曲在夜间面板打开时切，不需要新场景
         raidGuardedTonight = false;
         raidSettled = false;
         pendingRaidIndex = -1;
@@ -953,6 +954,7 @@ public class InnDirector : MonoBehaviour
         nightPlan.EndNight();
         SettleCounterRaid();
         nightActive = false;
+        InnAudio.SetZone(InnBgmZone.Hall);
     }
 
     /// <summary>
@@ -2098,6 +2100,7 @@ public class InnDirector : MonoBehaviour
 
     private void StartDay()
     {
+        InnAudio.SetZone(InnBgmZone.Hall);   // 兜底：异常退出夜间也不能把夜曲带到白天
         dayIncome = 0;
         dayExpense = 0;
         skillCostToday = 0;

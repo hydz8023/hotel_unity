@@ -365,6 +365,12 @@ public class FurniturePlacer : MonoBehaviour
             
             // 保存数据（防抖）
             MarkLayoutDirty();
+
+            // 第 22 周：只有真花钱的购买才响，委托奖励/读档落位不响
+            if (paidSilver > 0)
+            {
+                InnAudio.Play(InnSfx.Buy);
+            }
             return true;
         }
         else

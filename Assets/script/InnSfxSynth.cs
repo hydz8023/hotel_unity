@@ -7,7 +7,20 @@ public enum InnSfx
     Door,   // 客人进门：门轴吱呀 + 门板轻撞
     Bad,    // 客人扫兴离场：下行两个闷音
     Chime,  // 委托完成：宫调三音上行
-    Night   // 打烊：更鼓
+    Night,  // 打烊：更鼓
+    // ── 第 22 周：动作与界面反馈 ──
+    Step,   // 客人脚步：轻，带节流，不能盖住开门声
+    Sit,    // 落座：木凳闷响
+    Eat,    // 吃饭：碗筷轻碰
+    Buy,    // 买下家具：一声定音（比铜钱短，和收入区分）
+    Click   // 界面按钮：极短木鱼点
+}
+
+/// <summary>背景乐分区（第 22 周）。只有两段：白天大堂与夜间；换区只换 Clip，不重算音量。</summary>
+public enum InnBgmZone
+{
+    Hall,   // 大堂：五声拨弦，原第 8 周那段
+    Night   // 夜晚：低八度、慢一倍、留白更多，接夜间面板
 }
 
 /// <summary>
@@ -51,16 +64,37 @@ public static class InnSfxSynth
                 return Build("SFX_Chime", 1.10f, Chime, 0.80f);
             case InnSfx.Night:
                 return Build("SFX_Night", 1.30f, Night, 0.85f);
+            case InnSfx.Step:
+                return Build("SFX_Step", 0.20f, Step, 0.55f);
+            case InnSfx.Sit:
+                return Build("SFX_Sit", 0.35f, Sit, 0.70f);
+            case InnSfx.Eat:
+                return Build("SFX_Eat", 0.45f, Eat, 0.62f);
+            case InnSfx.Buy:
+                return Build("SFX_Buy", 0.55f, Buy, 0.72f);
+            case InnSfx.Click:
+                return Build("SFX_Click", 0.12f, Click, 0.45f);
             default:
                 return null;
         }
     }
 
-    /// <summary>
-    /// 造背景乐：一段 16 秒的五声循环。
-    /// 故意留白（旋律表里的 -1），如果每个拍子都塞音，听起来会像练习曲而不是客栈。
-    /// </summary>
+    /// <summary>造背景乐，默认大堂（保留第 8 周的无参调用）。</summary>
     public static AudioClip CreateBgm()
+    {
+        return CreateBgm(InnBgmZone.Hall);
+    }
+
+    /// <summary>
+    /// 按分区造 16 秒五声循环。两段都留白（旋律表里的 -1），拍子塞满会像练习曲。
+    /// 夜曲不是把大堂曲调低音量：低八度、拍子慢一倍、泛音更少 —— 玩家不看面板也能听出"打烊了"。
+    /// </summary>
+    public static AudioClip CreateBgm(InnBgmZone zone)
+    {
+        return zone == InnBgmZone.Night ? BuildNightBgm() : BuildHallBgm();
+    }
+
+    private static AudioClip BuildHallBgm()
     {
         int total = Mathf.RoundToInt(BgmSeconds * SampleRate);
         float[] buf = new float[total];
@@ -107,6 +141,43 @@ public static class InnSfxSynth
         FadeTail(buf, 0.45f);   // 收尾淡出，否则循环点会有"咔"的一声
 
         return Build("BGM_Tavern", buf, 0.82f);
+    }
+
+    private static AudioClip BuildNightBgm()
+    {
+        int total = Mathf.RoundToInt(BgmSeconds * SampleRate);
+        float[] buf = new float[total];
+
+        // 低一个八度的 D 宫，只用到五个音；夜里不炫技
+        float[] scale = { 73.42f, 82.41f, 92.50f, 110.00f, 123.47f };
+
+        // 16 拍 × 1 秒 = 16 秒，和大堂曲一样长，切换不会错拍
+        int[] melody = { 0, -1, 2, -1, 3, 2, -1, 1, 0, -1, -1, 2, 1, 0, -1, -1 };
+
+        const float beat = 1f;
+
+        for (int i = 0; i < melody.Length; i++)
+        {
+            if (melody[i] < 0)
+            {
+                continue;
+            }
+
+            float at = i * beat;
+            float freq = scale[melody[i]];
+            Pluck(buf, at, 3.4f, freq, 0.30f, 1.2f);
+
+            // 每四拍一声更低的底鼓，像更鼓的余韵，不加泛音
+            if (i % 4 == 0)
+            {
+                Pluck(buf, at, 2.6f, scale[0] * 0.5f, 0.16f, 1.0f);
+            }
+        }
+
+        AddEcho(buf, 0.31f, 0.20f, 2);
+        FadeTail(buf, 0.45f);
+
+        return Build("BGM_Night", buf, 0.76f);
     }
 
     // ── 各个音效 ───────────────────────────────────────────
@@ -157,6 +228,41 @@ public static class InnSfxSynth
         Thump(buf, 0f, 1.10f, 78f, 0.62f);
         Thump(buf, 0.02f, 0.50f, 156f, 0.18f);
         Creak(buf, 0.05f, 0.90f, 0.06f);
+    }
+
+    /// <summary>脚步：软底鞋踩地板，闷而短。全局有节流，多人同时走路不会变成鼓点。</summary>
+    private static void Step(float[] buf)
+    {
+        Thump(buf, 0f, 0.16f, 118f, 0.42f);
+        Creak(buf, 0f, 0.08f, 0.10f);
+    }
+
+    /// <summary>落座：板凳吃重的一声闷响。</summary>
+    private static void Sit(float[] buf)
+    {
+        Thump(buf, 0f, 0.28f, 96f, 0.55f);
+        Pluck(buf, 0.02f, 0.12f, 240f, 0.10f, 18f);
+    }
+
+    /// <summary>吃饭：两只碗轻碰两下，间隔 0.13 秒。</summary>
+    private static void Eat(float[] buf)
+    {
+        Pluck(buf, 0f, 0.22f, 1180f, 0.26f, 22f);
+        Pluck(buf, 0f, 0.14f, 1180f * 2.37f, 0.09f, 30f);
+        Pluck(buf, 0.13f, 0.20f, 990f, 0.20f, 24f);
+    }
+
+    /// <summary>买家具：一记短促的木鱼定音，和"收钱"的铜钱声区分开。</summary>
+    private static void Buy(float[] buf)
+    {
+        Thump(buf, 0f, 0.18f, 210f, 0.40f);
+        Pluck(buf, 0.03f, 0.42f, 523.25f, 0.24f, 6f);
+    }
+
+    /// <summary>界面按钮：极短的一点，不能连点时烦人。</summary>
+    private static void Click(float[] buf)
+    {
+        Pluck(buf, 0f, 0.10f, 680f, 0.34f, 38f);
     }
 
     // ── 合成原语 ───────────────────────────────────────────

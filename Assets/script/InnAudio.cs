@@ -1,7 +1,8 @@
 using UnityEngine;
 
 /// <summary>
-/// 氛围音效（v0.3 第 8 周）：银两 / 开门 / 扫兴离场 / 委托完成 / 打烊更鼓，外加一段循环背景乐。
+/// 氛围音效（v0.3 第 8 周建立，v1.0 第 22 周补分区与设置）：银两 / 开门 / 扫兴离场 / 委托完成 /
+/// 打烊更鼓 / 脚步 / 落座 / 吃饭 / 买家具 / 按钮，外加两段循环背景乐（大堂、夜晚）。
 ///
 /// 几个刻意的选择：
 /// - **自举**：`AfterSceneLoad` 自建对象 + `DontDestroyOnLoad`，不用改场景 YAML，也不会因为场景里忘了挂而静默没声音
@@ -17,12 +18,17 @@ public class InnAudio : MonoBehaviour
 
     private const string MutedKey = "inn_audio_muted";
 
-    private const KeyCode MuteKey = KeyCode.M;   // 其余键位见 doc/playtest.md：WASD/QE 相机、R 旋转、B 商店、L 委托、G 领奖、F3–F8 调试
+    /// <summary>音量设置跨局保留；有设置值时优先于 InnConfig 的 Inspector 默认值。</summary>
+    private const string BgmVolumeKey = "inn_settings_bgm_volume";
+    private const string SfxVolumeKey = "inn_settings_sfx_volume";
+
+    private const KeyCode MuteKey = KeyCode.M;   // 默认键；玩家在设置面板改键后走 InnSettings（第 22 周）
 
     private static InnAudio instance;
 
     private readonly AudioSource[] pool = new AudioSource[PoolSize];
-    private readonly AudioClip[] clips = new AudioClip[5];
+    private readonly AudioClip[] clips = new AudioClip[(int)InnSfx.Click + 1];
+    private readonly AudioClip[] bgmClips = new AudioClip[(int)InnBgmZone.Night + 1];
 
     private AudioSource bgmSource;
     private InnDirector director;
@@ -34,9 +40,17 @@ public class InnAudio : MonoBehaviour
     private float bgmStartAt;
     private float sfxVolume = 0.85f;
     private float bgmVolume = 0.28f;
+    private InnBgmZone zone = InnBgmZone.Hall;
 
     /// <summary>当前是否静音（HUD 或其他系统想知道时用）。</summary>
     public static bool Muted => instance != null && instance.muted;
+
+    /// <summary>当前背景乐分区。设置面板与自检都能读，不靠猜面板状态。</summary>
+    public static InnBgmZone Zone => instance != null ? instance.zone : InnBgmZone.Hall;
+
+    public static float BgmVolume => instance != null ? instance.bgmVolume : 0.28f;
+
+    public static float SfxVolume => instance != null ? instance.sfxVolume : 0.85f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void Bootstrap()
@@ -85,7 +99,57 @@ public class InnAudio : MonoBehaviour
             audio.StartBgm();
         }
 
-        UIToast.Show(audio.muted ? "已静音（按 M 开声）" : "已开声（按 M 静音）", 2f);
+        string key = InnSettings.GetKey(InnKeyAction.Mute);
+        UIToast.Show(audio.muted ? $"已静音（按 {key} 开声）" : $"已开声（按 {key} 静音）", 2f);
+    }
+
+    private static bool MutePressed()
+    {
+        string key = InnSettings.GetKey(InnKeyAction.Mute);
+        return key.Length == 1 && Input.GetKeyDown((KeyCode)key[0]);
+    }
+
+    /// <summary>
+    /// 切背景乐分区（第 22 周）。夜间面板开时切夜曲，睡觉/次日切回大堂曲。
+    /// 两段都提前按 zone 缓存，切回来不会重新算 16 秒采样。
+    /// </summary>
+    public static void SetZone(InnBgmZone value)
+    {
+        InnAudio audio = instance;
+        if (audio == null || audio.zone == value)
+        {
+            return;
+        }
+
+        audio.zone = value;
+        if (audio.bgmSource == null)
+        {
+            return;
+        }
+
+        audio.bgmSource.clip = audio.ClipForBgm(value);
+        if (audio.bgmStarted && !audio.muted)
+        {
+            audio.bgmSource.Stop();
+            audio.bgmSource.Play();
+        }
+    }
+
+    /// <summary>设置面板改音量：写 PlayerPrefs，后续开局不再被 InnConfig 的默认值盖掉。</summary>
+    public static void SetVolumes(float bgm, float sfx)
+    {
+        InnAudio audio = instance;
+        if (audio == null)
+        {
+            return;
+        }
+
+        audio.bgmVolume = Mathf.Clamp01(bgm);
+        audio.sfxVolume = Mathf.Clamp01(sfx);
+        PlayerPrefs.SetFloat(BgmVolumeKey, audio.bgmVolume);
+        PlayerPrefs.SetFloat(SfxVolumeKey, audio.sfxVolume);
+        PlayerPrefs.Save();
+        audio.ApplyVolume();
     }
 
     private void Awake()
@@ -98,6 +162,14 @@ public class InnAudio : MonoBehaviour
 
         instance = this;
         muted = PlayerPrefs.GetInt(MutedKey, 0) == 1;
+        if (PlayerPrefs.HasKey(BgmVolumeKey))
+        {
+            bgmVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(BgmVolumeKey, bgmVolume));
+        }
+        if (PlayerPrefs.HasKey(SfxVolumeKey))
+        {
+            sfxVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(SfxVolumeKey, sfxVolume));
+        }
 
         BuildPool();
         BuildClips();
@@ -130,7 +202,7 @@ public class InnAudio : MonoBehaviour
         }
 
         // 静音键不受 GameInputGate 管：面板开着也要能关声音
-        if (Input.GetKeyDown(MuteKey))
+        if (MutePressed())
         {
             ToggleMute();
         }
@@ -160,8 +232,15 @@ public class InnAudio : MonoBehaviour
     private void ApplyConfig(InnConfig config)
     {
         configApplied = true;
-        sfxVolume = Mathf.Clamp01(config.sfxVolume);
-        bgmVolume = Mathf.Clamp01(config.bgmVolume);
+        // 玩家在设置面板调过的值优先；没调过才用 Inspector 默认值（老存档无感）
+        if (!PlayerPrefs.HasKey(SfxVolumeKey))
+        {
+            sfxVolume = Mathf.Clamp01(config.sfxVolume);
+        }
+        if (!PlayerPrefs.HasKey(BgmVolumeKey))
+        {
+            bgmVolume = Mathf.Clamp01(config.bgmVolume);
+        }
         ApplyVolume();
 
         if (config.playBgm)
@@ -244,6 +323,23 @@ public class InnAudio : MonoBehaviour
         return clips[index];
     }
 
+    /// <summary>按分区取（必要时现造）背景乐，两段各自缓存。</summary>
+    private AudioClip ClipForBgm(InnBgmZone value)
+    {
+        int index = (int)value;
+        if (index < 0 || index >= bgmClips.Length)
+        {
+            return null;
+        }
+
+        if (bgmClips[index] == null)
+        {
+            bgmClips[index] = InnSfxSynth.CreateBgm(value);
+        }
+
+        return bgmClips[index];
+    }
+
     private void StartBgm()
     {
         if (muted || bgmStarted || bgmSource == null)
@@ -253,7 +349,7 @@ public class InnAudio : MonoBehaviour
 
         if (bgmSource.clip == null)
         {
-            bgmSource.clip = InnSfxSynth.CreateBgm();
+            bgmSource.clip = ClipForBgm(zone);
         }
 
         if (bgmSource.clip == null)

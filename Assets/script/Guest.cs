@@ -17,6 +17,7 @@ public class Guest : MonoBehaviour
         Walking,
         Waiting,
         Ready,
+        Eating,      // 第 22 周：结算完成后的一小段吃饭表现，不延长结算
         Finishing
     }
 
@@ -35,6 +36,9 @@ public class Guest : MonoBehaviour
 
     /// <summary>同屏多位客人排队时轮流抬高气泡，否则全叠在门口同一点上。</summary>
     private static int bubbleSlotCursor;
+
+    /// <summary>脚步声全局节流：三位客人一起走不能变成鼓点（各人自己的步数计数仍独立）。</summary>
+    private static float lastStepSoundAt;
 
     private static readonly int ColorId = Shader.PropertyToID("_Color");
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
@@ -60,6 +64,17 @@ public class Guest : MonoBehaviour
     private GuestBubble bubble;
     private bool notified;
 
+    // ── 第 22 周：程序化动作（四肢 + 姿态计时）──
+    private Transform bodyTransform;
+    private Transform headTransform;
+    private Transform armLeft;
+    private Transform armRight;
+    private Transform legLeft;
+    private Transform legRight;
+    private float stateElapsed;
+    private int lastStepCount;
+    private bool seated;
+
     /// <summary>客人所在层（Ignore Raycast）。点击检测必须显式用这个 mask，否则射线打不中他。</summary>
     private const int GuestLayer = 2;
     private static readonly int GuestClickMask = 1 << GuestLayer;
@@ -78,8 +93,8 @@ public class Guest : MonoBehaviour
     /// <summary>还在门口没走（等待中或等接待）。HUD 用它挑"该显示哪一位"。</summary>
     public bool IsAtDoor => state == State.Waiting || state == State.Ready;
 
-    /// <summary>已经接待过了（正在离场动画里）。接待入口必须先用它拦住重复结算。</summary>
-    public bool IsServed => state == State.Finishing;
+    /// <summary>已经接待过了（吃饭或离场表现里）。接待入口必须先用它拦住重复结算。</summary>
+    public bool IsServed => state == State.Eating || state == State.Finishing;
 
     public float RemainingPatience => Mathf.Max(0f, remainingPatience);
 
@@ -114,6 +129,9 @@ public class Guest : MonoBehaviour
         BuildVisual();
         BuildBubble();
         state = State.Walking;
+        stateElapsed = 0f;
+        lastStepCount = 0;
+        seated = false;
 
         // 门轴声跟着"谁进来了"走：玩家不用抬头看也知道又来一位客
         InnAudio.Play(InnSfx.Door);
@@ -137,6 +155,9 @@ public class Guest : MonoBehaviour
             case State.Ready:
                 UpdateReady();
                 break;
+            case State.Eating:
+                UpdateEating();
+                break;
             case State.Finishing:
                 UpdateFinishing();
                 break;
@@ -146,6 +167,10 @@ public class Guest : MonoBehaviour
     private void UpdateWalking()
     {
         walkElapsed += Time.deltaTime;
+        stateElapsed += Time.deltaTime;
+        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        PlayFootsteps();
+
         float t = Mathf.Clamp01(walkElapsed / walkDuration);
         float eased = t * t * (3f - 2f * t);
         Vector3 pos = Vector3.Lerp(spawnPosition, waitPosition, eased);
@@ -158,6 +183,89 @@ public class Guest : MonoBehaviour
             nextCheckTime = 0f;
             // 站定了才冒气泡：走路时冒会跟客人一起飘，反而看不清
             ShowGreeting();
+        }
+    }
+
+    /// <summary>脚步声：按走过的步数触发，同屏多人再用一个全局的最小间隔兜底。</summary>
+    private void PlayFootsteps()
+    {
+        int steps = InnGuestMotion.StepCount(walkElapsed);
+        if (steps <= lastStepCount)
+        {
+            return;
+        }
+
+        lastStepCount = steps;
+        if (Time.time - lastStepSoundAt < 0.16f)
+        {
+            return;
+        }
+
+        lastStepSoundAt = Time.time;
+        InnAudio.Play(InnSfx.Step);
+    }
+
+    /// <summary>等待期间：有餐位且站够久就坐下。坐下只改姿态，不改需求判定与耐心。</summary>
+    private void UpdateSeatedPose()
+    {
+        stateElapsed += Time.deltaTime;
+
+        bool hasSeat = director != null && director.TeaSeats > 0;
+        bool sit = InnGuestMotion.ShouldSit(stateElapsed, hasSeat);
+        if (sit && !seated)
+        {
+            InnAudio.Play(InnSfx.Sit);
+        }
+        seated = sit;
+
+        ApplyPose(sit ? InnGuestPose.Sit : InnGuestPose.Stand,
+            sit ? Mathf.Max(0f, stateElapsed - InnGuestMotion.SitAfterSeconds) : stateElapsed);
+    }
+
+    private void UpdateEating()
+    {
+        stateElapsed += Time.deltaTime;
+        ApplyPose(InnGuestPose.Eat, stateElapsed);
+
+        // 结算早在 MarkServed 就完成了；这段只是让玩家看见"吃上了"，不推迟收钱
+        if (stateElapsed >= InnGuestMotion.EatSeconds)
+        {
+            BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+        }
+    }
+
+    /// <summary>把纯函数姿态换算成四肢旋转与身体高度（占位几何，无 Animator/资源文件）。</summary>
+    private void ApplyPose(InnGuestPose pose, float elapsed)
+    {
+        InnGuestPoseSample sample = InnGuestMotion.Sample(pose, elapsed);
+
+        if (armLeft != null)
+        {
+            armLeft.localRotation = Quaternion.Euler(0f, 0f, sample.armSwing * 38f);
+        }
+        if (armRight != null)
+        {
+            armRight.localRotation = Quaternion.Euler(0f, 0f, -sample.armSwing * 38f);
+        }
+        if (legLeft != null)
+        {
+            legLeft.localRotation = Quaternion.Euler(sample.legSwing * 34f, 0f, 0f);
+        }
+        if (legRight != null)
+        {
+            legRight.localRotation = Quaternion.Euler(-sample.legSwing * 34f, 0f, 0f);
+        }
+        if (bodyTransform != null)
+        {
+            bodyTransform.localPosition = new Vector3(0f,
+                0.46f - sample.bodyDrop * 0.12f,
+                sample.bodyDrop * 0.08f + sample.chew * 0.015f);
+        }
+        if (headTransform != null)
+        {
+            headTransform.localPosition = new Vector3(0f,
+                1f - sample.bodyDrop * 0.13f + sample.chew * 0.03f,
+                sample.bodyDrop * 0.06f);
         }
     }
 
@@ -181,6 +289,7 @@ public class Guest : MonoBehaviour
     private void UpdateWaiting()
     {
         remainingPatience -= Time.deltaTime;
+        UpdateSeatedPose();
 
         Vector3 pos = waitPosition;
         pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.04f;
@@ -215,6 +324,8 @@ public class Guest : MonoBehaviour
     {
         state = State.Ready;
         readySince = Time.time;
+        stateElapsed = 0f;
+        seated = false;
         nextCheckTime = 0f;
 
         if (bubble != null)
@@ -233,6 +344,7 @@ public class Guest : MonoBehaviour
         // Ready 期间耐心照常消耗：跑堂跑不过来时客人照样会走，
         // 「雇了人但布局堵死了路」才有代价。不扣的话雇跑堂就是纯白赚。
         remainingPatience -= Time.deltaTime;
+        UpdateSeatedPose();
 
         Vector3 pos = waitPosition;
         pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.04f;
@@ -253,6 +365,8 @@ public class Guest : MonoBehaviour
             if (director != null && !director.IsSatisfied(Data))
             {
                 state = State.Waiting;
+                stateElapsed = 0f;
+                seated = false;
                 RefreshBubble();
                 return;
             }
@@ -327,6 +441,8 @@ public class Guest : MonoBehaviour
         }
 
         state = State.Waiting;
+        stateElapsed = 0f;
+        seated = false;
         nextCheckTime = 0f;
         RefreshBubble();
     }
@@ -340,7 +456,7 @@ public class Guest : MonoBehaviour
     /// </summary>
     public void MarkServed(int income)
     {
-        if (state == State.Finishing)
+        if (state == State.Eating || state == State.Finishing)
         {
             return;
         }
@@ -351,11 +467,19 @@ public class Guest : MonoBehaviour
             bubble.SetContent(BubbleHeadline(), $"入住 +{income}", BubbleOkColor);
         }
 
-        BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+        // 先告诉导演"这位结束了"，再演 1 秒吃饭：结算不等动画，日结也不会被拖住
+        NotifyFinished();
+        state = State.Eating;
+        stateElapsed = 0f;
+        ApplyPose(InnGuestPose.Eat, 0f);
+        InnAudio.Play(InnSfx.Eat);
     }
 
     private void UpdateFinishing()
     {
+        stateElapsed += Time.deltaTime;
+        ApplyPose(InnGuestPose.Leave, stateElapsed);
+
         finishElapsed += Time.deltaTime;
         float k = Mathf.Clamp01(finishElapsed / Mathf.Max(0.01f, finishDuration));
         transform.position = finishStart + Vector3.up * (finishRise * k);
@@ -486,6 +610,7 @@ public class Guest : MonoBehaviour
         }
 
         state = State.Finishing;
+        stateElapsed = 0f;
         finishElapsed = 0f;
         finishDuration = duration;
         finishRise = rise;
@@ -546,9 +671,40 @@ public class Guest : MonoBehaviour
         head.transform.localScale = Vector3.one * 0.32f;
         head.transform.localPosition = new Vector3(0f, 1.0f, 0f);
 
-        renderers = new Renderer[] { body.GetComponent<Renderer>(), head.GetComponent<Renderer>() };
+        // 四肢是第 22 周的动作载体。仍是无 Animator/无资源文件的占位几何：
+        //  rotations 由 InnGuestMotion 的纯函数给，换真模型只要把这几个引用改挂到骨骼上。
+        armLeft = CreateLimb("ArmL", ignoreRaycastLayer, -0.29f, 0.56f);
+        armRight = CreateLimb("ArmR", ignoreRaycastLayer, 0.29f, 0.56f);
+        legLeft = CreateLimb("LegL", ignoreRaycastLayer, -0.13f, 0.12f);
+        legRight = CreateLimb("LegR", ignoreRaycastLayer, 0.13f, 0.12f);
+        bodyTransform = body.transform;
+        headTransform = head.transform;
+
+        renderers = new Renderer[]
+        {
+            body.GetComponent<Renderer>(), head.GetComponent<Renderer>(),
+            armLeft.GetComponent<Renderer>(), armRight.GetComponent<Renderer>(),
+            legLeft.GetComponent<Renderer>(), legRight.GetComponent<Renderer>()
+        };
         propertyBlock = new MaterialPropertyBlock();
         SetBodyColor(StateColor(Data));
+    }
+
+    private Transform CreateLimb(string name, int layer, float x, float y)
+    {
+        GameObject limb = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        limb.name = name;
+        limb.layer = layer;
+        limb.transform.SetParent(transform, false);
+        limb.transform.localScale = new Vector3(0.09f, 0.16f, 0.09f);
+        limb.transform.localPosition = new Vector3(x, y, 0f);
+        Collider col = limb.GetComponent<Collider>();
+        if (col != null)
+        {
+            Destroy(col);   // 纯表现，不能挡住点客人/点家具的射线
+        }
+
+        return limb.transform;
     }
 
     private void SetBodyColor(Color color)

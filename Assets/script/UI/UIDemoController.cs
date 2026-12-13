@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 开发期辅助：按键演示 HUD 刷新与日结面板开关。
 /// 挂到场景中任意对象即可；正式经营逻辑接入后可移除此组件。
-/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店 / Y 账房 / N 伙计（雇人 + 武功词条） / I 图鉴与成就
+/// 快捷键：F1 HUD / F2 日结 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开一局 / F9 清空风闻已读 / L 委托 / G 领取委托奖励 / H 雇/解雇店小二 / Ctrl+Z 撤销 / Ctrl+Y 重做 / B 商店 / Y 账房 / N 伙计（雇人 + 武功词条） / I 图鉴与成就 / O 设置（音量、画质、键位）
 /// </summary>
 public class UIDemoController : MonoBehaviour
 {
@@ -22,6 +22,26 @@ public class UIDemoController : MonoBehaviour
             return;
         }
 
+        // O 先处理：设置面板开着时也要能用同一个键关掉（Esc 同样由 UIManager 兜底）
+        if (Pressed(InnKeyAction.Settings))
+        {
+            if (UIManager.Instance.IsOpen<SettingsPanel>())
+            {
+                UIManager.Instance.Close("Settings");
+            }
+            else if (!UIManager.Instance.IsOpen<MainScreenPanel>())
+            {
+                UIManager.ShowPanel<SettingsPanel>();
+            }
+            return;
+        }
+
+        // 设置面板里的"按任意键改绑"不能被 B/L/Y 等快捷键抢走
+        if (UIManager.Instance.IsOpen<SettingsPanel>())
+        {
+            return;
+        }
+
         if (Input.GetKeyDown(KeyCode.F1))
         {
             // 有真实钱包时以钱包为准，避免演示值覆盖 HUD 显示
@@ -34,7 +54,7 @@ public class UIDemoController : MonoBehaviour
             UIManager.ShowPanel<DailyReportPanel>(demoDay, demoIncome, demoExpense, demoSatisfaction);
         }
 
-        if (Input.GetKeyDown(KeyCode.B))
+        if (Pressed(InnKeyAction.Shop))
         {
             // 主界面/商店已打开时不再响应，避免叠层
             if (UIManager.Instance.IsOpen<MainScreenPanel>() || UIManager.Instance.IsOpen<ShopPanel>())
@@ -110,7 +130,7 @@ public class UIDemoController : MonoBehaviour
         }
 
         // L：委托面板（Popup，暂停玩法；再按一次合上）。不用 Q —— Q 是相机左旋
-        if (Input.GetKeyDown(KeyCode.L))
+        if (Pressed(InnKeyAction.Quest))
         {
             if (UIManager.Instance.IsOpen<QuestPanel>())
             {
@@ -124,7 +144,7 @@ public class UIDemoController : MonoBehaviour
 
         // Y：账房（等级 + 钱庄）。Ctrl+Y 是重做，必须让开 —— 否则玩家按一下重做就弹面板
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-        if (Input.GetKeyDown(KeyCode.Y) && !ctrl)
+        if (Pressed(InnKeyAction.Ledger) && !ctrl)
         {
             if (UIManager.Instance.IsOpen<LedgerPanel>())
             {
@@ -138,7 +158,7 @@ public class UIDemoController : MonoBehaviour
 
         // V：对街情报（第 16 周）。R 被家具旋转占了，取「View rivals」。
         // 只读面板，开关方式和账房 / 伙计一致
-        if (Input.GetKeyDown(KeyCode.V))
+        if (Pressed(InnKeyAction.Rival))
         {
             if (UIManager.Instance.IsOpen<RivalPanel>())
             {
@@ -151,7 +171,7 @@ public class UIDemoController : MonoBehaviour
         }
 
         // I：图鉴与成就（第 18 周）。取「Information / Illustrated」，和 V 一样是只读面板
-        if (Input.GetKeyDown(KeyCode.I))
+        if (Pressed(InnKeyAction.Codex))
         {
             if (UIManager.Instance.IsOpen<CodexPanel>())
             {
@@ -165,7 +185,7 @@ public class UIDemoController : MonoBehaviour
 
         // N：伙计（雇人 + 武功词条，第 15 周）。字母键盘上还没被占的位置不多，
         // N 取「人」的读音，和 H/C/P 三个单键雇人并列
-        if (Input.GetKeyDown(KeyCode.N))
+        if (Pressed(InnKeyAction.Staff))
         {
             if (UIManager.Instance.IsOpen<StaffPanel>())
             {
@@ -176,5 +196,12 @@ public class UIDemoController : MonoBehaviour
                 UIManager.ShowPanel<StaffPanel>();
             }
         }
+    }
+
+    /// <summary>从设置里取功能键。未改键时与原来的硬编码完全一致。</summary>
+    private static bool Pressed(InnKeyAction action)
+    {
+        string key = InnSettings.GetKey(action);
+        return key.Length == 1 && Input.GetKeyDown((KeyCode)key[0]);
     }
 }
