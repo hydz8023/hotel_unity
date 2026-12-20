@@ -46,6 +46,8 @@ MonoBehaviour:
   satisfactionTip: 1
   satisfactionHighRepBonus: 2
   satisfactionLowRepPenalty: 2
+  tasteMatchGain: 2
+  tasteMatchTip: 1
   loanDailyRate: 0.02
   loanStep: 100
   bedCapacityPerDay: 1

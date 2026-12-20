@@ -24,7 +24,14 @@ public class KitchenOrder
 
     public bool ready;
 
-    public KitchenOrder(string recipeId, string recipeName, string guestName, int income, float cookSeconds)
+    /// <summary>v1.1 方向七：这道菜合这位客人的口味（Recipe.crowd == 客人势力）。上桌才兑现。</summary>
+    public readonly bool tasteMatch;
+
+    /// <summary>v1.1 方向七：合口味时上桌多给的赏钱（已按规则折算，不合口味为 0）。</summary>
+    public readonly int tasteTip;
+
+    public KitchenOrder(string recipeId, string recipeName, string guestName, int income, float cookSeconds,
+                        bool tasteMatch = false, int tasteTip = 0)
     {
         this.recipeId = recipeId;
         this.recipeName = recipeName;
@@ -34,7 +41,12 @@ public class KitchenOrder
         remaining = cookSeconds;
         cooked = 0f;
         ready = false;
+        this.tasteMatch = tasteMatch;
+        this.tasteTip = tasteTip < 0 ? 0 : tasteTip;
     }
+
+    /// <summary>这一单上桌时实际能收多少：菜钱 + 合口味赏钱。</summary>
+    public int Payout => income + tasteTip;
 
     /// <summary>做完了几成（0–1）。配方没写时长时按「已做好」算，免得变成除零。</summary>
     public float DoneRatio
@@ -89,14 +101,16 @@ public class InnKitchen
     public IReadOnlyList<KitchenOrder> Orders => queue;
 
     /// <summary>下单。配方为空或**厨房排满**时返回 null（调用方据此判断这顿没接）。</summary>
-    public KitchenOrder Enqueue(Recipe recipe, string guestName, int income)
+    public KitchenOrder Enqueue(Recipe recipe, string guestName, int income,
+                                bool tasteMatch = false, int tasteTip = 0)
     {
         if (recipe == null || IsFull)
         {
             return null;
         }
 
-        KitchenOrder order = new KitchenOrder(recipe.id, recipe.name, guestName, income, recipe.cookSeconds);
+        KitchenOrder order = new KitchenOrder(
+            recipe.id, recipe.name, guestName, income, recipe.cookSeconds, tasteMatch, tasteTip);
         queue.Add(order);
         return order;
     }

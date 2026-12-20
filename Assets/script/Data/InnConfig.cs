@@ -143,6 +143,12 @@ public class InnConfig : ScriptableObject
     [Tooltip("日结「口碑差」额外扣的声誉")]
     public int satisfactionLowRepPenalty = 2;
 
+    [Header("菜谱与客人（v1.1 方向七：合口味）")]
+    [Tooltip("客人吃到自己势力偏爱的菜（Recipe.crowd == 客人势力）时，上桌加的当日满意度。家常菜（crowd = 无）不算")]
+    public float tasteMatchGain = 2f;
+    [Tooltip("合口味时上桌多给的赏钱（两）。与菜钱同一刻入账；打烊没赶上的单端不上桌，不给")]
+    public int tasteMatchTip = 1;
+
     [Header("等级与钱庄（第 13 周）")]
     [Tooltip("钱庄日息（0.02 = 每天 2%）。欠款越多利息越重；付不出会滚进本金")]
     public float loanDailyRate = 0.02f;

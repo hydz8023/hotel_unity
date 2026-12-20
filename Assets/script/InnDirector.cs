@@ -92,6 +92,8 @@ public struct InnDayReport
 
     // ── v1.1：满意度口碑（不进 CSV）──
     public int satisfactionRepDelta; // 当天日结按满意度加/扣的声誉（0 = 中间段）
+    public int tasteMatched;         // v1.1 方向七：当天合口味端上桌的菜数
+    public int tasteTip;             // v1.1 方向七：当天合口味赏钱合计（两）
 }
 
 /// <summary>
@@ -144,6 +146,9 @@ public class InnDirector : MonoBehaviour
     private int outOfStockToday;
     private int kitchenFlushedToday;
     private int satisfactionRepToday;     // v1.1：当日日结按满意度加/扣的声誉（StartDay 清零）
+    private int tasteMatchesToday;        // v1.1 方向七：当日合口味端上桌的菜数（出菜结算才加）
+    private int tasteTipToday;            // v1.1 方向七：当日合口味赏钱合计（两）
+    private float tasteGainToday;         // v1.1 方向七：当日合口味实际加上的满意度（已扣封顶）
     private int kitchenLateLostToday;    // 打烊没赶上、菜钱没收的单数
     private int kitchenLateRefundToday;  // 这些单少收了多少钱
     private int roomTagMatchedToday;
@@ -2385,6 +2390,9 @@ public class InnDirector : MonoBehaviour
         roomTagPremiumToday = 0;
         loanInterestToday = 0;
         loanRolledToday = 0;
+        tasteMatchesToday = 0;
+        tasteTipToday = 0;
+        tasteGainToday = 0f;
 
         IReadOnlyList<PlacedFurnitureInfo> placed = GetSnapshot();
         SyncInventoryCapacity(placed);
@@ -2484,19 +2492,32 @@ public class InnDirector : MonoBehaviour
             return;
         }
 
-        dayIncome += Mathf.Max(0, order.income);
-        mealIncomeToday += Mathf.Max(0, order.income);
+        int payout = order.Payout;
+        dayIncome += Mathf.Max(0, payout);
+        mealIncomeToday += Mathf.Max(0, payout);
         mealsServedToday++;
         dishesSoldToday++;
         recipeMastery.AddCook(order.recipeId);   // 第 20 周：每道菜的火候按出锅次数涨
 
-        PlayerWallet wallet = PlayerWallet.Instance;
-        if (wallet != null && order.income > 0)
+        // v1.1 方向七：合口味的菜端上桌才兑现 —— 赏钱已经在 payout 里，满意度在这里加。
+        // 打烊没赶上的单走 AbandonKitchenOrder，不会进到这里，所以「没端上桌就没有」
+        if (order.tasteMatch)
         {
-            wallet.Add(order.income);
+            float gain = config != null ? Mathf.Max(0f, config.tasteMatchGain) : 0f;
+            float before = satisfaction;
+            satisfaction = Mathf.Clamp(satisfaction + gain, 0f, 100f);
+            tasteMatchesToday++;
+            tasteTipToday += Mathf.Max(0, order.tasteTip);
+            tasteGainToday += satisfaction - before;
         }
 
-        ShowToast($"{order.guestName} 的{order.recipeName}上桌 +{order.income} 两", 3f);
+        PlayerWallet wallet = PlayerWallet.Instance;
+        if (wallet != null && payout > 0)
+        {
+            wallet.Add(payout);
+        }
+
+        ShowToast($"{order.guestName} 的{order.recipeName}上桌 +{payout} 两{(order.tasteMatch ? "（合口味）" : string.Empty)}", 3f);
     }
 
     /// <summary>
@@ -2574,7 +2595,7 @@ public class InnDirector : MonoBehaviour
         }
 
         kitchenLateLostToday++;
-        kitchenLateRefundToday += Mathf.Max(0, order.income);
+        kitchenLateRefundToday += Mathf.Max(0, order.Payout);
         satisfaction = Mathf.Clamp(
             satisfaction - Mathf.Max(0f, config != null ? config.kitchenLatePenalty : 4f), 0f, 100f);
     }
@@ -2821,6 +2842,11 @@ public class InnDirector : MonoBehaviour
             sb.Append("\n今日没有客人吃到饭（需要灶台 + 桌椅 + 料，且点餐）");
         }
 
+        if (tasteMatchesToday > 0)
+        {
+            sb.Append($"\n合口味 {tasteMatchesToday} 道（赏钱 +{tasteTipToday} 两，满意度 +{tasteGainToday:F0}）");
+        }
+
         if (outOfStockToday > 0)
         {
             sb.Append($"\n缺料 {outOfStockToday} 位没吃上饭（按 J 换菜单或补货）");
@@ -3017,7 +3043,9 @@ public class InnDirector : MonoBehaviour
             menuCount = menu.ServedCount,
             kitchenFlushed = kitchenFlushedToday,
             kitchenLateLost = kitchenLateLostToday,
-            satisfactionRepDelta = satisfactionRepToday
+            satisfactionRepDelta = satisfactionRepToday,
+            tasteMatched = tasteMatchesToday,
+            tasteTip = tasteTipToday
         };
     }
 
@@ -3484,8 +3512,12 @@ public class InnDirector : MonoBehaviour
                     int mealPart = NeedMatcher.MealValueFor(
                         dish.price, placed,
                         config.mealSeatsPerBonus, config.mealSeatBonusMax, config.mealCabinetBonusMax);
-                    kitchen.Enqueue(dish, guest.Data.displayName, mealPart);
-                    mealNote = $"，{dish.name}已下单（+{mealPart} 待上菜）";
+                    // v1.1 方向七：合客人口味的菜（Recipe.crowd == 客人势力）上桌多给赏钱、加满意度。
+                    // 这里只判定并写进订单，兑现放在 SettleKitchenOrder —— 没端上桌就不算
+                    bool tasteMatch = InnTasteRules.Matches(dish, guest.Data.faction);
+                    int tasteTip = InnTasteRules.Tip(dish, guest.Data.faction, config.tasteMatchTip);
+                    kitchen.Enqueue(dish, guest.Data.displayName, mealPart, tasteMatch, tasteTip);
+                    mealNote = $"，{dish.name}已下单（+{mealPart} 待上菜{(tasteMatch ? "，合口味" : string.Empty)}）";
                 }
             }
         }
@@ -3921,6 +3953,9 @@ public class InnDirector : MonoBehaviour
         roomTagPremiumToday = 0;
         loanInterestToday = 0;
         loanRolledToday = 0;
+        tasteMatchesToday = 0;
+        tasteTipToday = 0;
+        tasteGainToday = 0f;
         skillCostToday = 0;
         // 雇工账目不跨局：新的一局所有岗位回到 config 的初始雇佣状态，
         // 「今天付过谁」的记录必须一起清，否则第 1 天会少收一份工钱

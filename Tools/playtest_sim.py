@@ -408,6 +408,9 @@ def load_config():
         "satisfactionTip": int(raw.get("satisfactionTip", 1)),
         "satisfactionHighRepBonus": int(raw.get("satisfactionHighRepBonus", 2)),
         "satisfactionLowRepPenalty": int(raw.get("satisfactionLowRepPenalty", 2)),
+        # v1.1 方向七：合口味（InnTasteRules，数值来自 InnConfig）
+        "tasteMatchGain": float(raw.get("tasteMatchGain", 2)),
+        "tasteMatchTip": int(raw.get("tasteMatchTip", 1)),
     }
 
 
@@ -852,6 +855,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
     served = lost = income = 0
     room_income = meal_income = tag_premium = tips = 0
     glad_tips = 0
+    taste_matched = taste_tips = 0      # v1.1 方向七：合口味端上桌的菜数 / 赏钱
+    taste_gain = 0.0                    # v1.1 方向七：合口味实际加上的满意度（已扣封顶）
     tag_matched = tag_missed = out_of_stock = kitchen_busy = 0
     kitchen_peak = 0      # 当天厨房同时压着几单（判断「上限 3 单」到底有没有被摸到）
     guard_curbed = 0      # 当天护院压下几起闹事（日结那行「护院压住 N 起」）
@@ -897,9 +902,27 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
     # 按「判定时刻」先后分配房间：先到先得，且当日内不释放（一间房每天只接一位）
     events.sort(key=lambda e: e[0])
 
+    def settle_ready_orders(at, sat):
+        """v1.1 方向七：到点出锅的单兑现合口味。
+
+        与 PumpKitchen → SettleKitchenOrder 同口径：赏钱下单时就写进订单金额，
+        满意度在出锅结算时加（加之前判定当日口碑赏钱，所以必须按出锅时刻结算，不能提前）。
+        """
+        nonlocal taste_matched, taste_tips, taste_gain
+        while kitchen and kitchen[0]["ready_at"] <= at:
+            order = kitchen.pop(0)
+            if order.get("taste"):
+                new_sat = min(100.0, sat + max(0.0, cfg["tasteMatchGain"]))
+                taste_matched += 1
+                taste_tips += order["tasteTip"]
+                taste_gain += new_sat - sat
+                sat = new_sat
+        return sat
+
     lost_breakdown = {}
     last_end = 0.0
     for check_at, walk_done, guest in events:
+        satisfaction = settle_ready_orders(check_at, satisfaction)
         decision = plan_room(rooms, occupied, guest["wish"], steward)
         if decision["canServe"]:
             occupied.add(decision["roomIndex"])
@@ -935,9 +958,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
                         satisfaction = max(0.0, satisfaction - cfg["outOfStockPenalty"])
                     else:
                         # 顺序与 TryServeGuest 一致：先挑菜（挑不出来算缺料），再看队列满没满。
-                        # 排满时**料不扣**（没做就不耗），日结单列「厨房忙不过来 N 位」
-                        while kitchen and kitchen[0]["ready_at"] <= check_at:
-                            kitchen.pop(0)
+                        # 排满时**料不扣**（没做就不耗），日结单列「厨房忙不过来 N 位」。
+                        # 已出锅的单在循环开头 settle_ready_orders 里统一弹出了，这里不再重复弹
                         if len(kitchen) >= kitchen_limit:
                             kitchen_busy += 1
                             satisfaction = max(0.0, satisfaction - cfg["kitchenBusyPenalty"])
@@ -945,6 +967,11 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
                             consume(dish, stock)
                             meal_part = meal_value_for(dish["price"], layout, cfg)
                             dish_counts[dish["id"]] = dish_counts.get(dish["id"], 0) + 1
+                            # v1.1 方向七：合客人口味的菜（crowd == 客人势力，家常菜不算）
+                            # 赏钱写进订单金额（与菜钱同一刻入账），满意度到出锅结算时才兑现
+                            taste = dish["crowd"] != 0 and dish["crowd"] == guest["faction"]
+                            dish_tip = max(0, cfg["tasteMatchTip"]) if taste else 0
+                            meal_part += dish_tip
                             if kitchen_speed <= 0:
                                 # 没有厨子、玩家也没按 K：这单永远排不到头，但队列照样占位
                                 start = check_at
@@ -954,7 +981,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
                                 ready_at = start + dish["cook"] / kitchen_speed
                             kitchen.append({"start": start, "ready_at": ready_at,
                                             "cook": dish["cook"], "income": meal_part,
-                                            "id": dish["id"], "name": dish["name"]})
+                                            "id": dish["id"], "name": dish["name"],
+                                            "taste": taste, "tasteTip": dish_tip})
                             kitchen_peak = max(kitchen_peak, len(kitchen))
                 meal_income += meal_part
                 income += meal_part
@@ -1020,6 +1048,9 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
     close_at = seconds + closing_wait
     if kitchen:
         seconds = close_at
+    # 打烊前已出锅的单照常兑现合口味（钱已入账，满意度在结算这一刻补上），
+    # 之后还留在 kitchen 里的才是没赶上 / 赶上的候选
+    satisfaction = settle_ready_orders(close_at, satisfaction)
     kitchen_flushed = kitchen_late_lost = kitchen_late_refund = 0
     for order in kitchen:
         if order["ready_at"] <= close_at:
@@ -1062,6 +1093,9 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         "outOfStock": out_of_stock,
         "tips": tips,
         "gladTips": glad_tips,
+        "tasteMatched": taste_matched,
+        "tasteTips": taste_tips,
+        "tasteGain": taste_gain,
         "satRepDelta": sat_rep,
         "kitchenBusy": kitchen_busy,
         "kitchenPeak": kitchen_peak,
@@ -1249,6 +1283,10 @@ def aggregate(name, results):
                 "tagMissed": stat("tagMissed"),
                 "outOfStock": stat("outOfStock"),
                 "tips": stat("tips"),
+                "tasteMatched": stat("tasteMatched"),
+                "tasteTips": stat("tasteTips"),
+                "tasteGain": stat("tasteGain"),
+                "satRep": stat("satRepDelta"),
                 "kitchenBusy": stat("kitchenBusy"),
                 "kitchenPeak": stat("kitchenPeak"),
                 "kitchenFlushed": stat("kitchenFlushed"),
@@ -2351,6 +2389,8 @@ def main():
     print(f'  满意度口碑（v1.1）：满意度是当日服务分，每天回 {INITIAL_SATISFACTION:.0f}；'
           f'≥{cfg["satisfactionHighLine"]:.0f} 每位入住赏 {cfg["satisfactionTip"]} 两、日结声誉 +{cfg["satisfactionHighRepBonus"]}，'
           f'≤{cfg["satisfactionLowLine"]:.0f} 日结声誉 -{cfg["satisfactionLowRepPenalty"]}。')
+    print(f'  菜谱与客人（v1.1 方向七）：客人吃到自己势力偏爱的菜上桌，满意度 +{cfg["tasteMatchGain"]:.0f}、'
+          f'赏钱 +{cfg["tasteMatchTip"]} 两；家常菜不算、没吃到不罚（量化见下方「菜谱与客人」一节）。')
 
     # 菜谱：边际收益曲线
     menu_net = {label: r["days"][2]["mealIncome"][0] - r["days"][2]["ingExpense"][0]
@@ -2418,6 +2458,7 @@ def main():
     simulate_story_section(trials)
     print(f'  负向半边：全局最低 {lowest_favor:.0f}；专压一派（不图赚钱、只挑最伤它的选项）'
           f'15 天最低 {crush_low:.0f}、末日 {crush_end:.0f}。{tail}')
+    simulate_taste_section(cfg, guests, trials)
 
 
 def simulate_difficulty_section(cfg, guests, trials, layout, rooms, recipes, base_menu, days=10):
@@ -2618,6 +2659,67 @@ def simulate_story_section(trials=500, days=10):
     print()
     print("  情报份数 nightIntelCount 随存档走：读档不清零，F8 重开才清。"
           "章节门仍只在 InnQuestLog.RefreshLocks 一处，扩到 5 章没加第二套锁。")
+    print()
+
+
+def simulate_taste_section(cfg, guests, trials=300, days=3):
+    """v1.1 方向七验收：合口味的菜到底值多少。
+
+    固定布局（8 间通铺 + 灶台 + 2 桌 2 椅 + 橱柜，不雇掌柜/说书人，只跑餐饮与房费），
+    只换菜单：默认三道（只覆盖正派/朝廷）vs 五道全势力 vs 五道带白粥。
+    """
+    print()
+    furniture = load_furniture()
+    recipes = {r["id"]: r for r in load_recipes()}
+    layout = [make_owned(furniture, "bed_01", 3) for _ in range(8)]
+    layout += [make_owned(furniture, "screen_01", 5), make_owned(furniture, "weapon_rack_01", 3),
+               make_owned(furniture, "stove_01", 3)]
+    layout += [make_owned(furniture, "table_01", 2) for _ in range(2)]
+    layout += [make_owned(furniture, "chair_01", 2) for _ in range(2)]
+    layout += [make_owned(furniture, "cabinet_01", 2)]
+    rooms = rooms_of(*[ROOM_NONE] * 8)
+
+    plans = [
+        ("A 默认三道（白粥·时蔬·阳春面）", ["Congee", "Greens", "Noodle"], None),
+        ("B 五道全势力（时蔬·阳春面·红烧肉·醉鱼·花雕鸡）",
+         ["Greens", "Noodle", "Pork", "DrunkenFish", "WineChicken"],
+         {ING_MEAT: 10, ING_WINE: 10}),
+        ("C 五道带白粥（白粥·时蔬·阳春面·红烧肉·花雕鸡）",
+         ["Congee", "Greens", "Noodle", "Pork", "WineChicken"],
+         {ING_MEAT: 10, ING_WINE: 10}),
+    ]
+
+    print("## 菜谱与客人（v1.1 方向七：合口味，不改变上面的经营表）")
+    print()
+    print(f"客人吃到自己势力偏爱的菜（Recipe.crowd == 客人势力）上桌：满意度 +{cfg['tasteMatchGain']:.0f}、"
+          f"赏钱 +{cfg['tasteMatchTip']} 两；家常菜（白粥）不算任何人的合口味；没吃到只是没奖，不扣分。")
+    print("点菜权重本来就把偏爱菜 ×3（更愿意点），这里量的是「真吃到嘴里」那一下的回报。")
+    print()
+    print("| 菜单打法 | 入住/日 | 合口味/日 | 赏钱/日 | 餐饮/日 | 净餐饮/日 | 日终满意度 | 口碑声誉/日 |")
+    print("| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |")
+    rows = []
+    for label, ids, buy in plans:
+        r = simulate_fixed(label, days, layout, rooms, cfg, guests, trials,
+                           menu_ids=ids, recipes=recipes, daily_buy=buy)
+        d = r["days"][-1]
+        net = d["mealIncome"][0] - d["ingExpense"][0]
+        rows.append((label, d))
+        print(f'| {label} | {fmt(d["served"])} | {fmt(d["tasteMatched"])} | {fmt(d["tasteTips"])} | '
+              f'{fmt(d["mealIncome"])} | {net:+.0f} 两 | {fmt(d["satisfaction"])} | {d["satRep"][0]:+.1f} |')
+    print()
+    a, b, c = [d for _, d in rows]
+    net_a = a["mealIncome"][0] - a["ingExpense"][0]
+    net_b = b["mealIncome"][0] - b["ingExpense"][0]
+    print(f'  默认三道只覆盖正派/朝廷：合口味 {a["tasteMatched"][0]:.1f} 道/日、赏钱 {a["tasteTips"][0]:.1f} 两/日、'
+          f'满意度 {a["satisfaction"][0]:.0f}；五道全势力：合口味 {b["tasteMatched"][0]:.1f} 道/日、'
+          f'赏钱 {b["tasteTips"][0]:.1f} 两/日、满意度 {b["satisfaction"][0]:.0f}。')
+    print(f'  多上三道势力菜换到约 +{b["tasteTips"][0] - a["tasteTips"][0]:.1f} 两/日、'
+          f'满意度 +{b["satisfaction"][0] - a["satisfaction"][0]:.0f}，净餐饮仍在噪声内'
+          f'（A {net_a:+.0f} vs B {net_b:+.0f} 两/日）—— 合口味是「菜单跟着客人走」的可见小回报，'
+          f'不是新的最优解（口碑声誉/日 两档都是 0，没把满意度顶到 80）。')
+    print(f'  白粥谁都能吃但不算任何人的合口味：C 与 B 的合口味次数相同'
+          f'（{c["tasteMatched"][0]:.1f} vs {b["tasteMatched"][0]:.1f} 道/日），'
+          f'加不加它只看你要不要那道便宜菜。')
     print()
 
 

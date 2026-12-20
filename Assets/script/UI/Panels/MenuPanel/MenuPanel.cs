@@ -95,7 +95,7 @@ public class MenuPanel : UIPanelBase
             new Vector2(28f, -96f), new Vector2(-28f, -64f));
 
         hintText = CreateText(window, "Hint",
-            "点一行上架 / 下架（3–5 道）· ★ 独家菜要好感敬重才解锁 · 客人只点有料又上架的菜",
+            "点一行上架 / 下架（3–5 道）· ★ 独家菜要好感敬重 · 客人只点有料上架的菜 · 合口味上桌有赏",
             TextAnchor.MiddleLeft, 15);
         hintText.color = new Color(0.6f, 0.63f, 0.68f);
         Place(hintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
