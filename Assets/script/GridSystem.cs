@@ -291,6 +291,21 @@ public class GridSystem : MonoBehaviour
     public Vector3 EntryWorldPosition => CellToWorld(entryCell);
 
     /// <summary>
+    /// 占格矩形（左下角格坐标 + 占地格数）中心的世界坐标。
+    /// v1.1 方向九：客人回房时用它算床中心，再取四周相邻格当落脚点。
+    /// </summary>
+    public Vector3 CellRectCenter(int gridX, int gridZ, int sizeX, int sizeZ)
+    {
+        Vector2 cornerOrigin = GetGridCornerOrigin();
+        float halfX = Mathf.Max(1, sizeX) * 0.5f;
+        float halfZ = Mathf.Max(1, sizeZ) * 0.5f;
+        return new Vector3(
+            cornerOrigin.x + (gridX + halfX) * cellSize,
+            0f,
+            cornerOrigin.y + (gridZ + halfZ) * cellSize);
+    }
+
+    /// <summary>
     /// 格子到入口的曼哈顿距离（格）
     /// </summary>
     public int GetCellDistanceToEntry(Vector2Int cell)

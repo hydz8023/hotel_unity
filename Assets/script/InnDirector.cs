@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.AI;
 
 /// <summary>
 /// HUD 展示用的当日状态快照（值类型，避免 HUD 直接读玩法内部字段）。
@@ -136,6 +137,15 @@ public class InnDirector : MonoBehaviour
     private readonly InnRoomLedger roomLedger = new InnRoomLedger();
     private readonly List<RoomInfo> rooms = new List<RoomInfo>();
     private static readonly FurnitureTag[] EmptyTags = new FurnitureTag[0];
+
+    // ── v1.1 方向九：客人进屋（走到座位 / 床边再演吃饭）──
+    private const string ChairFurnitureId = "chair_01";
+    private const string TableFurnitureId = "table_01";
+    private readonly InnSeatLedger seatLedger = new InnSeatLedger();
+    private readonly Dictionary<Guest, string> guestRoomKeys = new Dictionary<Guest, string>();   // 接待时分给这位客人的房
+    private readonly Dictionary<Guest, string> guestSeatKeys = new Dictionary<Guest, string>();  // 这位客人占着的餐桌位
+    private readonly List<InnDiningSpot> chairSpots = new List<InnDiningSpot>();
+    private readonly List<InnDiningSpot> tableSpots = new List<InnDiningSpot>();
 
     // ── 第 11 周：菜单、食材、厨房（都是纯 C#，可脱场景自检）──
     private readonly InnInventory inventory = new InnInventory();
@@ -3440,14 +3450,19 @@ public class InnDirector : MonoBehaviour
             return false;   // 缺对应标签的房，或者房间已满：这一位接不了
         }
 
-        if (!roomLedger.TryOccupy(rooms[decision.roomIndex].key))
+        string roomKey = rooms[decision.roomIndex].key;
+        if (!roomLedger.TryOccupy(roomKey))
         {
             return false;   // 抢房失败（同一帧被别人先占）：退回等待
         }
 
+        // v1.1 方向九：记下分到的房，客人进屋时回这间房的床边
+        guestRoomKeys[guest] = roomKey;
+
         int baseIncome = 0;
         string roomNote = null;   // 分房结果（标签房溢价 / 没住上想要的房）
         string mealNote = null;   // 点餐结果（下单 / 缺料）
+        bool mealOrdered = false; // v1.1 方向九：点上了菜才往座位走，否则回房
         if (config != null)
         {
             // 房费当场收；餐饮改成「下单 → 厨房做 → 出锅才入账」（第 11 周）。
@@ -3517,6 +3532,7 @@ public class InnDirector : MonoBehaviour
                     bool tasteMatch = InnTasteRules.Matches(dish, guest.Data.faction);
                     int tasteTip = InnTasteRules.Tip(dish, guest.Data.faction, config.tasteMatchTip);
                     kitchen.Enqueue(dish, guest.Data.displayName, mealPart, tasteMatch, tasteTip);
+                    mealOrdered = true;
                     mealNote = $"，{dish.name}已下单（+{mealPart} 待上菜{(tasteMatch ? "，合口味" : string.Empty)}）";
                 }
             }
@@ -3541,8 +3557,142 @@ public class InnDirector : MonoBehaviour
 
         // 通知客人收尾。跑堂是「外部」接的人，客人自己的状态机不知道，
         // 不回调的话它下一帧还会判定成"还在等"，超时兜底时会再收一次钱
-        guest.MarkServed(income);
+        guest.MarkServed(income, mealOrdered);
         return true;
+    }
+
+    // ── v1.1 方向九：客人进屋（走到座位 / 床边）──────────
+
+    /// <summary>
+    /// 给刚接待成功的客人挑一个屋内落脚点：点了菜去空座位（椅子优先、桌子兜底），
+    /// 没点菜 / 座位坐满就回分到的那间房到床边。
+    /// 座位用 <see cref="InnSeatLedger"/> 先占先得；找不到落脚点返回 false（客人留在门口开吃）。
+    /// 纯表现：不改收入、房间账本与满意度。
+    /// </summary>
+    public bool TryPickIndoorSpot(Guest guest, bool gotMeal, out InnIndoorSpot spot)
+    {
+        spot = default;
+        if (guest == null || gridSystem == null)
+        {
+            return false;
+        }
+
+        GetSnapshot();
+
+        if (gotMeal)
+        {
+            if (TryPickDiningSpot(guest, chairSpots, out spot))
+            {
+                return true;
+            }
+
+            if (TryPickDiningSpot(guest, tableSpots, out spot))
+            {
+                return true;
+            }
+        }
+
+        if (guestRoomKeys.TryGetValue(guest, out string roomKey))
+        {
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                RoomInfo room = rooms[i];
+                if (room.key != roomKey)
+                {
+                    continue;
+                }
+
+                if (room.bedIndex >= 0 && room.bedIndex < snapshot.Count)
+                {
+                    PlacedFurnitureInfo bed = snapshot[room.bedIndex];
+                    if (TryResolveSideSpot(InnIndoorSpotKind.Bedside, "bed_" + room.key,
+                            room.gridX, room.gridZ, bed.sizeX, bed.sizeZ, out spot))
+                    {
+                        return true;
+                    }
+                }
+
+                break;
+            }
+        }
+
+        return false;
+    }
+
+    private bool TryPickDiningSpot(Guest guest, List<InnDiningSpot> spots, out InnIndoorSpot spot)
+    {
+        spot = default;
+        for (int i = 0; i < spots.Count; i++)
+        {
+            InnDiningSpot seat = spots[i];
+            if (!seatLedger.TryTake(seat.key))
+            {
+                continue;   // 已经被别的客人占着（正在走过去或坐着吃）
+            }
+
+            if (TryResolveSideSpot(InnIndoorSpotKind.DiningSeat, seat.key,
+                    seat.gridX, seat.gridZ, seat.sizeX, seat.sizeZ, out spot))
+            {
+                guestSeatKeys[guest] = seat.key;
+                return true;
+            }
+
+            seatLedger.Release(seat.key);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 把「家具旁边一格」变成落脚点：四周四邻格按到入口从近到远试，取第一块 NavMesh 可走的面；
+    /// 四周全被家具堵住就退到家具中心附近最近的可走点。都没有返回 false。
+    /// </summary>
+    private bool TryResolveSideSpot(
+        InnIndoorSpotKind kind, string key,
+        int gridX, int gridZ, int sizeX, int sizeZ,
+        out InnIndoorSpot spot)
+    {
+        spot = default;
+
+        List<InnCell> cells = InnGuestIndoorRules.SideCells(
+            gridX, gridZ, sizeX, sizeZ,
+            gridSystem.gridSize.x, gridSystem.gridSize.y,
+            gridSystem.entryCell.x, gridSystem.entryCell.y);
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            Vector3 world = gridSystem.CellToWorld(new Vector2Int(cells[i].x, cells[i].z));
+            if (NavMesh.SamplePosition(world, out NavMeshHit hit, 0.25f, NavMesh.AllAreas))
+            {
+                spot = new InnIndoorSpot(kind, key, hit.position.x, hit.position.z);
+                return true;
+            }
+        }
+
+        Vector3 center = gridSystem.CellRectCenter(gridX, gridZ, sizeX, sizeZ);
+        if (NavMesh.SamplePosition(center, out NavMeshHit fallback, 2.5f, NavMesh.AllAreas))
+        {
+            spot = new InnIndoorSpot(kind, key, fallback.position.x, fallback.position.z);
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>客人回收 / 走不成时归还屋内落脚点（房间登记与座位占用）。</summary>
+    public void ReleaseIndoorSpot(Guest guest)
+    {
+        if (guest == null)
+        {
+            return;
+        }
+
+        guestRoomKeys.Remove(guest);
+        if (guestSeatKeys.TryGetValue(guest, out string seatKey))
+        {
+            guestSeatKeys.Remove(guest);
+            seatLedger.Release(seatKey);
+        }
     }
 
     /// <summary>
@@ -3683,6 +3833,8 @@ public class InnDirector : MonoBehaviour
         }
 
         snapshot.Clear();
+        chairSpots.Clear();
+        tableSpots.Clear();
 
         if (furniturePlacer != null && gridSystem != null)
         {
@@ -3722,6 +3874,21 @@ public class InnDirector : MonoBehaviour
                     cellZ,
                     footprint.x,
                     footprint.y));
+
+                // v1.1 方向九：登记可坐的餐桌位（椅子优先、桌子兜底），客人进屋时按这个顺序挑
+                if (data.furnitureId == ChairFurnitureId || data.furnitureId == TableFurnitureId)
+                {
+                    InnDiningSpot seat = new InnDiningSpot(
+                        $"seat_{cellX}_{cellZ}", cellX, cellZ, footprint.x, footprint.y);
+                    if (data.furnitureId == ChairFurnitureId)
+                    {
+                        chairSpots.Add(seat);
+                    }
+                    else
+                    {
+                        tableSpots.Add(seat);
+                    }
+                }
             }
         }
 
@@ -3980,6 +4147,11 @@ public class InnDirector : MonoBehaviour
         roomLedger.ResetUsage();
         roomLedger.Configure(0);
         rooms.Clear();
+        seatLedger.Reset();
+        guestRoomKeys.Clear();
+        guestSeatKeys.Clear();
+        chairSpots.Clear();
+        tableSpots.Clear();
         InnRoomBook.Clear();   // F8 是新开一局，布局都清了，挂牌也不该留
         snapshotValidUntil = 0f;
         toast = null;

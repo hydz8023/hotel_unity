@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.EventSystems;
 
 /// <summary>
@@ -17,6 +18,7 @@ public class Guest : MonoBehaviour
         Walking,
         Waiting,
         Ready,
+        Entering,    // v1.1 方向九：接待完成后走进屋，到座位 / 床边再演吃饭
         Eating,      // 第 22 周：结算完成后的一小段吃饭表现，不延长结算
         Finishing
     }
@@ -67,6 +69,14 @@ public class Guest : MonoBehaviour
     /// <summary>已还给对象池，不能再被 Update / 结算碰到。重新 Initialize 时清掉。</summary>
     private bool recycled;
 
+    // ── v1.1 方向九：进屋那步（走到座位 / 床边再演吃饭）──
+    /// <summary>只在 Entering 期间启用的寻路组件；等待 / 吃饭时禁用，免得和手写的站位代码抢 transform。</summary>
+    private NavMeshAgent agent;
+    private float enterElapsed;
+    private float enterNoMoveSeconds;
+    private float enterCheckTimer;
+    private Vector3 enterLastPos;
+
     // ── 第 22 周：程序化动作（四肢 + 姿态计时）──
     private Transform bodyTransform;
     private Transform headTransform;
@@ -96,8 +106,8 @@ public class Guest : MonoBehaviour
     /// <summary>还在门口没走（等待中或等接待）。HUD 用它挑"该显示哪一位"。</summary>
     public bool IsAtDoor => state == State.Waiting || state == State.Ready;
 
-    /// <summary>已经接待过了（吃饭或离场表现里）。接待入口必须先用它拦住重复结算。</summary>
-    public bool IsServed => state == State.Eating || state == State.Finishing;
+    /// <summary>已经接待过了（进屋 / 吃饭 / 离场表现里）。接待入口必须先用它拦住重复结算。</summary>
+    public bool IsServed => state == State.Entering || state == State.Eating || state == State.Finishing;
 
     public float RemainingPatience => Mathf.Max(0f, remainingPatience);
 
@@ -139,6 +149,13 @@ public class Guest : MonoBehaviour
         greetingUntil = 0f;
         readySince = 0f;
         nextCheckTime = 0f;
+        enterElapsed = 0f;
+        enterNoMoveSeconds = 0f;
+        enterCheckTimer = 0f;
+        if (agent != null)
+        {
+            agent.enabled = false;   // 上一位可能没走到位就被回收，禁用后不抢 transform
+        }
         gameObject.name = data != null ? $"Guest_{data.guestTypeId}" : "Guest";
 
         // 几何只在第一次生成；复用只换颜色，省掉 6 次 CreatePrimitive
@@ -179,6 +196,9 @@ public class Guest : MonoBehaviour
             case State.Ready:
                 UpdateReady();
                 break;
+            case State.Entering:
+                UpdateEntering();
+                break;
             case State.Eating:
                 UpdateEating();
                 break;
@@ -213,7 +233,8 @@ public class Guest : MonoBehaviour
     /// <summary>脚步声：按走过的步数触发，同屏多人再用一个全局的最小间隔兜底。</summary>
     private void PlayFootsteps()
     {
-        int steps = InnGuestMotion.StepCount(walkElapsed);
+        // 门外走来（stateElapsed 与 walkElapsed 同步涨）和屋里走（只涨 stateElapsed）共用这一份节拍
+        int steps = InnGuestMotion.StepCount(stateElapsed);
         if (steps <= lastStepCount)
         {
             return;
@@ -477,10 +498,14 @@ public class Guest : MonoBehaviour
     /// **这个回调不能省**：跑堂是「外部」把客人接进去的，客人的状态机自己不知道，
     /// 不通知的话它下一帧还会判定 `IsSatisfied` 成立、继续等 —— 然后超时兜底时**再收一次钱**。
     /// 三条路径（跑堂 / 玩家点击 / 兜底自助）都汇到这里，所以收尾只会发生一次。
+    ///
+    /// v1.1 方向九：结算照旧立刻完成，之后**先走进屋**（点到座位 / 回房到床边），
+    /// 走到了再演吃饭；没 NavMesh、没落脚点或走不到就留在原地开吃，和旧行为一致。
     /// </summary>
-    public void MarkServed(int income)
+    /// <param name="gotMeal">这位客人有没有点上菜（决定了去座位还是回房）。</param>
+    public void MarkServed(int income, bool gotMeal = false)
     {
-        if (state == State.Eating || state == State.Finishing)
+        if (IsServed)
         {
             return;
         }
@@ -491,12 +516,168 @@ public class Guest : MonoBehaviour
             bubble.SetContent(BubbleHeadline(), $"入住 +{income}", BubbleOkColor);
         }
 
-        // 先告诉导演"这位结束了"，再演 1 秒吃饭：结算不等动画，日结也不会被拖住
+        // 先告诉导演"这位结束了"，再演进屋/吃饭：结算不等动画，日结也不会被拖住
         NotifyFinished();
+
+        // 走到座位 / 床边。落脚点由导演给（座位先占先得、房间是接待时分的）；
+        // 拿不到或起不了步就把预留的座位还回去，就地开吃
+        if (director != null
+            && InnNavMesh.IsReady
+            && director.TryPickIndoorSpot(this, gotMeal, out InnIndoorSpot spot)
+            && TryStartEntering(spot))
+        {
+            return;
+        }
+
+        if (director != null)
+        {
+            director.ReleaseIndoorSpot(this);
+        }
+
+        BeginEating();
+    }
+
+    /// <summary>
+    /// 起步进屋：在当前位置建 / 启用 NavMeshAgent 并设目的地。
+    /// 返回 false 表示起不了步（当前位置不在 NavMesh 附近），调用方退回原地开吃。
+    /// </summary>
+    private bool TryStartEntering(InnIndoorSpot spot)
+    {
+        if (!spot.IsValid || !InnNavMesh.IsReady)
+        {
+            return false;
+        }
+
+        // 等待位带 ±0.45 格抖动，可能落在 NavMesh 边上：先吸到最近的可走点再启用 agent，
+        // 否则 Unity 会刷 "Failed to create agent because it is not close enough to the NavMesh"
+        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+        {
+            return false;
+        }
+
+        transform.position = hit.position;
+
+        if (agent == null)
+        {
+            agent = gameObject.AddComponent<NavMeshAgent>();
+            agent.radius = 0.26f;
+            agent.height = 1.55f;
+            agent.baseOffset = 0f;
+            agent.speed = InnGuestIndoorRules.WalkSpeed;
+            agent.acceleration = 12f;
+            agent.angularSpeed = 720f;
+            agent.stoppingDistance = InnGuestIndoorRules.StoppingDistance;
+            agent.autoBraking = true;
+            agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+        }
+        else
+        {
+            agent.enabled = true;
+        }
+
+        if (!agent.isOnNavMesh)
+        {
+            agent.Warp(hit.position);
+        }
+
+        agent.isStopped = false;
+        agent.SetDestination(new Vector3(spot.x, transform.position.y, spot.z));
+
+        enterElapsed = 0f;
+        enterNoMoveSeconds = 0f;
+        enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+        enterLastPos = transform.position;
+        state = State.Entering;
+        stateElapsed = 0f;
+        lastStepCount = 0;
+        seated = false;
+        return true;
+    }
+
+    private void UpdateEntering()
+    {
+        float dt = Time.deltaTime;
+        enterElapsed += dt;
+        stateElapsed += dt;
+        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        PlayFootsteps();
+
+        // 朝向交给 NavMeshAgent（updateRotation 默认开），这里只按节拍看有没有在挪
+        enterCheckTimer -= dt;
+        if (enterCheckTimer <= 0f)
+        {
+            enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+            Vector3 delta = transform.position - enterLastPos;
+            enterLastPos = transform.position;
+            if (InnGuestIndoorRules.CountsAsMove(delta.x, delta.z))
+            {
+                enterNoMoveSeconds = 0f;
+            }
+            else
+            {
+                enterNoMoveSeconds += InnGuestIndoorRules.ProgressCheckSeconds;
+            }
+        }
+
+        if (AgentArrived() || InnGuestIndoorRules.ShouldGiveUp(enterElapsed, enterNoMoveSeconds))
+        {
+            BeginEating();
+        }
+    }
+
+    /// <summary>到了没有：没路径 / 路径作废也按「到了」处理（就地开吃，不无限等）。</summary>
+    private bool AgentArrived()
+    {
+        // 刚 SetDestination 的头几帧 pathPending / remainingDistance 还不稳，
+        // 不挡一下会把「还没开始走」误判成「已经到了」，客人就在门口开吃了
+        if (enterElapsed < 0.1f)
+        {
+            return false;
+        }
+
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh)
+        {
+            return true;
+        }
+
+        if (agent.pathPending)
+        {
+            return false;
+        }
+
+        if (!agent.hasPath)
+        {
+            return true;
+        }
+
+        return InnGuestIndoorRules.Arrived(agent.remainingDistance, agent.stoppingDistance);
+    }
+
+    /// <summary>停在当前落脚点开吃。收入早已结完，这里只是表现。</summary>
+    private void BeginEating()
+    {
+        StopAgent();
         state = State.Eating;
         stateElapsed = 0f;
         ApplyPose(InnGuestPose.Eat, 0f);
         InnAudio.Play(InnSfx.Eat);
+    }
+
+    /// <summary>关掉寻路组件：停住、清路径、禁用。等待 / 吃饭 / 离场 / 回收都靠它让出手动站位。</summary>
+    private void StopAgent()
+    {
+        if (agent == null)
+        {
+            return;
+        }
+
+        if (agent.enabled && agent.isOnNavMesh)
+        {
+            agent.isStopped = true;
+            agent.ResetPath();
+        }
+
+        agent.enabled = false;
     }
 
     private void UpdateFinishing()
@@ -644,6 +825,11 @@ public class Guest : MonoBehaviour
 
         recycled = true;
         NotifyFinished();
+        StopAgent();
+        if (director != null)
+        {
+            director.ReleaseIndoorSpot(this);   // 座位 / 房间落脚点随客人一起归还
+        }
         InnWaiter.ForgetGuest(this);   // 别让复用的对象继承上一位的封锁冷却
 
         if (bubble != null)
@@ -679,6 +865,7 @@ public class Guest : MonoBehaviour
             return;
         }
 
+        StopAgent();   // 还在进屋路上就被打烊 / 调试清场：先停住，别让 agent 拖着走
         state = State.Finishing;
         stateElapsed = 0f;
         finishElapsed = 0f;
