@@ -26,6 +26,7 @@ public static class InnGuestIndoorSelfTest
         CheckSideCells();
         CheckWalkRules();
         CheckSeatLedger();
+        CheckSettleAndExit();
         CheckNavMesh();
 
         StringBuilder sb = new StringBuilder();
@@ -116,6 +117,58 @@ public static class InnGuestIndoorSelfTest
         ledger.Release(null);
         ledger.Reset();
         Check("Reset 后清零", ledger.Taken == 0);
+    }
+
+    /// <summary>第二段：到位后的姿态（椅子坐吃 / 桌子站吃 / 床躺下）、朝向、离场走回门口。</summary>
+    private static void CheckSettleAndExit()
+    {
+        InnIndoorSpot chair = new InnIndoorSpot(
+            InnIndoorSpotKind.DiningSeat, "seat_1_1", 1f, 1f, true, 1.5f, 1.5f, 1f, 0f);
+        InnIndoorSpot table = new InnIndoorSpot(
+            InnIndoorSpotKind.DiningSeat, "seat_2_2", 2f, 1f, false, 2.5f, 1.5f, 0f, 1f);
+        InnIndoorSpot bed = new InnIndoorSpot(
+            InnIndoorSpotKind.Bedside, "bed_r", 0f, 0f, false, 0.5f, 1f, 1f, 0f);
+
+        Check("椅子到位坐吃", InnGuestIndoorRules.ArrivalPose(chair) == InnGuestPose.EatSit);
+        Check("桌子到位站着吃", InnGuestIndoorRules.ArrivalPose(table) == InnGuestPose.Eat);
+        Check("床边到位躺下", InnGuestIndoorRules.ArrivalPose(bed) == InnGuestPose.Lie);
+        Check("无落脚点原地站吃", InnGuestIndoorRules.ArrivalPose(default) == InnGuestPose.Eat);
+
+        Check("有朝向", chair.HasFacing);
+        Check("无朝向", !default(InnIndoorSpot).HasFacing);
+        Check("落脚点有效", chair.IsValid && !default(InnIndoorSpot).IsValid);
+
+        Check("正前方朝向 (0,1)",
+            InnGuestIndoorRules.FaceDirection(0f, 0f, 0f, 2f, out float fx, out float fz)
+            && Mathf.Abs(fx) < 0.001f && Mathf.Abs(fz - 1f) < 0.001f);
+        Check("3-4-5 归一化",
+            InnGuestIndoorRules.FaceDirection(0f, 0f, 3f, 4f, out fx, out fz)
+            && Mathf.Abs(fx - 0.6f) < 0.001f && Mathf.Abs(fz - 0.8f) < 0.001f);
+        Check("两点重合不给朝向",
+            !InnGuestIndoorRules.FaceDirection(1f, 1f, 1f, 1f, out fx, out fz)
+            && Mathf.Abs(fx) < 0.001f && Mathf.Abs(fz) < 0.001f);
+
+        InnGuestIndoorRules.DoorPoint(2f, 3f, 1f, out float dx, out float dz);
+        Check("门口走回点 = 入口退 0.9 格",
+            Mathf.Abs(dx - 1.1f) < 0.001f && Mathf.Abs(dz - 2.1f) < 0.001f);
+        InnGuestIndoorRules.DoorPoint(2f, 3f, 2f, out dx, out dz);
+        Check("格子 2 时退 1.8",
+            Mathf.Abs(dx - 0.2f) < 0.001f && Mathf.Abs(dz - 1.2f) < 0.001f);
+        InnGuestIndoorRules.DoorPoint(2f, 3f, 0f, out dx, out dz);
+        Check("格子 0 按 1 兜底",
+            Mathf.Abs(dx - 1.1f) < 0.001f && Mathf.Abs(dz - 2.1f) < 0.001f);
+
+        Check("贴家具过渡时长 > 0", InnGuestIndoorRules.SettleSeconds > 0f);
+
+        InnGuestPoseSample eatSit = InnGuestMotion.Sample(InnGuestPose.EatSit, 0.08f);
+        Check("坐吃：坐着（身体下沉）", Mathf.Abs(eatSit.bodyDrop - 1f) < 0.001f);
+        Check("坐吃：腿前伸", eatSit.legSwing > 0.5f);
+        Check("坐吃：在咀嚼", eatSit.chew > 0.1f);
+
+        InnGuestPoseSample lie = InnGuestMotion.Sample(InnGuestPose.Lie, 0.08f);
+        Check("躺下：身体放平", Mathf.Abs(lie.bodyDrop - 1f) < 0.001f);
+        Check("躺下：腿伸直", lie.legSwing > 0.5f);
+        Check("躺下：不咀嚼", Mathf.Abs(lie.chew) < 0.001f);
     }
 
     private static void CheckNavMesh()

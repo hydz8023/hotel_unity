@@ -3581,12 +3581,12 @@ public class InnDirector : MonoBehaviour
 
         if (gotMeal)
         {
-            if (TryPickDiningSpot(guest, chairSpots, out spot))
+            if (TryPickDiningSpot(guest, chairSpots, true, out spot))
             {
                 return true;
             }
 
-            if (TryPickDiningSpot(guest, tableSpots, out spot))
+            if (TryPickDiningSpot(guest, tableSpots, false, out spot))
             {
                 return true;
             }
@@ -3605,7 +3605,7 @@ public class InnDirector : MonoBehaviour
                 if (room.bedIndex >= 0 && room.bedIndex < snapshot.Count)
                 {
                     PlacedFurnitureInfo bed = snapshot[room.bedIndex];
-                    if (TryResolveSideSpot(InnIndoorSpotKind.Bedside, "bed_" + room.key,
+                    if (TryResolveSideSpot(InnIndoorSpotKind.Bedside, "bed_" + room.key, false,
                             room.gridX, room.gridZ, bed.sizeX, bed.sizeZ, out spot))
                     {
                         return true;
@@ -3619,7 +3619,8 @@ public class InnDirector : MonoBehaviour
         return false;
     }
 
-    private bool TryPickDiningSpot(Guest guest, List<InnDiningSpot> spots, out InnIndoorSpot spot)
+    private bool TryPickDiningSpot(
+        Guest guest, List<InnDiningSpot> spots, bool isChair, out InnIndoorSpot spot)
     {
         spot = default;
         for (int i = 0; i < spots.Count; i++)
@@ -3630,7 +3631,7 @@ public class InnDirector : MonoBehaviour
                 continue;   // 已经被别的客人占着（正在走过去或坐着吃）
             }
 
-            if (TryResolveSideSpot(InnIndoorSpotKind.DiningSeat, seat.key,
+            if (TryResolveSideSpot(InnIndoorSpotKind.DiningSeat, seat.key, isChair,
                     seat.gridX, seat.gridZ, seat.sizeX, seat.sizeZ, out spot))
             {
                 guestSeatKeys[guest] = seat.key;
@@ -3646,13 +3647,18 @@ public class InnDirector : MonoBehaviour
     /// <summary>
     /// 把「家具旁边一格」变成落脚点：四周四邻格按到入口从近到远试，取第一块 NavMesh 可走的面；
     /// 四周全被家具堵住就退到家具中心附近最近的可走点。都没有返回 false。
+    /// v1.1 方向九第二段：顺手带上家具中心（坐/躺的锚点）与朝向（椅子朝最近的桌子、床顺长边）。
     /// </summary>
     private bool TryResolveSideSpot(
-        InnIndoorSpotKind kind, string key,
+        InnIndoorSpotKind kind, string key, bool isChair,
         int gridX, int gridZ, int sizeX, int sizeZ,
         out InnIndoorSpot spot)
     {
         spot = default;
+
+        Vector3 center = gridSystem.CellRectCenter(gridX, gridZ, sizeX, sizeZ);
+        ComputeIndoorFacing(kind, isChair, sizeX, sizeZ, center.x, center.z,
+            out float faceX, out float faceZ);
 
         List<InnCell> cells = InnGuestIndoorRules.SideCells(
             gridX, gridZ, sizeX, sizeZ,
@@ -3664,19 +3670,87 @@ public class InnDirector : MonoBehaviour
             Vector3 world = gridSystem.CellToWorld(new Vector2Int(cells[i].x, cells[i].z));
             if (NavMesh.SamplePosition(world, out NavMeshHit hit, 0.25f, NavMesh.AllAreas))
             {
-                spot = new InnIndoorSpot(kind, key, hit.position.x, hit.position.z);
+                spot = new InnIndoorSpot(kind, key, hit.position.x, hit.position.z,
+                    isChair, center.x, center.z, faceX, faceZ);
                 return true;
             }
         }
 
-        Vector3 center = gridSystem.CellRectCenter(gridX, gridZ, sizeX, sizeZ);
         if (NavMesh.SamplePosition(center, out NavMeshHit fallback, 2.5f, NavMesh.AllAreas))
         {
-            spot = new InnIndoorSpot(kind, key, fallback.position.x, fallback.position.z);
+            spot = new InnIndoorSpot(kind, key, fallback.position.x, fallback.position.z,
+                isChair, center.x, center.z, faceX, faceZ);
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 到位后的朝向（XZ 单位向量，0,0 = 不改朝向）：
+    /// 椅子朝最近的桌子（没桌子朝门口）；桌子朝门口；床顺着长边（sizeX ≥ sizeZ 朝 X，否则朝 Z）。
+    /// </summary>
+    private void ComputeIndoorFacing(
+        InnIndoorSpotKind kind, bool isChair, int sizeX, int sizeZ,
+        float anchorX, float anchorZ, out float faceX, out float faceZ)
+    {
+        faceX = 0f;
+        faceZ = 0f;
+
+        if (kind == InnIndoorSpotKind.Bedside)
+        {
+            if (sizeX >= sizeZ)
+            {
+                faceX = 1f;
+            }
+            else
+            {
+                faceZ = 1f;
+            }
+
+            return;
+        }
+
+        if (kind != InnIndoorSpotKind.DiningSeat)
+        {
+            return;
+        }
+
+        if (isChair)
+        {
+            float best = float.MaxValue;
+            bool found = false;
+            float targetX = 0f;
+            float targetZ = 0f;
+            for (int i = 0; i < tableSpots.Count; i++)
+            {
+                InnDiningSpot table = tableSpots[i];
+                Vector3 tc = gridSystem.CellRectCenter(table.gridX, table.gridZ, table.sizeX, table.sizeZ);
+                float dx = tc.x - anchorX;
+                float dz = tc.z - anchorZ;
+                float sqr = dx * dx + dz * dz;
+                if (sqr < best)
+                {
+                    best = sqr;
+                    targetX = tc.x;
+                    targetZ = tc.z;
+                    found = true;
+                }
+            }
+
+            if (found && InnGuestIndoorRules.FaceDirection(anchorX, anchorZ, targetX, targetZ,
+                    out faceX, out faceZ))
+            {
+                return;
+            }
+        }
+
+        Vector3 entry = gridSystem.EntryWorldPosition;
+        if (!InnGuestIndoorRules.FaceDirection(anchorX, anchorZ, entry.x, entry.z, out faceX, out faceZ))
+        {
+            faceX = 0f;
+            faceZ = 0f;
+        }
     }
 
     /// <summary>客人回收 / 走不成时归还屋内落脚点（房间登记与座位占用）。</summary>

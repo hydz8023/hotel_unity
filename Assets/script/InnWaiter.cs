@@ -24,6 +24,9 @@ public class InnWaiter : MonoBehaviour
     /// <summary>直线兜底模式下的到达判定距离。</summary>
     private const float FallbackArriveDistance = 0.45f;
 
+    /// <summary>v1.1 方向九：领进屋最多跟多久（客人走不到时别把跑堂一直占着）。</summary>
+    private const float EscortSeconds = 3f;
+
     private static readonly Color ColorIdle = new Color(0.55f, 0.72f, 0.80f);
     private static readonly Color ColorServing = new Color(0.98f, 0.82f, 0.40f);
     private static readonly Color ColorResting = new Color(0.55f, 0.55f, 0.58f);
@@ -73,6 +76,8 @@ public class InnWaiter : MonoBehaviour
     private readonly List<Guest> pruneBuffer = new List<Guest>();
 
     private Guest currentTarget;
+    private Guest escortGuest;      // v1.1 方向九：刚接待完、正领进屋的那位客人
+    private float escortUntil;
     private Vector3 restSpot;
     private bool hasRestSpot;
 
@@ -236,6 +241,7 @@ public class InnWaiter : MonoBehaviour
         if (!onDuty)
         {
             ClearTarget();
+            ClearEscort();
             resting = false;
             hasRestSpot = false;
         }
@@ -251,6 +257,7 @@ public class InnWaiter : MonoBehaviour
     public void ResetForNewSession()
     {
         ClearTarget();
+        ClearEscort();
         blockedUntil.Clear();
         resting = false;
         hasRestSpot = false;
@@ -298,6 +305,7 @@ public class InnWaiter : MonoBehaviour
             // 玩家看到的是「小二不干活」，而不是「小二累了」，所以必须先去找椅子
             resting = true;
             ClearTarget();
+            ClearEscort();   // 累倒了就别跟着客人进屋了，先去找椅子
             FindRestSpot();
         }
         else if (resting && stamina.CanResume)
@@ -370,6 +378,23 @@ public class InnWaiter : MonoBehaviour
 
             ResetProgress();
             return;
+        }
+
+        // v1.1 方向九：刚领进屋的客人还在往座位 / 床边走 —— 跑堂跟着走同一段路，
+        // 客人到位（开始吃 / 躺下）或超时就收工，再回门口待命
+        if (escortGuest != null)
+        {
+            if (!escortGuest.IsEntering || Time.time >= escortUntil)
+            {
+                escortGuest = null;
+            }
+            else
+            {
+                ApplyColor(ColorServing);
+                MoveTo(escortGuest.transform.position);
+                ResetProgress();
+                return;
+            }
         }
 
         if (currentTarget != null && !IsServable(currentTarget))
@@ -524,6 +549,13 @@ public class InnWaiter : MonoBehaviour
             stamina.SpendServing();
             ApplyColor(ColorIdle);
             // 小费在 TryServeGuest 里已经加进收入，这里只管声音
+            // v1.1 方向九：客人真起步进屋了才跟（原地开吃的不跟）
+            if (guest.IsEntering)
+            {
+                escortGuest = guest;
+                escortUntil = Time.time + EscortSeconds;
+            }
+
             return;
         }
 
@@ -574,6 +606,11 @@ public class InnWaiter : MonoBehaviour
     private void ClearTarget()
     {
         currentTarget = null;
+    }
+
+    private void ClearEscort()
+    {
+        escortGuest = null;
     }
 
     /// <summary>没活干时回门口内侧待命，别堵在客人排队位上。</summary>

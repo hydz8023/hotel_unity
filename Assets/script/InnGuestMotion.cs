@@ -1,13 +1,15 @@
 using System;
 
-/// <summary>客人的四种可视姿态（第 22 周）。只描述"看起来在干什么"，不参与任何结算。</summary>
+/// <summary>客人的可视姿态（第 22 周 + v1.1 方向九第二段）。只描述"看起来在干什么"，不参与任何结算。</summary>
 public enum InnGuestPose
 {
-    Walk,   // 进门走路：摆臂摆腿
-    Stand,  // 站定等待：轻微呼吸
-    Sit,    // 落座：身体下沉、腿前伸（有餐位时才用）
-    Eat,    // 吃饭：小幅咀嚼 + 手腕动作
-    Leave   // 离场：幅度小、步频快
+    Walk,    // 进门走路：摆臂摆腿
+    Stand,   // 站定等待：轻微呼吸
+    Sit,     // 落座等待：身体下沉、腿前伸（有餐位时才用）
+    Eat,     // 站着吃饭：小幅咀嚼 + 手腕动作
+    Leave,   // 离场：幅度小、步频快
+    EatSit,  // v1.1 方向九：坐在椅子上吃（坐姿 + 咀嚼）
+    Lie      // v1.1 方向九：躺上床（身体放平、腿伸直，不咀嚼）
 }
 
 /// <summary>一帧姿态采样。四个数都是 0–1 附近的相对量，Guest 把它们换算成位移/角度。</summary>
@@ -74,6 +76,16 @@ public static class InnGuestMotion
                 float chew = (float)Math.Abs((float)Math.Sin(TwoPi * t / 0.32f)) * 0.75f;
                 return new InnGuestPoseSample(0.38f, 0f, 0.55f, chew);
             }
+            case InnGuestPose.EatSit:
+            {
+                // 坐姿底子（身体下沉、腿前伸）加咀嚼；手臂在桌沿小幅动
+                float chew = (float)Math.Abs((float)Math.Sin(TwoPi * t / 0.32f)) * 0.75f;
+                float arm = 0.25f + (float)Math.Sin(TwoPi * t / 0.32f) * 0.12f;
+                return new InnGuestPoseSample(arm, 0.72f, 1f, chew);
+            }
+            case InnGuestPose.Lie:
+                // 躺平：身体完全放平、腿伸直，没有咀嚼（Guest 在 ApplyPose 里另有躺姿几何）
+                return new InnGuestPoseSample(-0.08f, 0.95f, 1f, 0f);
             case InnGuestPose.Leave:
             {
                 float phase = TwoPi * t / (WalkCycleSeconds * 0.7f);

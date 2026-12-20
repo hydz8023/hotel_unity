@@ -22,23 +22,53 @@ public readonly struct InnCell
     }
 }
 
-/// <summary>屋内落脚点：去哪（kind / key）与站哪（世界坐标 x, z）。</summary>
+/// <summary>
+/// 屋内落脚点：去哪（kind / key）、站哪（世界坐标 x, z）、
+/// 以及第二段加的「贴上家具」信息：坐/躺的锚点（家具中心）与朝向。
+/// </summary>
 public readonly struct InnIndoorSpot
 {
     public readonly InnIndoorSpotKind kind;
     public readonly string key;
+
+    /// <summary>走到的落脚点（家具四邻格上的可行走点），离场时从这里起步。</summary>
     public readonly float x;
     public readonly float z;
 
+    /// <summary>是不是椅子（只有 DiningSeat 有意义：椅子坐下、桌子站着吃）。</summary>
+    public readonly bool isChair;
+
+    /// <summary>贴上家具的锚点（家具占格矩形中心）：椅子坐上去、床上躺下去。</summary>
+    public readonly float anchorX;
+    public readonly float anchorZ;
+
+    /// <summary>到位后朝向（单位向量；0,0 = 保持当前朝向）。</summary>
+    public readonly float faceX;
+    public readonly float faceZ;
+
     public InnIndoorSpot(InnIndoorSpotKind kind, string key, float x, float z)
+        : this(kind, key, x, z, false, x, z, 0f, 0f)
+    {
+    }
+
+    public InnIndoorSpot(
+        InnIndoorSpotKind kind, string key, float x, float z,
+        bool isChair, float anchorX, float anchorZ, float faceX, float faceZ)
     {
         this.kind = kind;
         this.key = key;
         this.x = x;
         this.z = z;
+        this.isChair = isChair;
+        this.anchorX = anchorX;
+        this.anchorZ = anchorZ;
+        this.faceX = faceX;
+        this.faceZ = faceZ;
     }
 
     public bool IsValid => kind != InnIndoorSpotKind.None;
+
+    public bool HasFacing => faceX * faceX + faceZ * faceZ > 0.0001f;
 }
 
 /// <summary>一张可坐的餐桌位（椅子 / 桌子）在布置里的登记，运行时由 InnDirector 从家具对象收集。</summary>
@@ -94,6 +124,12 @@ public static class InnGuestIndoorRules
     /// <summary>位移平方阈值：0.04 世界单位以内都算没动。</summary>
     public const float MinMoveSqr = 0.0016f;
 
+    /// <summary>从落脚点挪上家具（坐椅子 / 躺上床）和离场下家具的过渡时长（秒）。</summary>
+    public const float SettleSeconds = 0.25f;
+
+    /// <summary>门口走回点离入口格中心多少格（与等待位中心一致：entry + (-1,-1) × 0.9 格）。</summary>
+    public const float DoorOffsetCells = 0.9f;
+
     /// <summary>剩余距离够不够近（NavMesh 的 remainingDistance 口径）。</summary>
     public static bool Arrived(float remainingDistance, float stoppingDistance)
     {
@@ -110,6 +146,54 @@ public static class InnGuestIndoorRules
     public static bool ShouldGiveUp(float elapsed, float noMoveSeconds)
     {
         return elapsed >= WalkTimeoutSeconds || noMoveSeconds >= StuckSeconds;
+    }
+
+    /// <summary>
+    /// 到位后演什么姿态：椅子 → 坐着吃（EatSit），桌子 → 站着吃（Eat），
+    /// 床边 → 躺下（Lie）；没落脚点（就地开吃）→ 站着吃。
+    /// </summary>
+    public static InnGuestPose ArrivalPose(InnIndoorSpot spot)
+    {
+        switch (spot.kind)
+        {
+            case InnIndoorSpotKind.Bedside:
+                return InnGuestPose.Lie;
+            case InnIndoorSpotKind.DiningSeat:
+                return spot.isChair ? InnGuestPose.EatSit : InnGuestPose.Eat;
+            default:
+                return InnGuestPose.Eat;
+        }
+    }
+
+    /// <summary>从 from 指向 to 的单位朝向（XZ 平面）。两点重合返回 false 且朝向清零。</summary>
+    public static bool FaceDirection(
+        float fromX, float fromZ, float toX, float toZ,
+        out float fx, out float fz)
+    {
+        float dx = toX - fromX;
+        float dz = toZ - fromZ;
+        float len = (float)Math.Sqrt(dx * dx + dz * dz);
+        if (len < 0.0001f)
+        {
+            fx = 0f;
+            fz = 0f;
+            return false;
+        }
+
+        fx = dx / len;
+        fz = dz / len;
+        return true;
+    }
+
+    /// <summary>
+    /// 离场走回门口的终点：入口格中心朝门外方向退 <see cref="DoorOffsetCells"/> 格，
+    /// 和等待位中心同一个点（entry + (-cell, -cell) × 0.9）。
+    /// </summary>
+    public static void DoorPoint(float entryX, float entryZ, float cellSize, out float x, out float z)
+    {
+        float cell = cellSize > 0f ? cellSize : 1f;
+        x = entryX - DoorOffsetCells * cell;
+        z = entryZ - DoorOffsetCells * cell;
     }
 
     /// <summary>

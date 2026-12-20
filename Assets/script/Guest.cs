@@ -20,6 +20,7 @@ public class Guest : MonoBehaviour
         Ready,
         Entering,    // v1.1 方向九：接待完成后走进屋，到座位 / 床边再演吃饭
         Eating,      // 第 22 周：结算完成后的一小段吃饭表现，不延长结算
+        Leaving,     // v1.1 方向九第二段：吃完从座位 / 床边走回门口再回收
         Finishing
     }
 
@@ -70,12 +71,32 @@ public class Guest : MonoBehaviour
     private bool recycled;
 
     // ── v1.1 方向九：进屋那步（走到座位 / 床边再演吃饭）──
-    /// <summary>只在 Entering 期间启用的寻路组件；等待 / 吃饭时禁用，免得和手写的站位代码抢 transform。</summary>
+    /// <summary>只在 Entering / Leaving 期间启用的寻路组件；等待 / 吃饭时禁用，免得和手写的站位代码抢 transform。</summary>
     private NavMeshAgent agent;
     private float enterElapsed;
     private float enterNoMoveSeconds;
     private float enterCheckTimer;
     private Vector3 enterLastPos;
+
+    // ── v1.1 方向九第二段：贴家具（坐/躺）与离场走回门口 ──
+    private InnIndoorSpot indoorSpot;      // 这次进屋挑到的落脚点（到点后挪上家具的锚点/朝向都在这）
+    private bool insideHouse;              // 真走到了屋内落脚点（离场要走回门口；就地开吃的直接原地收尾）
+    private bool settlingIndoor;           // 到位后正从落脚点挪上家具（0.25 秒）
+    private float settleElapsed;
+    private Vector3 settleFrom;
+    private Vector3 settleTo;
+    private Quaternion settleFromRot;
+    private Quaternion settleToRot;
+    private InnGuestPose eatPose = InnGuestPose.Eat;
+    private int leavePhase;                // 0 = 从家具上下来，1 = 沿 NavMesh 走回门口
+    private float leaveElapsed;
+    private float leaveNoMoveSeconds;
+    private float leaveCheckTimer;
+    private float leaveSettleElapsed;
+    private Vector3 leaveLastPos;
+    private Vector3 leaveSettleFrom;
+    private Vector3 leaveSettleTo;
+    private bool lyingVisual;
 
     // ── 第 22 周：程序化动作（四肢 + 姿态计时）──
     private Transform bodyTransform;
@@ -107,7 +128,12 @@ public class Guest : MonoBehaviour
     public bool IsAtDoor => state == State.Waiting || state == State.Ready;
 
     /// <summary>已经接待过了（进屋 / 吃饭 / 离场表现里）。接待入口必须先用它拦住重复结算。</summary>
-    public bool IsServed => state == State.Entering || state == State.Eating || state == State.Finishing;
+    public bool IsServed =>
+        state == State.Entering || state == State.Eating
+        || state == State.Leaving || state == State.Finishing;
+
+    /// <summary>正往座位 / 床边走（跑堂领进屋时跟着同路用）。</summary>
+    public bool IsEntering => state == State.Entering;
 
     public float RemainingPatience => Mathf.Max(0f, remainingPatience);
 
@@ -152,6 +178,16 @@ public class Guest : MonoBehaviour
         enterElapsed = 0f;
         enterNoMoveSeconds = 0f;
         enterCheckTimer = 0f;
+        indoorSpot = default;
+        insideHouse = false;
+        settlingIndoor = false;
+        settleElapsed = 0f;
+        eatPose = InnGuestPose.Eat;
+        leavePhase = 0;
+        leaveElapsed = 0f;
+        leaveNoMoveSeconds = 0f;
+        leaveCheckTimer = 0f;
+        leaveSettleElapsed = 0f;
         if (agent != null)
         {
             agent.enabled = false;   // 上一位可能没走到位就被回收，禁用后不抢 transform
@@ -173,6 +209,10 @@ public class Guest : MonoBehaviour
         stateElapsed = 0f;
         lastStepCount = 0;
         seated = false;
+        if (lyingVisual)
+        {
+            RestoreUprightVisual();   // 上一位可能躺到一半就被回收（重开清场），复用前还原站姿几何
+        }
 
         // 门轴声跟着"谁进来了"走：玩家不用抬头看也知道又来一位客
         InnAudio.Play(InnSfx.Door);
@@ -201,6 +241,9 @@ public class Guest : MonoBehaviour
                 break;
             case State.Eating:
                 UpdateEating();
+                break;
+            case State.Leaving:
+                UpdateLeaving();
                 break;
             case State.Finishing:
                 UpdateFinishing();
@@ -267,21 +310,20 @@ public class Guest : MonoBehaviour
             sit ? Mathf.Max(0f, stateElapsed - InnGuestMotion.SitAfterSeconds) : stateElapsed);
     }
 
-    private void UpdateEating()
-    {
-        stateElapsed += Time.deltaTime;
-        ApplyPose(InnGuestPose.Eat, stateElapsed);
-
-        // 结算早在 MarkServed 就完成了；这段只是让玩家看见"吃上了"，不推迟收钱
-        if (stateElapsed >= InnGuestMotion.EatSeconds)
-        {
-            BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
-        }
-    }
-
     /// <summary>把纯函数姿态换算成四肢旋转与身体高度（占位几何，无 Animator/资源文件）。</summary>
     private void ApplyPose(InnGuestPose pose, float elapsed)
     {
+        if (pose == InnGuestPose.Lie)
+        {
+            ApplyLyingVisual();
+            return;
+        }
+
+        if (lyingVisual)
+        {
+            RestoreUprightVisual();
+        }
+
         InnGuestPoseSample sample = InnGuestMotion.Sample(pose, elapsed);
 
         if (armLeft != null)
@@ -311,6 +353,75 @@ public class Guest : MonoBehaviour
             headTransform.localPosition = new Vector3(0f,
                 1f - sample.bodyDrop * 0.13f + sample.chew * 0.03f,
                 sample.bodyDrop * 0.06f);
+        }
+    }
+
+    /// <summary>
+    /// 躺姿（v1.1 方向九）：把占位几何放平 —— 身体绕 X 转 82° 沿朝向躺下、头在前端、四肢贴在身侧。
+    /// 只在床上有意义，下一次切回别的姿态时由 <see cref="RestoreUprightVisual"/> 还原。
+    /// </summary>
+    private void ApplyLyingVisual()
+    {
+        lyingVisual = true;
+        if (bodyTransform != null)
+        {
+            bodyTransform.localPosition = new Vector3(0f, 0.24f, 0.12f);
+            bodyTransform.localRotation = Quaternion.Euler(82f, 0f, 0f);
+        }
+        if (headTransform != null)
+        {
+            headTransform.localPosition = new Vector3(0f, 0.32f, 0.62f);
+        }
+        if (armLeft != null)
+        {
+            armLeft.localPosition = new Vector3(-0.24f, 0.24f, 0.16f);
+            armLeft.localRotation = Quaternion.Euler(85f, 0f, 0f);
+        }
+        if (armRight != null)
+        {
+            armRight.localPosition = new Vector3(0.24f, 0.24f, 0.16f);
+            armRight.localRotation = Quaternion.Euler(85f, 0f, 0f);
+        }
+        if (legLeft != null)
+        {
+            legLeft.localPosition = new Vector3(-0.11f, 0.24f, -0.48f);
+            legLeft.localRotation = Quaternion.Euler(88f, 0f, 0f);
+        }
+        if (legRight != null)
+        {
+            legRight.localPosition = new Vector3(0.11f, 0.24f, -0.48f);
+            legRight.localRotation = Quaternion.Euler(88f, 0f, 0f);
+        }
+    }
+
+    /// <summary>把躺姿改过的部位还原成站姿几何（BuildVisual 里的初始位置）。</summary>
+    private void RestoreUprightVisual()
+    {
+        lyingVisual = false;
+        if (bodyTransform != null)
+        {
+            bodyTransform.localPosition = new Vector3(0f, 0.46f, 0f);
+            bodyTransform.localRotation = Quaternion.identity;
+        }
+        if (headTransform != null)
+        {
+            headTransform.localPosition = new Vector3(0f, 1f, 0f);
+        }
+        if (armLeft != null)
+        {
+            armLeft.localPosition = new Vector3(-0.29f, 0.56f, 0f);
+        }
+        if (armRight != null)
+        {
+            armRight.localPosition = new Vector3(0.29f, 0.56f, 0f);
+        }
+        if (legLeft != null)
+        {
+            legLeft.localPosition = new Vector3(-0.13f, 0.12f, 0f);
+        }
+        if (legRight != null)
+        {
+            legRight.localPosition = new Vector3(0.13f, 0.12f, 0f);
         }
     }
 
@@ -521,6 +632,8 @@ public class Guest : MonoBehaviour
 
         // 走到座位 / 床边。落脚点由导演给（座位先占先得、房间是接待时分的）；
         // 拿不到或起不了步就把预留的座位还回去，就地开吃
+        indoorSpot = default;
+        insideHouse = false;
         if (director != null
             && InnNavMesh.IsReady
             && director.TryPickIndoorSpot(this, gotMeal, out InnIndoorSpot spot)
@@ -534,7 +647,7 @@ public class Guest : MonoBehaviour
             director.ReleaseIndoorSpot(this);
         }
 
-        BeginEating();
+        BeginEating(false);
     }
 
     /// <summary>
@@ -550,7 +663,33 @@ public class Guest : MonoBehaviour
 
         // 等待位带 ±0.45 格抖动，可能落在 NavMesh 边上：先吸到最近的可走点再启用 agent，
         // 否则 Unity 会刷 "Failed to create agent because it is not close enough to the NavMesh"
-        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+        if (!EnsureAgentAt(transform.position))
+        {
+            return false;
+        }
+
+        agent.isStopped = false;
+        agent.SetDestination(new Vector3(spot.x, transform.position.y, spot.z));
+
+        indoorSpot = spot;
+        enterElapsed = 0f;
+        enterNoMoveSeconds = 0f;
+        enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+        enterLastPos = transform.position;
+        state = State.Entering;
+        stateElapsed = 0f;
+        lastStepCount = 0;
+        seated = false;
+        return true;
+    }
+
+    /// <summary>
+    /// 在当前位置附近建 / 启用 NavMeshAgent：先采样把位置吸到可走面，再建 agent；
+    /// 采样失败返回 false（调用方退回原地表现，不硬加 agent 免得 Unity 刷警告）。
+    /// </summary>
+    private bool EnsureAgentAt(Vector3 position)
+    {
+        if (!NavMesh.SamplePosition(position, out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
         {
             return false;
         }
@@ -580,17 +719,6 @@ public class Guest : MonoBehaviour
             agent.Warp(hit.position);
         }
 
-        agent.isStopped = false;
-        agent.SetDestination(new Vector3(spot.x, transform.position.y, spot.z));
-
-        enterElapsed = 0f;
-        enterNoMoveSeconds = 0f;
-        enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
-        enterLastPos = transform.position;
-        state = State.Entering;
-        stateElapsed = 0f;
-        lastStepCount = 0;
-        seated = false;
         return true;
     }
 
@@ -619,20 +747,60 @@ public class Guest : MonoBehaviour
             }
         }
 
-        if (AgentArrived() || InnGuestIndoorRules.ShouldGiveUp(enterElapsed, enterNoMoveSeconds))
+        if (AgentArrived(enterElapsed))
         {
-            BeginEating();
+            BeginEating(true);
+            return;
+        }
+
+        // 没路径 / 路径作废 / 卡住 / 超时：走不到就留在原地开吃，并归还占着的座位
+        if (AgentUnavailable() || InnGuestIndoorRules.ShouldGiveUp(enterElapsed, enterNoMoveSeconds))
+        {
+            GiveUpIndoorWalk();
+            BeginEating(false);
         }
     }
 
-    /// <summary>到了没有：没路径 / 路径作废也按「到了」处理（就地开吃，不无限等）。</summary>
-    private bool AgentArrived()
+    /// <summary>走不到座位 / 床边：把占着的座位还回去，落脚点作废（之后按原地开吃处理）。</summary>
+    private void GiveUpIndoorWalk()
+    {
+        indoorSpot = default;
+        insideHouse = false;
+        if (director != null)
+        {
+            director.ReleaseIndoorSpot(this);
+        }
+    }
+
+    /// <summary>真的到了：没路径 / 路径作废 / 刚起步不算到（交给 <see cref="AgentUnavailable"/> 判放弃）。</summary>
+    private bool AgentArrived(float elapsed)
     {
         // 刚 SetDestination 的头几帧 pathPending / remainingDistance 还不稳，
         // 不挡一下会把「还没开始走」误判成「已经到了」，客人就在门口开吃了
-        if (enterElapsed < 0.1f)
+        if (elapsed < 0.1f)
         {
             return false;
+        }
+
+        if (agent == null || !agent.enabled || !agent.isOnNavMesh || agent.pathPending)
+        {
+            return false;
+        }
+
+        if (!agent.hasPath)
+        {
+            return false;
+        }
+
+        return InnGuestIndoorRules.Arrived(agent.remainingDistance, agent.stoppingDistance);
+    }
+
+    /// <summary>寻路不可用（没 agent / 不在 NavMesh 上 / 路径作废）：不该无限等，直接放弃。</summary>
+    private bool AgentUnavailable()
+    {
+        if (enterElapsed < 0.1f && leavePhase == 0)
+        {
+            return false;   // 同 AgentArrived：起步头几帧不判
         }
 
         if (agent == null || !agent.enabled || !agent.isOnNavMesh)
@@ -640,27 +808,183 @@ public class Guest : MonoBehaviour
             return true;
         }
 
-        if (agent.pathPending)
-        {
-            return false;
-        }
-
-        if (!agent.hasPath)
-        {
-            return true;
-        }
-
-        return InnGuestIndoorRules.Arrived(agent.remainingDistance, agent.stoppingDistance);
+        return !agent.pathPending && !agent.hasPath;
     }
 
-    /// <summary>停在当前落脚点开吃。收入早已结完，这里只是表现。</summary>
-    private void BeginEating()
+    /// <summary>
+    /// 到位后开吃（或躺下）：v1.1 方向九第二段起，真走到了落脚点就先挪上家具
+    /// （椅子坐下、床躺下，0.25 秒过渡）再演；就地开吃的保持旧行为。
+    /// </summary>
+    private void BeginEating(bool arrivedAtSpot)
     {
         StopAgent();
         state = State.Eating;
         stateElapsed = 0f;
-        ApplyPose(InnGuestPose.Eat, 0f);
+        settlingIndoor = false;
+
+        if (arrivedAtSpot && indoorSpot.IsValid)
+        {
+            settlingIndoor = true;
+            settleElapsed = 0f;
+            settleFrom = transform.position;
+            settleTo = new Vector3(indoorSpot.anchorX, transform.position.y, indoorSpot.anchorZ);
+            settleFromRot = transform.rotation;
+            settleToRot = indoorSpot.HasFacing
+                ? Quaternion.LookRotation(new Vector3(indoorSpot.faceX, 0f, indoorSpot.faceZ), Vector3.up)
+                : settleFromRot;
+            eatPose = InnGuestIndoorRules.ArrivalPose(indoorSpot);
+            insideHouse = true;
+            InnAudio.Play(InnSfx.Sit);
+        }
+        else
+        {
+            eatPose = InnGuestPose.Eat;
+        }
+
+        ApplyPose(eatPose, 0f);
         InnAudio.Play(InnSfx.Eat);
+    }
+
+    private void UpdateEating()
+    {
+        float dt = Time.deltaTime;
+        stateElapsed += dt;
+
+        if (settlingIndoor)
+        {
+            settleElapsed += dt;
+            float k = Mathf.Clamp01(settleElapsed / InnGuestIndoorRules.SettleSeconds);
+            float eased = k * k * (3f - 2f * k);
+            transform.position = Vector3.Lerp(settleFrom, settleTo, eased);
+            transform.rotation = Quaternion.Slerp(settleFromRot, settleToRot, eased);
+            if (k >= 1f)
+            {
+                settlingIndoor = false;
+            }
+        }
+
+        ApplyPose(eatPose, stateElapsed);
+
+        // 结算早在 MarkServed 就完成了；这段只是让玩家看见"吃上了"，不推迟收钱
+        if (stateElapsed >= InnGuestMotion.EatSeconds)
+        {
+            if (insideHouse)
+            {
+                BeginLeaving();
+            }
+            else
+            {
+                BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+            }
+        }
+    }
+
+    // ── v1.1 方向九第二段：离场走回门口 ──────────────────
+
+    /// <summary>吃完从家具上下来，沿 NavMesh 走回门口再收尾；走不了就退回旧的原地收尾。</summary>
+    private void BeginLeaving()
+    {
+        GridSystem grid = director != null ? director.Grid : null;
+        if (!InnNavMesh.IsReady || grid == null || !indoorSpot.IsValid)
+        {
+            BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+            return;
+        }
+
+        state = State.Leaving;
+        stateElapsed = 0f;
+        leavePhase = 0;
+        leaveSettleElapsed = 0f;
+        leaveSettleFrom = transform.position;
+        leaveSettleTo = new Vector3(indoorSpot.x, transform.position.y, indoorSpot.z);
+        ApplyPose(InnGuestPose.Stand, 0f);
+    }
+
+    private void UpdateLeaving()
+    {
+        float dt = Time.deltaTime;
+        stateElapsed += dt;
+
+        if (leavePhase == 0)
+        {
+            // 先从椅子 / 床上下来回到落脚点（家具格被 NavMeshObstacle 挖空，不能在障碍里启 agent）
+            leaveSettleElapsed += dt;
+            float k = Mathf.Clamp01(leaveSettleElapsed / InnGuestIndoorRules.SettleSeconds);
+            transform.position = Vector3.Lerp(leaveSettleFrom, leaveSettleTo, k);
+            ApplyPose(InnGuestPose.Walk, stateElapsed);
+            if (k >= 1f)
+            {
+                transform.position = leaveSettleTo;
+                if (!StartExitWalk())
+                {
+                    BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
+                }
+            }
+
+            return;
+        }
+
+        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        PlayFootsteps();
+
+        leaveCheckTimer -= dt;
+        if (leaveCheckTimer <= 0f)
+        {
+            leaveCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+            Vector3 delta = transform.position - leaveLastPos;
+            leaveLastPos = transform.position;
+            if (InnGuestIndoorRules.CountsAsMove(delta.x, delta.z))
+            {
+                leaveNoMoveSeconds = 0f;
+            }
+            else
+            {
+                leaveNoMoveSeconds += InnGuestIndoorRules.ProgressCheckSeconds;
+            }
+        }
+
+        if (AgentArrived(leaveElapsed)
+            || AgentUnavailable()
+            || InnGuestIndoorRules.ShouldGiveUp(leaveElapsed, leaveNoMoveSeconds))
+        {
+            BeginFinish(new Color(0.42f, 0.92f, 0.48f), 0.1f, 0.6f);
+        }
+    }
+
+    /// <summary>从落脚点起步走向门口走回点。返回 false 表示走不了（退回原地收尾）。</summary>
+    private bool StartExitWalk()
+    {
+        GridSystem grid = director != null ? director.Grid : null;
+        if (grid == null || !InnNavMesh.IsReady)
+        {
+            return false;
+        }
+
+        Vector3 entry = grid.EntryWorldPosition;
+        InnGuestIndoorRules.DoorPoint(entry.x, entry.z, grid.cellSize, out float doorX, out float doorZ);
+        if (!NavMesh.SamplePosition(
+                new Vector3(doorX, transform.position.y, doorZ),
+                out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+        {
+            return false;
+        }
+
+        if (!EnsureAgentAt(transform.position))
+        {
+            return false;
+        }
+
+        agent.isStopped = false;
+        agent.SetDestination(hit.position);
+
+        leaveElapsed = 0f;
+        leaveNoMoveSeconds = 0f;
+        leaveCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+        leaveLastPos = transform.position;
+        lastStepCount = 0;
+        leavePhase = 1;
+        stateElapsed = 0f;
+        return true;
     }
 
     /// <summary>关掉寻路组件：停住、清路径、禁用。等待 / 吃饭 / 离场 / 回收都靠它让出手动站位。</summary>
