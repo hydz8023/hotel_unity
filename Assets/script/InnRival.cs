@@ -14,6 +14,13 @@ public class InnRival
     public const float MinStealRate = 0.02f;
     public const float MaxStealRate = 0.40f;
 
+    /// <summary>
+    /// 关门线（v1.1 方向二）：对手声誉 ≤ 此值即「关门歇业」—— 不再涨、不再分客、不再夜里摸店。
+    /// 不另设落盘标记：退场后 <see cref="AdvanceDay"/> 不再涨声誉，读档按同一 reputation 判断仍是退场；
+    /// 只有玩家再把它压更低，不会自己复活。
+    /// </summary>
+    public const float RetireReputation = 10f;
+
     private float carry;   // 未凑成整位的分流累计
 
     public InnRival(
@@ -109,9 +116,13 @@ public class InnRival
         return taken;
     }
 
-    /// <summary>跨日：对街自己也在经营。</summary>
+    /// <summary>跨日：对街自己也在经营。关门的对手不再涨声誉（否则退场会在次日复活）。</summary>
     public void AdvanceDay()
     {
+        if (IsRetired)
+        {
+            return;
+        }
         Reputation = Clamp(Reputation + DailyGrowth);
     }
 
@@ -123,6 +134,9 @@ public class InnRival
     {
         Reputation = Clamp(Reputation + delta);
     }
+
+    /// <summary>是否已被打垮关门（声誉 ≤ <see cref="RetireReputation"/>）。</summary>
+    public bool IsRetired => Reputation <= RetireReputation;
 
     /// <summary>日结/提示里的一句话，如「对街悦来客栈分走 1 位（声誉 56 vs 71）」。</summary>
     public string DescribeSteal(int stolen, int townFlow, float playerReputation)

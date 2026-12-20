@@ -162,4 +162,14 @@ public static class InnNightSettlement
     {
         return new Result(true, 1f, roll, 0, 0, null);
     }
+
+    /// <summary>
+    /// 收买（v1.1 方向二）：花银两打点，必成、不反噬、不惹警觉，对手声誉按表压。
+    /// 银两在导演层扣（本纯函数不碰钱包），这里只算声誉结果。
+    /// </summary>
+    public static Result Bribe(float roll)
+    {
+        int loss = InnNightActionRules.RivalReputationLoss(InnNightActionType.Bribe);
+        return new Result(true, 1f, roll, 0, -loss, null);
+    }
 }

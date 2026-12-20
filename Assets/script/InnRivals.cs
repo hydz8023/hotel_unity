@@ -102,6 +102,13 @@ public class InnRivals
         int roomForRivals = Math.Max(0, townFlow - 1);
         for (int i = 0; i < rivals.Count; i++)
         {
+            // v1.1 方向二：已关门（声誉见底）的对手不再分客，也不占额度
+            if (rivals[i].IsRetired)
+            {
+                takenToday[i] = 0;
+                continue;
+            }
+
             // 额度剩多少就最多给这家多少；想抢的份额仍按「本镇总客流」算，不按剩余人数
             int quota = Math.Max(0, roomForRivals - TotalStolen);
             int taken = rivals[i].TakeGuests(townFlow, playerReputation, quota);
@@ -112,7 +119,7 @@ public class InnRivals
         return TotalStolen;
     }
 
-    /// <summary>跨日：每家按自己的性格成长。醉仙楼涨得更快，放着不管会被反超。</summary>
+    /// <summary>跨日：每家按自己的性格成长。醉仙楼涨得更快，放着不管会被反超；已关门的对手不涨。</summary>
     public void AdvanceDay()
     {
         for (int i = 0; i < rivals.Count; i++)
@@ -138,6 +145,12 @@ public class InnRivals
             if (i > 0)
             {
                 sb.Append("；");
+            }
+
+            if (rivals[i].IsRetired)
+            {
+                sb.Append($"{rivals[i].Name} 已关门");
+                continue;
             }
 
             int percent = townFlow > 0 ? (int)(takenToday[i] * 100f / townFlow + 0.5f) : 0;

@@ -14,7 +14,13 @@ public enum InnNightActionType
     SpreadRumor = 1,
 
     /// <summary>不出去，守着店。必然成功，具体收益由第 2 步的行动点/防御流程兑现。</summary>
-    GuardNight = 2
+    GuardNight = 2,
+
+    /// <summary>
+    /// 收买（v1.1 方向二）：花银两打点对街伙计散风，必成、不反噬、不惹警觉，对手声誉按表压。
+    /// 与造谣的区别：造谣免费但吃概率与反噬，收买花现钱买确定性 —— 也是把对手压到关门的稳定手段。
+    /// </summary>
+    Bribe = 3
 }
 
 /// <summary>
@@ -104,6 +110,10 @@ public static class InnNightActionCatalog
     public const string StealRecipeId = "night_steal_recipe";
     public const string SpreadRumorId = "night_spread_rumor";
     public const string GuardNightId = "night_guard";
+    public const string BribeId = "night_bribe";
+
+    /// <summary>收买一次的银两成本（两）。在导演层扣（不走成功/失败），钱不够时行动直接被拒、不扣点。</summary>
+    public const int BribeCost = 12;
 
     /// <summary>声誉差换算步长：每 10 点声誉差改变 chancePerReputationStep。</summary>
     public const float ReputationStep = 10f;
@@ -152,7 +162,14 @@ public static class InnNightActionCatalog
             "哪儿也不去，守着自己的店。今夜不会有人来偷你的菜谱。",
             1, InnNightActor.Any,
             1f, 0f, 0f, 1f, 1f,
-            0, 0, 0)
+            0, 0, 0),
+        new InnNightActionInfo(
+            InnNightActionType.Bribe, BribeId, "收买",
+            "使银子打点对街的伙计散风，必成、不反噬、不惹警觉，但要现钱。",
+            1, InnNightActor.Any,
+            1f, 0f, 0f, 1f, 1f,   // 必成（Chance 提前返回 1，不吃声誉差/警觉/上下限）
+            0, 0,                  // 不反噬（失败这条路不存在）
+            6)                     // 成功：对手声誉 −6（约 2.4% 份额，12 两要压几天才回本 —— 终局是把它压关门）
     };
 
     public static int Count => All.Length;
@@ -179,11 +196,12 @@ public static class InnNightActionCatalog
         return All[0];
     }
 
-    /// <summary>存档里的 int 读出行动类型；脏值兜到偷菜，不让改坏的值变出第四种行动。</summary>
+    /// <summary>存档里的 int 读出行动类型；脏值兜到偷菜，不让改坏的值变出一种不存在的行动。</summary>
     public static InnNightActionType FromValue(int value)
     {
         return value == (int)InnNightActionType.SpreadRumor ? InnNightActionType.SpreadRumor
             : value == (int)InnNightActionType.GuardNight ? InnNightActionType.GuardNight
+            : value == (int)InnNightActionType.Bribe ? InnNightActionType.Bribe
             : InnNightActionType.StealRecipe;
     }
 }
@@ -206,9 +224,9 @@ public static class InnNightActionRules
         bool rivalAlerted)
     {
         InnNightActionInfo info = InnNightActionCatalog.Get(type);
-        if (type == InnNightActionType.GuardNight)
+        if (type == InnNightActionType.GuardNight || type == InnNightActionType.Bribe)
         {
-            return 1f;   // 守夜必成，别让声誉差或警觉把「待在家里」也变成掷骰子
+            return 1f;   // 守夜/收买必成：别让声誉差、警觉或 75% 上限把「必成」变成掷骰子
         }
 
         int level = Math.Max(0, Math.Min(InnNightActionCatalog.MaxSkillLevel, skillLevel));

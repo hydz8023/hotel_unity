@@ -739,6 +739,11 @@ public class InnDirector : MonoBehaviour
             nightRivalIndex = Mathf.Clamp(nightRivalIndex, 0, rivals.Count - 1);
             for (int i = 0; i < rivals.Count; i++)
             {
+                if (rivals.All[i].IsRetired)
+                {
+                    continue;   // 已关门的对手夜里不会来摸店
+                }
+
                 float roll = UnityEngine.Random.value;
                 if (roll < InnCounterRaid.ChanceFor(rivals.All[i].CounterChance))
                 {
@@ -758,6 +763,32 @@ public class InnDirector : MonoBehaviour
 
     public int NightRivalIndex => nightRivalIndex;
 
+    /// <summary>该对手是否已关门（声誉见底，v1.1 方向二）。越界按关门处理。</summary>
+    public bool IsNightRivalRetired(int index)
+    {
+        return rivals == null || index < 0 || index >= rivals.Count || rivals.All[index].IsRetired;
+    }
+
+    /// <summary>镇上是否还有没关门的对手。全打垮后夜里只能睡觉。</summary>
+    public bool HasOpenNightRival
+    {
+        get
+        {
+            if (rivals == null)
+            {
+                return false;
+            }
+            for (int i = 0; i < rivals.Count; i++)
+            {
+                if (!rivals.All[i].IsRetired)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     public string NightRivalName(int index)
     {
         return rivals != null && index >= 0 && index < rivals.Count
@@ -772,6 +803,10 @@ public class InnDirector : MonoBehaviour
             return "无对手";
         }
         InnRival rival = rivals.All[index];
+        if (rival.IsRetired)
+        {
+            return $"{rival.Name}｜已关门（声誉见底，不再分客、夜里也不来）";
+        }
         string grudge = rival.Grudge > 1f ? $"记仇 ×{rival.Grudge:0.0}" : "寻常脾气";
         string raid = rival.CounterChance > 0f
             ? $"夜里 {InnCounterRaid.PercentText(rival.CounterChance)} 摸店" : "不来夜里";
@@ -821,6 +856,12 @@ public class InnDirector : MonoBehaviour
         if (type == InnNightActionType.SpreadRumor && !storytellerOnDuty)
         {
             return "需先雇说书人";
+        }
+
+        if (type == InnNightActionType.Bribe)
+        {
+            // 收买必成；面板要写清花多少，否则玩家不知道这是在「买确定性」
+            return $"{InnNightActionRules.ChanceText(1f)} {info.name}（花 {InnNightActionCatalog.BribeCost} 两）";
         }
 
         float chance = NightChance(type, nightRivalIndex);
@@ -873,19 +914,48 @@ public class InnDirector : MonoBehaviour
         }
 
         rivalIndex = Mathf.Clamp(rivalIndex, 0, rivals.Count - 1);
+        if (!HasOpenNightRival)
+        {
+            ShowToast("镇上的对手都关门了，今夜无事可做，点「睡觉」收工", 4f);
+            return false;
+        }
+
+        if (rivals.All[rivalIndex].IsRetired)
+        {
+            ShowToast($"{rivals.All[rivalIndex].Name} 已经关门了，换一家", 3f);
+            return false;
+        }
+
         if (type == InnNightActionType.SpreadRumor && !storytellerOnDuty)
         {
             ShowToast("造谣得有说书人在岗", 3f);
             return false;
         }
 
+        // v1.1 方向二：收买要现钱，钱不够同样在扣点之前拒绝（门槛全过才扣点）
+        PlayerWallet wallet = PlayerWallet.Instance;
+        int bribeCost = InnNightActionCatalog.BribeCost;
+        if (type == InnNightActionType.Bribe)
+        {
+            if (wallet == null || wallet.Silver < bribeCost)
+            {
+                ShowToast($"收买要花 {bribeCost} 两，手上不够", 3f);
+                return false;
+            }
+        }
+
         // 门槛全过了才扣点：造谣没雇说书人被拒时白扣一点，玩家会觉得系统坑人。
         nightPlan.TrySpend();
+        if (type == InnNightActionType.Bribe)
+        {
+            wallet.TrySpend(bribeCost);
+        }
 
         float roll = UnityEngine.Random.value;
         float repRoll = UnityEngine.Random.value;
         InnNightSettlement.Result result;
         string line;
+        string rivalName = rivals.All[rivalIndex].Name;
 
         if (type == InnNightActionType.StealRecipe)
         {
@@ -921,6 +991,12 @@ public class InnDirector : MonoBehaviour
                 ? $"说书人放话，{rivals.All[rivalIndex].Name}名声受损"
                 : $"造谣被识破，{rivals.All[rivalIndex].Name}记仇，自己声誉 −" + (-result.selfRepDelta);
         }
+        else if (type == InnNightActionType.Bribe)
+        {
+            result = InnNightSettlement.Bribe(roll);
+            rivalName = rivals.All[rivalIndex].Name;
+            line = $"花 {InnNightActionCatalog.BribeCost} 两打点{rivalName}的伙计，对街招牌被冷落（声誉 −{-result.rivalRepDelta}）";
+        }
         else
         {
             result = InnNightSettlement.Guard(roll);
@@ -935,6 +1011,10 @@ public class InnDirector : MonoBehaviour
         if (result.rivalRepDelta != 0)
         {
             rivals.All[rivalIndex].AddReputation(result.rivalRepDelta);
+            if (rivals.All[rivalIndex].IsRetired)
+            {
+                line += $"，{rivalName}关门歇业";   // v1.1：声誉见底即退场，写进夜账与 toast
+            }
         }
         nightBook.Note(line);
         ShowToast(line + $"（成功率 {InnNightActionRules.ChanceText(result.chance)}）", 5f);
@@ -975,6 +1055,10 @@ public class InnDirector : MonoBehaviour
         raidSettled = true;
 
         InnRival attacker = rivals.All[pendingRaidIndex];
+        if (attacker.IsRetired)
+        {
+            return;   // 夜里被打到关门的对手，来不及出手
+        }
         InnCounterRaidResult result = InnCounterRaid.Resolve(
             pendingRaidIndex, attacker.CounterChance, raidGuardedTonight,
             pendingRaidRoll, pendingRaidRepRoll);

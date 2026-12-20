@@ -28,10 +28,11 @@ public static class InnNightSelfTest
         }
 
         // ── 1. 表结构 ──
-        Check("行动数", InnNightActionCatalog.Count, 3);
+        Check("行动数", InnNightActionCatalog.Count, 4);
         Check("第 0 条是偷菜", InnNightActionCatalog.At(0).type, InnNightActionType.StealRecipe);
         Check("第 1 条是造谣", InnNightActionCatalog.At(1).type, InnNightActionType.SpreadRumor);
         Check("第 2 条是守夜", InnNightActionCatalog.At(2).type, InnNightActionType.GuardNight);
+        Check("第 3 条是收买", InnNightActionCatalog.At(3).type, InnNightActionType.Bribe);
         Check("越界索引兜底", InnNightActionCatalog.At(99).type, InnNightActionType.StealRecipe);
         HashSet<string> ids = new HashSet<string>();
         for (int i = 0; i < InnNightActionCatalog.Count; i++)
@@ -41,8 +42,18 @@ public static class InnNightSelfTest
             Check($"第 {i} 条 id 唯一", ids.Add(info.id), true);
             Check($"第 {i} 条有名字", string.IsNullOrEmpty(info.name), false);
             Check($"第 {i} 条成本 1 点", info.pointCost, 1);
-            Check($"第 {i} 条概率下限合规", info.minChance >= InnNightActionCatalog.HardMinChance, true);
-            Check($"第 {i} 条概率上限合规", info.maxChance <= InnNightActionCatalog.HardMaxChance, true);
+            // 守夜 / 收买是「必成」行动：min=max=1，不受 75% 硬上限约束；其余行动必须落在硬上下限内
+            bool certain = info.type == InnNightActionType.GuardNight || info.type == InnNightActionType.Bribe;
+            if (certain)
+            {
+                Check($"第 {i} 条必成上限 1", info.maxChance, 1f);
+                Check($"第 {i} 条必成下限 1", info.minChance, 1f);
+            }
+            else
+            {
+                Check($"第 {i} 条概率下限合规", info.minChance >= InnNightActionCatalog.HardMinChance, true);
+                Check($"第 {i} 条概率上限合规", info.maxChance <= InnNightActionCatalog.HardMaxChance, true);
+            }
             Check($"第 {i} 条声誉损失区间正序", info.selfRepLossMin <= info.selfRepLossMax, true);
         }
 
@@ -75,6 +86,26 @@ public static class InnNightSelfTest
 
         // ── 6. 守夜：恒定成功 ──
         CheckNear("守夜必成", InnNightActionRules.Chance(InnNightActionType.GuardNight, 0, 0f, 100f, true), 1f);
+
+        // ── 6b. 收买（v1.1 方向二）：必成、不反噬、不惹警觉、吃现钱 ──
+        CheckNear("收买必成不看声誉差", InnNightActionRules.Chance(InnNightActionType.Bribe, 0, 0f, 100f, true), 1f);
+        Check("收买成本", InnNightActionCatalog.BribeCost, 12);
+        Check("收买成功压对手 6 点", InnNightActionRules.RivalReputationLoss(InnNightActionType.Bribe), 6);
+        Check("收买不反噬", InnNightActionRules.SelfReputationLoss(InnNightActionType.Bribe, 1f), 0);
+        Check("收买结算必成", InnNightSettlement.Bribe(0.99f).success, true);
+        Check("收买结算对手 -6", InnNightSettlement.Bribe(0.99f).rivalRepDelta, -6);
+        Check("收买结算不扣自己", InnNightSettlement.Bribe(0.99f).selfRepDelta, 0);
+        Check("收买读值", InnNightActionCatalog.FromValue(3), InnNightActionType.Bribe);
+
+        // ── 6c. 对手关门（v1.1 方向二）：声誉 ≤10 退场、不涨、不分客 ──
+        Check("11 声誉未关门", new InnRival("测试栈", 11f, 2f, 0.06f, 0.004f).IsRetired, false);
+        Check("10 声誉关门", new InnRival("测试栈", 10f, 2f, 0.06f, 0.004f).IsRetired, true);
+        InnRival closing = new InnRival("测试栈", 30f, 2f, 0.06f, 0.004f);
+        closing.AddReputation(-20f);
+        closing.AdvanceDay();
+        CheckNear("关门后不涨声誉", closing.Reputation, 10f);
+        Check("关门后不分客", new InnRivals(new InnRival("关门栈", 10f, 2f, 0.09f, 0.005f)).TakeGuests(10, 50f), 0);
+        Check("未关门还分客", new InnRivals(new InnRival("开门栈", 70f, 2f, 0.06f, 0.004f)).TakeGuests(10, 50f) > 0, true);
 
         // ── 7. 声誉损益：失败不罚银两（结构上就没有银两字段），只掉声誉 ──
         Check("偷菜失败的声誉下限", InnNightActionRules.SelfReputationLoss(InnNightActionType.StealRecipe, 0f), 2);

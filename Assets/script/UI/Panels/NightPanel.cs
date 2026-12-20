@@ -87,9 +87,11 @@ public class NightPanel : UIPanelBase
             targetButtons.Add(button);
         }
 
-        MakeButton(window, "偷菜谱", new Vector2(-200f, 74f), () => Act(InnNightActionType.StealRecipe));
-        MakeButton(window, "说书造谣", new Vector2(0f, 74f), () => Act(InnNightActionType.SpreadRumor));
-        MakeButton(window, "守夜", new Vector2(200f, 74f), () => Act(InnNightActionType.GuardNight));
+        // v1.1 方向二：收买是第 4 种行动，四个按钮一排（间距 176，宽 166 留 10 空隙）
+        MakeButton(window, "偷菜谱", new Vector2(-264f, 74f), () => Act(InnNightActionType.StealRecipe), new Vector2(166f, 40f));
+        MakeButton(window, "说书造谣", new Vector2(-88f, 74f), () => Act(InnNightActionType.SpreadRumor), new Vector2(166f, 40f));
+        MakeButton(window, "守夜", new Vector2(88f, 74f), () => Act(InnNightActionType.GuardNight), new Vector2(166f, 40f));
+        MakeButton(window, "收买", new Vector2(264f, 74f), () => Act(InnNightActionType.Bribe), new Vector2(166f, 40f));
         MakeButton(window, "睡觉（结束今夜）", new Vector2(0f, 26f), Sleep, new Vector2(240f, 36f));
 
         hintText = MakeText(window, "Hint", 13, new Color(0.85f, 0.82f, 0.72f), TextAnchor.LowerCenter);
@@ -108,21 +110,38 @@ public class NightPanel : UIPanelBase
 
         int count = director.NightRivalCount;
         targetIndex = count > 0 ? Mathf.Clamp(director.NightRivalIndex, 0, count - 1) : 0;
+        // 已关门的目标自动跳过（v1.1）：不让玩家点半天才发现「换一家」
+        if (count > 0 && director.IsNightRivalRetired(targetIndex))
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (!director.IsNightRivalRetired(i))
+                {
+                    director.SelectNightRival(i);
+                    targetIndex = i;
+                    break;
+                }
+            }
+        }
         for (int i = 0; i < targetButtons.Count; i++)
         {
             targetButtons[i].gameObject.SetActive(i < count);
             if (i < count)
             {
                 Text label = targetButtons[i].GetComponentInChildren<Text>();
+                bool retired = director.IsNightRivalRetired(i);
                 if (label != null)
                 {
-                    label.text = director.NightRivalName(i);
+                    label.text = retired ? director.NightRivalName(i) + "（关门）" : director.NightRivalName(i);
                 }
+                targetButtons[i].interactable = !retired;
             }
         }
         if (count > 0)
         {
-            targetText.text = "今夜目标：" + director.DescribeNightRival(targetIndex);
+            targetText.text = director.HasOpenNightRival
+                ? "今夜目标：" + director.DescribeNightRival(targetIndex)
+                : "镇上的对手都关门了 —— 今夜只能睡觉";
         }
 
         StringBuilder sb = new StringBuilder();
@@ -135,6 +154,8 @@ public class NightPanel : UIPanelBase
         sb.AppendLine(director.DescribeNightAction(InnNightActionType.SpreadRumor));
         sb.Append("　守夜　　　");
         sb.AppendLine(director.DescribeNightAction(InnNightActionType.GuardNight));
+        sb.Append("　收买　　　");
+        sb.AppendLine(director.DescribeNightAction(InnNightActionType.Bribe));
         sb.AppendLine();
         sb.AppendLine("昨夜：" + director.DescribeLastNight());
 

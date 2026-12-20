@@ -2521,6 +2521,24 @@ def simulate_night_section(trials=500, days=10, seed=20261319):
     print('  副本菜售价 ×0.9、被点权重 ×0.8，占在售 5 道名额 —— '
           '偷来的菜不会比研发/独家菜更强，第 20 周的招牌菜仍有位置。')
     print()
+    print('  收买（v1.1 方向二，12 两换对手 −6 声誉，必成、不反噬、不惹警觉）：'
+          '与造谣的分工是「造谣免费赌脸、收买花现钱买确定性」。')
+    print()
+    print('| 对手（开局声誉 / 日涨） | 纯造谣打垮（无说书 / 满说书） | 纯收买打垮 | 打垮线 |')
+    print('| :-- | :-- | :-- | :-- |')
+    retire_at = 10.0
+    for name, rep, growth in [("悦来客栈", 70.0, 1.2), ("醉仙楼", 55.0, 1.8), ("黑风栈", 40.0, 2.4)]:
+        need = rep - retire_at
+        def nights(net):
+            return f'{need / net:.0f} 夜' if net > 0.05 else '打不动'
+        rumor0 = nights(0.45 * 5.0 - growth)
+        rumor2 = nights(0.61 * 5.0 - growth)
+        bribe = need / (6.0 - growth)
+        print(f'| {name}（{rep:.0f} / +{growth:.1f}） | {rumor0} / {rumor2} | 约 {bribe:.0f} 夜、花 {bribe * 12:.0f} 两 | 声誉 ≤{retire_at:.0f} 关门 |')
+    print()
+    print('  关门（声誉 ≤10）后不再涨、不再分客、夜里也不来；要打垮只能靠持续压，'
+          '自然日涨会吃掉一部分战果 —— 纯造谣对老店几乎打不动，收买才是稳定收尾。')
+    print()
 
 
 def simulate_competition_section(trials=500, days=10):
