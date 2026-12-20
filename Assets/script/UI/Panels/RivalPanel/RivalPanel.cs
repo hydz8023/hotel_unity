@@ -137,9 +137,12 @@ public class RivalPanel : UIPanelBase
             string lead = gap > 0 ? $"高你 {gap} 点，多抢" : gap < 0 ? $"低你 {-gap} 点，少抢" : "与你持平";
 
             nameTexts[i].text = $"{r.Name}　声誉 {rep}（{lead}）";
+            string moodNote = r.Mood == InnRivalMood.Desperate
+                ? $"拼命（夜袭 {r.EffectiveCounterChance * 100f:0}%）"
+                : r.MoodName;
             statTexts[i].text =
-                $"今日分走 {taken} 位　·　每天声誉 +{r.DailyGrowth:0.#}\n" +
-                $"基准份额 {r.StealBase * 100f:0.#}%　·　每点声誉差 {r.StealPerPoint * 100f:0.#}%";
+                $"今日分走 {taken} 位　·　每天声誉 +{r.DailyGrowth:0.#}　·　{moodNote}\n" +
+                $"基准份额 {r.EffectiveStealBase * 100f:0.#}%　·　每点声誉差 {r.StealPerPoint * 100f:0.#}%";
 
             // 性格解读只讲数值后果，不编剧情：玩家要能据此决定「要不要顶声誉」
             personaTexts[i].text = i == 0

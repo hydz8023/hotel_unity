@@ -115,6 +115,27 @@ public static class InnRivalsSelfTest
         InnRival maxR = new InnRival("x", 100f, 0f, 1f, 1f);
         CheckNear("份额上限钳 40%", maxR.StealRate(0f), InnRival.MaxStealRate);
 
+        // ── 8. 对手阶段（v1.1 方向三）：守成 / 扩张(≥80) / 拼命(≤25) / 关门(≤10) ──
+        Check("50 守成", new InnRival("测", 50f, 1f, 0.06f, 0.004f, 1f, 0.35f).Mood, InnRivalMood.Normal);
+        Check("80 扩张", new InnRival("测", 80f, 1f, 0.06f, 0.004f, 1f, 0.35f).Mood, InnRivalMood.Expanding);
+        Check("79.9 守成", new InnRival("测", 79.9f, 1f, 0.06f, 0.004f, 1f, 0.35f).Mood, InnRivalMood.Normal);
+        InnRival expandR = new InnRival("测", 80f, 1f, 0.06f, 0.004f, 1f, 0.35f);
+        CheckNear("扩张份额 +2%", expandR.StealRate(80f), 0.08f);
+        CheckNear("扩张夜袭不变", expandR.EffectiveCounterChance, 0.35f);
+        Check("25 拼命", new InnRival("测", 25f, 1f, 0.06f, 0.004f, 1f, 0.35f).Mood, InnRivalMood.Desperate);
+        Check("26 守成", new InnRival("测", 26f, 1f, 0.06f, 0.004f, 1f, 0.35f).Mood, InnRivalMood.Normal);
+        InnRival despeR = new InnRival("测", 25f, 1f, 0.06f, 0.004f, 1f, 0.35f);
+        CheckNear("拼命份额 +4%", despeR.StealRate(25f), 0.10f);
+        CheckNear("拼命夜袭 ×2", despeR.EffectiveCounterChance, 0.70f);
+        InnRival capR = new InnRival("测", 20f, 1f, 0.06f, 0.004f, 1f, 0.7f);
+        CheckNear("夜袭封顶 100%", capR.EffectiveCounterChance, 1f);
+        InnRival deadR = new InnRival("测", 10f, 1f, 0.06f, 0.004f, 1f, 0.35f);
+        Check("关门不是拼命", deadR.Mood, InnRivalMood.Normal);
+        CheckNear("关门夜袭 0", deadR.EffectiveCounterChance, 0f);
+        Check("阶段名 守成", expandR.MoodName, "扩张");
+        Check("阶段名 拼命", despeR.MoodName, "拼命");
+        Check("阶段名 关门", deadR.MoodName, "已关门");
+
         if (failures.Count > 0)
         {
             Debug.LogError($"[自检 对手客栈] {passed} 通过，{failures.Count} 失败：\n" + string.Join("\n", failures));

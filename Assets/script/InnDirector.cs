@@ -745,7 +745,7 @@ public class InnDirector : MonoBehaviour
                 }
 
                 float roll = UnityEngine.Random.value;
-                if (roll < InnCounterRaid.ChanceFor(rivals.All[i].CounterChance))
+                if (roll < InnCounterRaid.ChanceFor(rivals.All[i].EffectiveCounterChance))
                 {
                     pendingRaidIndex = i;
                     pendingRaidRoll = roll;
@@ -808,9 +808,9 @@ public class InnDirector : MonoBehaviour
             return $"{rival.Name}｜已关门（声誉见底，不再分客、夜里也不来）";
         }
         string grudge = rival.Grudge > 1f ? $"记仇 ×{rival.Grudge:0.0}" : "寻常脾气";
-        string raid = rival.CounterChance > 0f
-            ? $"夜里 {InnCounterRaid.PercentText(rival.CounterChance)} 摸店" : "不来夜里";
-        return $"{rival.Name}｜声誉 {Mathf.RoundToInt(rival.Reputation)}｜{grudge}｜{raid}";
+        string raid = rival.EffectiveCounterChance > 0f
+            ? $"夜里 {InnCounterRaid.PercentText(rival.EffectiveCounterChance)} 摸店" : "不来夜里";
+        return $"{rival.Name}｜声誉 {Mathf.RoundToInt(rival.Reputation)}｜{grudge}｜{raid}｜{rival.MoodName}";
     }
 
     /// <summary>面板切目标：只改选择，不扣点、不算判定。</summary>
@@ -1060,7 +1060,7 @@ public class InnDirector : MonoBehaviour
             return;   // 夜里被打到关门的对手，来不及出手
         }
         InnCounterRaidResult result = InnCounterRaid.Resolve(
-            pendingRaidIndex, attacker.CounterChance, raidGuardedTonight,
+            pendingRaidIndex, attacker.EffectiveCounterChance, raidGuardedTonight,
             pendingRaidRoll, pendingRaidRepRoll);
 
         if (result.outcome == InnRaidOutcome.None)
@@ -2776,7 +2776,8 @@ public class InnDirector : MonoBehaviour
         for (int i = 0; i < rivals.All.Count; i++)
         {
             InnRival r = rivals.All[i];
-            sb.Append($"　{r.Name} {Mathf.RoundToInt(r.Reputation)}");
+            string mood = r.MoodName == "守成" ? string.Empty : $"（{r.MoodName}）";
+            sb.Append($"　{r.Name} {Mathf.RoundToInt(r.Reputation)}{mood}");
         }
 
         sb.Append(stolenToday > 0

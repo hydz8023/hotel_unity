@@ -9,6 +9,19 @@ using System;
 /// **不对整位取整**：小数部分进 carry 池逐日累积 —— 否则 6% 的份额落在 6–8 人的客流里
 /// 永远被四舍五入成 0，玩家看不到任何压力，这条机制等于不存在。
 /// </summary>
+/// <summary>对手的处境阶段（v1.1 方向三），由当前声誉唯一决定，不落盘。</summary>
+public enum InnRivalMood
+{
+    /// <summary>守成：按原始数值经营（25 &lt; 声誉 &lt; 80，或已关门）。</summary>
+    Normal = 0,
+
+    /// <summary>扩张：声誉 ≥ 80，基准份额 +2%（老店变强后更挤占本镇客流）。</summary>
+    Expanding = 1,
+
+    /// <summary>拼命：声誉 ≤ 25（尚未关门），基准份额 +4%、夜里摸店概率 ×2（逼急了反扑）。</summary>
+    Desperate = 2
+}
+
 public class InnRival
 {
     public const float MinStealRate = 0.02f;
@@ -20,6 +33,16 @@ public class InnRival
     /// 只有玩家再把它压更低，不会自己复活。
     /// </summary>
     public const float RetireReputation = 10f;
+
+    /// <summary>扩张线（v1.1 方向三）：声誉 ≥ 此值进入「扩张」，份额基准 +<see cref="ExpandStealBaseBonus"/>。</summary>
+    public const float ExpandAt = 80f;
+
+    /// <summary>拼命线：声誉 ≤ 此值（且没关门）进入「拼命」，份额基准 +<see cref="DesperateStealBaseBonus"/>、夜袭 ×<see cref="DesperateCounterChanceMultiplier"/>。</summary>
+    public const float DesperateAt = 25f;
+
+    public const float ExpandStealBaseBonus = 0.02f;
+    public const float DesperateStealBaseBonus = 0.04f;
+    public const float DesperateCounterChanceMultiplier = 2f;
 
     private float carry;   // 未凑成整位的分流累计
 
@@ -66,10 +89,10 @@ public class InnRival
     /// <summary>尚未凑成整位的分流累计（0–1），跨天保留。</summary>
     public float Carry => carry;
 
-    /// <summary>今日被对街分走的比例：声誉越差分得越多。</summary>
+    /// <summary>今日被对街分走的比例：声誉越差分得越多；基准按阶段加成（v1.1 方向三）。</summary>
     public float StealRate(float playerReputation)
     {
-        float rate = StealBase + (Reputation - playerReputation) * StealPerPoint;
+        float rate = EffectiveStealBase + (Reputation - playerReputation) * StealPerPoint;
         return Clamp(rate, MinStealRate, MaxStealRate);
     }
 
@@ -137,6 +160,77 @@ public class InnRival
 
     /// <summary>是否已被打垮关门（声誉 ≤ <see cref="RetireReputation"/>）。</summary>
     public bool IsRetired => Reputation <= RetireReputation;
+
+    /// <summary>当前处境。关门后不再参与任何阶段（按 Normal 处理，夜里也不出手）。</summary>
+    public InnRivalMood Mood
+    {
+        get
+        {
+            if (IsRetired)
+            {
+                return InnRivalMood.Normal;
+            }
+            if (Reputation >= ExpandAt)
+            {
+                return InnRivalMood.Expanding;
+            }
+            if (Reputation <= DesperateAt)
+            {
+                return InnRivalMood.Desperate;
+            }
+            return InnRivalMood.Normal;
+        }
+    }
+
+    /// <summary>面板/日结用的阶段名：守成 / 扩张 / 拼命 / 已关门。</summary>
+    public string MoodName
+    {
+        get
+        {
+            if (IsRetired)
+            {
+                return "已关门";
+            }
+            switch (Mood)
+            {
+                case InnRivalMood.Expanding: return "扩张";
+                case InnRivalMood.Desperate: return "拼命";
+                default: return "守成";
+            }
+        }
+    }
+
+    /// <summary>计份额时用的基准：原始 StealBase + 阶段加成（扩张 +2%、拼命 +4%）。</summary>
+    public float EffectiveStealBase
+    {
+        get
+        {
+            switch (Mood)
+            {
+                case InnRivalMood.Expanding: return Clamp01(StealBase + ExpandStealBaseBonus);
+                case InnRivalMood.Desperate: return Clamp01(StealBase + DesperateStealBaseBonus);
+                default: return StealBase;
+            }
+        }
+    }
+
+    /// <summary>掷夜袭时用的概率：拼命 ×2、封顶 100%；已关门为 0。</summary>
+    public float EffectiveCounterChance
+    {
+        get
+        {
+            if (IsRetired)
+            {
+                return 0f;
+            }
+            float chance = CounterChance;
+            if (Mood == InnRivalMood.Desperate)
+            {
+                chance *= DesperateCounterChanceMultiplier;
+            }
+            return Clamp01(chance);
+        }
+    }
 
     /// <summary>日结/提示里的一句话，如「对街悦来客栈分走 1 位（声誉 56 vs 71）」。</summary>
     public string DescribeSteal(int stolen, int townFlow, float playerReputation)

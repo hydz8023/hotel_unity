@@ -109,7 +109,12 @@ def take_rival_guests(rivals, town_flow, reputation):
     room = max(0, town_flow - 1)
     taken_total = 0
     for rv in rivals:
-        steal_rate = rv[3] + (rv[1] - reputation) * rv[4]
+        # v1.1 方向三：对手阶段 —— 扩张(≥80) 基准 +0.02、拼命(≤25) 基准 +0.04；关门(≤10) 不再分客
+        if rv[1] <= 10.0:
+            rv[5] = 0.0
+            continue
+        mood_bonus = 0.04 if rv[1] <= 25.0 else (0.02 if rv[1] >= 80.0 else 0.0)
+        steal_rate = min(1.0, rv[3] + mood_bonus) + (rv[1] - reputation) * rv[4]
         steal_rate = min(STEAL_RATE_MAX, max(STEAL_RATE_MIN, steal_rate))
         want = town_flow * steal_rate + rv[5]
         quota = max(0, room - taken_total)
@@ -2572,13 +2577,18 @@ def simulate_competition_section(trials=500, days=10):
     print("| :-- | --: | --: | :-- |")
     p = 0.35
     at_least_once = 1.0 - (1.0 - p) ** days
-    print(f"| 不守夜 | {p:.0%} | {at_least_once:.1%} | 必出 1 条（night_theft） |")
+    print(f"| 不守夜（守成，40 声誉） | {p:.0%} | {at_least_once:.1%} | 必出 1 条（night_theft） |")
+    p2 = min(1.0, p * 2.0)
+    at_least_once2 = 1.0 - (1.0 - p2) ** days
+    print(f"| 不守夜（拼命，≤25 声誉；夜袭 ×2） | {p2:.0%} | {at_least_once2:.1%} | 必出 1 条（night_theft） |")
     print(f"| 守夜（花 1 点） | 0% | 0% | 不出（没被偷就不惊动） |")
     print()
     print("  守夜的价值不是「提高成功率」，而是把另一条路完全关掉：花掉唯一一点，"
           "换今夜绝不被抄。两点玩家（说书在岗或中级）才能「造谣/偷菜 + 守夜」兼得。")
     print("  被偷只扣声誉 2-3 + 对手声誉 +1，不罚银两；次日预警走 RumorBook.MarkUnread，"
           "不会再静默扣。")
+    print("  对手阶段（v1.1 方向三）：声誉 ≥80「扩张」基准份额 +2%；≤25「拼命」基准 +4%、夜袭 ×2；"
+          "≤10「关门」不再分客也不来夜里。")
     print()
 
 
