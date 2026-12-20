@@ -38,7 +38,7 @@
 
 **经营链路**：`InnDirector`（场景 `InnDirector` 对象）等 HUD 打开后开局 → `StartDay` 摇出**本镇客流**（`InnConfig.guestsPerDayMin/Max` + 扩建加成），`InnRival.TakeGuests` 按**声誉差**分走一部分（至少留 1 位，小数进 carry 池跨天累积）→ 剩下的才错峰生成 `Guest`（胶囊小人走到门口）→ 每 0.4s 调 `InnDirector.TryServeGuest()` —— **判分房 + 抢房间 + 结算**一步完成（一间房每天只接一位客人，`InnRoomLedger` 记账）→ 两项都过才 `PlayerWallet.Add(收入)` + 满意度与声誉上涨，床位满则继续等；耐心耗尽按 `GuestData.failBehavior` 扣钱/差评/闹事并扣声誉 → 当日客人跑完，先让 `InnQuestBoard.ProcessDaySettled(盈利, 声誉)` 推进委托，再弹 `DailyReportPanel`（底部带对街形势与委托进度），关掉报表进次日。HUD 每 0.05s 从 `InnDirector.GetHudState()` 拉状态（日/银两/满意度/客人需求/耐心条/事件提示/床位/声誉）。
 
-**对街与声誉**：`InnRival`（纯 C#）只争白日客流，份额 = `clamp(6% + (对街声誉 − 玩家声誉) × 0.4%, 2%, 40%)`；**不按整位取整**，小数进 carry 池 —— 否则 6% 落在 6–8 人的客流里永远被舍成 0。`InnReputation`（纯 C#）是**长期账**（初始 50，接待 +1.5 / 差评 −3 / 闹事 −5），与「满意度」不是同一个数：满意度跟当日服务走、只显示，声誉决定客流份额。
+**对街与声誉**：`InnRival`（纯 C#）只争白日客流，份额 = `clamp(6% + (对街声誉 − 玩家声誉) × 0.4%, 2%, 40%)`；**不按整位取整**，小数进 carry 池 —— 否则 6% 落在 6–8 人的客流里永远被舍成 0。`InnReputation`（纯 C#）是**长期账**（初始 50，接待 +1.5 / 差评 −3 / 闹事 −5），与「满意度」不是同一个数：满意度是**当日服务分**（`StartDay` 每天回 60），日结按当日值兑现 —— ≥ `satisfactionHighLine`（80）每位入住赏 `satisfactionTip`（1 两）且日结声誉 +`satisfactionHighRepBonus`（2），≤ `satisfactionLowLine`（40）日结声誉 −`satisfactionLowRepPenalty`（2），中间段不奖不罚；判定只在 `InnSatisfactionRules` 一处，数值全在 `InnConfig`（v1.1 方向一，见 [v1.1-satisfaction.md](doc/v1.1-satisfaction.md)）。声誉决定客流份额。
 
 **委托**：`InnQuestCatalog` 5 条（接待总数 / 指定客型 / 单日盈利 / 声誉），`InnQuestLog` 只推进度、`InnQuestBoard` 只发奖（银两走 `PlayerWallet`、声誉走 `InnDirector.AddReputation`、家具进待领队列按 `G` 免费落位）。`QuestPanel` 按 `L` 打开，正文由 `BuildPanelText` 整块生成。
 
@@ -253,7 +253,7 @@
 | 需求气泡 | **已实现**：`GuestBubble` 给每位等待中的客人头顶挂一块 World Space Canvas（名字·势力 / 缺什么），绿=可入住、红=缺家具、橙=**床位已满**（和「缺家具」必须分开色，否则玩家会以为还得再买屏风）。排队时按 3 个高度槽错开；气泡只读 `DescribeMissing` 的输出，不新增判定真源 |
 | 风闻簿（v0.3 第 6 周） | **已实现**：`RumorCatalog` 10 条指南文案（每条只讲一条已实现规则）+ `RumorBook` 已读状态（`PlayerPrefs`，跨局保留）+ `RumorBookPanel`（单条翻阅、打开即算读过、首尾置灰）。**先按 Popup 落地**，未等 UI 第二阶段 Normal 层（理由见 [ui-system.md](doc/ui-system.md) 新增 panelId 表下方） |
 | 对街对手（v0.3 第 7 周） | **已实现**：`InnRival` 只争白日客流，份额按声誉差算并带 carry 小数池；**客流口径改成「本镇 6–8 → 玩家到手 6–7」**，难度与改动前持平，多出来的是可解释性（日结/toast 直说分走几位） |
-| 玩家声誉 | **已实现**：`InnReputation` 初始 50、接待 +1.5 / 差评 −3 / 闹事 −5；HUD 的「声誉」与「满意度」是两个数（前者长期决定份额，后者是当日情绪）。床位不够也算差评 —— 先买床同时是保声誉 |
+| 玩家声誉 | **已实现**：`InnReputation` 初始 50、接待 +1.5 / 差评 −3 / 闹事 −5；HUD 的「声誉」与「满意度」是两个数（前者长期决定份额，后者是当日服务分，v1.1 起有产出：高口碑赏钱 + 日结声誉加减）。床位不够也算差评 —— 先买床同时是保声誉 |
 | 基础委托（v0.3 第 7 周） | **已实现**：`InnQuestCatalog` 5 条（合计 140 两 + 3 件家具 + 声誉 3）；`InnQuestLog` 推进度、`InnQuestBoard` 发奖、`QuestPanel`（`L`）展示；家具奖励按 `G` 免费落位，`Esc` 取消会存回队列 |
 | 门口小乞丐 | **已实现**：场景 `RumorBeggar` 对象，`Start` 时按入口格外偏一格半就位；身体/BoxCollider/头顶气泡运行时自建，气泡按未读数招呼（「新到 N 条闲话」这类，橙色=还有未读）。点击走自己的 `Physics.Raycast`（先过 `GameInputGate` 与 `IsPointerOverGameObject`），命中自己才开簿，不抢 `FurniturePlacer` 的点击 |
 | 声音与台词（v0.3 第 8 周） | **已实现**：`InnSfxSynth` 现算 5 个音效（铜钱/门轴/扫兴/铃声/更鼓）+ 16 秒五声循环 BGM，`InnAudio` 自举播放并订阅经营事件，`M` 静音存 `PlayerPrefs`；**`Assets` 里没有任何音频文件**。台词拆成「客型 × 是否没床」的池子（每型 4 句抱怨），客人站定先招呼 1.4s 再谈需求。文档与更新说明见 [release_v0.3.md](doc/release_v0.3.md) |

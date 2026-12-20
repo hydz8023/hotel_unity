@@ -397,6 +397,12 @@ def load_config():
         "daofaCost2": int(raw.get("daofaCost2", 35)),
         "qinggongCost1": int(raw.get("qinggongCost1", 20)),
         "qinggongCost2": int(raw.get("qinggongCost2", 45)),
+        # v1.1：满意度口碑（InnSatisfactionRules，阈值/金额来自 InnConfig）
+        "satisfactionHighLine": float(raw.get("satisfactionHighLine", 80)),
+        "satisfactionLowLine": float(raw.get("satisfactionLowLine", 40)),
+        "satisfactionTip": int(raw.get("satisfactionTip", 1)),
+        "satisfactionHighRepBonus": int(raw.get("satisfactionHighRepBonus", 2)),
+        "satisfactionLowRepPenalty": int(raw.get("satisfactionLowRepPenalty", 2)),
     }
 
 
@@ -840,6 +846,7 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
     occupied = set()
     served = lost = income = 0
     room_income = meal_income = tag_premium = tips = 0
+    glad_tips = 0
     tag_matched = tag_missed = out_of_stock = kitchen_busy = 0
     kitchen_peak = 0      # 当天厨房同时压着几单（判断「上限 3 单」到底有没有被摸到）
     guard_curbed = 0      # 当天护院压下几起闹事（日结那行「护院压住 N 起」）
@@ -952,6 +959,12 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
             arrive = keeper.serve(check_at)
             if arrive is not None and arrive - check_at <= keeper.grace:
                 tip = cfg["waiterTip"]
+            # v1.1：当日口碑好时每位入住多一份赏钱（InnSatisfactionRules.TipBonus；
+            # 与代码同序：用加本次 +3 满意度之前的当日值判定）
+            if satisfaction >= cfg["satisfactionHighLine"]:
+                glad = max(0, cfg["satisfactionTip"])
+                tip += glad
+                glad_tips += glad
             tips += tip
             income += tip
 
@@ -1021,6 +1034,15 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         dish_counts[order["id"]] = dish_counts.get(order["id"], 0) - 1
         satisfaction = max(0.0, satisfaction - cfg["kitchenLatePenalty"])
 
+    # v1.1：日结把当日满意度折成声誉（与代码同序：打烊清算之后、委托结算之前）
+    if satisfaction >= cfg["satisfactionHighLine"]:
+        sat_rep = max(0, cfg["satisfactionHighRepBonus"])
+    elif satisfaction <= cfg["satisfactionLowLine"]:
+        sat_rep = -max(0, cfg["satisfactionLowRepPenalty"])
+    else:
+        sat_rep = 0
+    rep_delta += sat_rep
+
     return {
         "day": day,
         "guests": target,
@@ -1034,6 +1056,8 @@ def simulate_day(day, layout, rooms, silver, satisfaction, cfg, guests, rng, gue
         "tagMissed": tag_missed,
         "outOfStock": out_of_stock,
         "tips": tips,
+        "gladTips": glad_tips,
+        "satRepDelta": sat_rep,
         "kitchenBusy": kitchen_busy,
         "kitchenPeak": kitchen_peak,
         "kitchenFlushed": kitchen_flushed,
@@ -1163,7 +1187,7 @@ def simulate_round(name, days, plan, cfg, guests, furniture, trials, seed=202612
                                forecast_fee_bonus=forecast_room_fee_bonus(day),
                                patience_mul=1.0)
             silver = row["silverEnd"]
-            satisfaction = row["satisfaction"]
+            satisfaction = INITIAL_SATISFACTION   # v1.1：满意度是当日服务分，每天回基准
             reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
@@ -1325,7 +1349,7 @@ def simulate_fixed(name, days, layout, rooms, cfg, guests, trials, steward=False
                                forecast_fee_bonus=forecast_room_fee_bonus(day),
                                patience_mul=tier["patience"])
             silver = row["silverEnd"]
-            satisfaction = row["satisfaction"]
+            satisfaction = INITIAL_SATISFACTION   # v1.1：满意度是当日服务分，每天回基准
             reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
@@ -1480,7 +1504,7 @@ def simulate_faction_round(label, mode, days, layout, rooms, cfg, guests, trials
                                forecast_fee_bonus=forecast_room_fee_bonus(day),
                                patience_mul=1.0)
             silver = row["silverEnd"]
-            satisfaction = row["satisfaction"]
+            satisfaction = INITIAL_SATISFACTION   # v1.1：满意度是当日服务分，每天回基准
             reputation = apply_rep_delta(reputation, row["repDelta"])
             for rv in rivals:
                 rv[1] = min(100.0, rv[1] + rv[2])
@@ -2319,6 +2343,9 @@ def main():
           f'与「好好接客能把份额抢回来」形成对照。')
     print(f'  声誉结算：接待 +{REP_GAIN_PER_SERVE:g}（越接近上限 {REP_MAX:.0f} 越慢）/ 差评 -{REP_LOSS_BAD_REVIEW:g} / 闹事 -{REP_LOSS_TROUBLE:g}；'
           f'床位不够也算差评（客人到店却接不下），所以「先买床」同时也是「保声誉」。')
+    print(f'  满意度口碑（v1.1）：满意度是当日服务分，每天回 {INITIAL_SATISFACTION:.0f}；'
+          f'≥{cfg["satisfactionHighLine"]:.0f} 每位入住赏 {cfg["satisfactionTip"]} 两、日结声誉 +{cfg["satisfactionHighRepBonus"]}，'
+          f'≤{cfg["satisfactionLowLine"]:.0f} 日结声誉 -{cfg["satisfactionLowRepPenalty"]}。')
 
     # 菜谱：边际收益曲线
     menu_net = {label: r["days"][2]["mealIncome"][0] - r["days"][2]["ingExpense"][0]

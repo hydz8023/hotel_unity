@@ -89,6 +89,9 @@ public struct InnDayReport
     public int loanPrincipal;        // 当天结束时的欠款本金
     public int loanInterest;         // 当天扣掉的日息（滚进本金的记 0，另看 loanRolled）
     public int loanRolled;           // 当天付不出、滚进本金的利息
+
+    // ── v1.1：满意度口碑（不进 CSV）──
+    public int satisfactionRepDelta; // 当天日结按满意度加/扣的声誉（0 = 中间段）
 }
 
 /// <summary>
@@ -140,6 +143,7 @@ public class InnDirector : MonoBehaviour
     private int dishesSoldToday;
     private int outOfStockToday;
     private int kitchenFlushedToday;
+    private int satisfactionRepToday;     // v1.1：当日日结按满意度加/扣的声誉（StartDay 清零）
     private int kitchenLateLostToday;    // 打烊没赶上、菜钱没收的单数
     private int kitchenLateRefundToday;  // 这些单少收了多少钱
     private int roomTagMatchedToday;
@@ -2101,6 +2105,9 @@ public class InnDirector : MonoBehaviour
     private void StartDay()
     {
         InnAudio.SetZone(InnBgmZone.Hall);   // 兜底：异常退出夜间也不能把夜曲带到白天
+        // v1.1：满意度是「当日的服务口碑」，每天开盘回基准 —— 否则它会变成第二条单调冲顶的声誉
+        satisfaction = initialSatisfaction;
+        satisfactionRepToday = 0;
         dayIncome = 0;
         dayExpense = 0;
         skillCostToday = 0;
@@ -2547,6 +2554,21 @@ public class InnDirector : MonoBehaviour
         // 付不出就滚进本金（复利）—— 后者必须写进日结，否则玩家会发现欠款莫名变多。
         AccrueLoanInterest();
 
+        // v1.1：满意度是当日服务口碑。打烊把当天的高/低口碑折成声誉 ——
+        // 「口碑好」加、「口碑差」扣、中间段不动。必须排在委托结算之前，
+        // 否则委托看到的声誉还是口碑结算前的旧值。口径只在 InnSatisfactionRules 一处。
+        if (config != null)
+        {
+            int repDelta = InnSatisfactionRules.ReputationDelta(
+                satisfaction, config.satisfactionHighLine, config.satisfactionLowLine,
+                config.satisfactionHighRepBonus, config.satisfactionLowRepPenalty);
+            if (repDelta != 0)
+            {
+                reputation.Add(repDelta);
+                satisfactionRepToday = repDelta;
+            }
+        }
+
         // 单日净利的最好成绩记在这里：成就「日进斗金」与主线「日进百两」都要它，
         // 而 dayIncome/dayExpense 会在次日开盘时清零，所以必须先落一份。
         int netToday = dayIncome - dayExpense;
@@ -2566,8 +2588,8 @@ public class InnDirector : MonoBehaviour
         InnDayReport report = BuildDayReport();
         Debug.Log(
             $"[InnDirector] 第 {day} 日结：到店 {report.guests}，入住 {report.served}，流失 {report.lost}，" +
-            $"收入 {dayIncome}，支出 {dayExpense}，满意度 {satisfaction:F1}，声誉 {reputation.Rounded}，" +
-            $"布局 {report.layoutSignature}");
+            $"收入 {dayIncome}，支出 {dayExpense}，满意度 {satisfaction:F1}（口碑 {satisfactionRepToday:+0;-0;0}），" +
+            $"声誉 {reputation.Rounded}，布局 {report.layoutSignature}");
 
         // 先埋点再弹面板：即使玩家中途退出，这一天的数据也已经落盘
         OnDaySettled?.Invoke(report);
@@ -2661,6 +2683,12 @@ public class InnDirector : MonoBehaviour
 
         StringBuilder sb = new StringBuilder();
         sb.Append($"对街 {rivals.Count} 家：玩家声誉 {reputation.Rounded}");
+        if (satisfactionRepToday != 0)
+        {
+            sb.Append(satisfactionRepToday > 0
+                ? $"（今日口碑好 +{satisfactionRepToday}）"
+                : $"（今日口碑差 {satisfactionRepToday}）");
+        }
         for (int i = 0; i < rivals.All.Count; i++)
         {
             InnRival r = rivals.All[i];
@@ -2903,7 +2931,8 @@ public class InnDirector : MonoBehaviour
             outOfStock = outOfStockToday,
             menuCount = menu.ServedCount,
             kitchenFlushed = kitchenFlushedToday,
-            kitchenLateLost = kitchenLateLostToday
+            kitchenLateLost = kitchenLateLostToday,
+            satisfactionRepDelta = satisfactionRepToday
         };
     }
 
@@ -3380,10 +3409,18 @@ public class InnDirector : MonoBehaviour
         // 定位是"雇人有回报"的可见信号，不是主要收入来源
         int tip = source != InnServeSource.Self && config != null ? Mathf.Max(0, config.waiterTip) : 0;
 
-        income = baseIncome + tip;
+        // v1.1：当日口碑好时每位入住多一份赏钱（口径在 InnSatisfactionRules，阈值/金额从配置读）。
+        // 用此刻的当日满意度判定：越接近打烊、当天服务越顺，赏钱越容易给出来
+        int gladTip = config != null
+            ? InnSatisfactionRules.TipBonus(satisfaction, config.satisfactionHighLine, config.satisfactionTip)
+            : 0;
+
+        income = baseIncome + tip + gladTip;
 
         // 两段提示都要留下：分房结果 + 点餐结果，不能互相覆盖
-        OnGuestServed(guest, income, source, (roomNote ?? string.Empty) + (mealNote ?? string.Empty));
+        OnGuestServed(guest, income, source,
+            (roomNote ?? string.Empty) + (mealNote ?? string.Empty)
+            + (gladTip > 0 ? $"，口碑赏 +{gladTip}" : string.Empty));
 
         // 通知客人收尾。跑堂是「外部」接的人，客人自己的状态机不知道，
         // 不回调的话它下一帧还会判定成"还在等"，超时兜底时会再收一次钱

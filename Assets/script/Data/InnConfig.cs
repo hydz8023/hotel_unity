@@ -131,6 +131,18 @@ public class InnConfig : ScriptableObject
     [Tooltip("开局是否已经雇了掌柜。关闭后客人先到先住、住不合心意掉满意度，标签房也卖不出溢价。开局的伙计算「店里的老人」，不收雇金，工钱照付")]
     public bool stewardOnDutyAtStart = false;
 
+    [Header("满意度口碑（v1.1：满意度是当日服务分，每天回基准）")]
+    [Tooltip("满意线：当日满意度 ≥ 该值算「口碑好」—— 每位入住多给赏钱，日结再加声誉")]
+    public float satisfactionHighLine = 80f;
+    [Tooltip("不满线：当日满意度 ≤ 该值算「口碑差」—— 日结扣声誉")]
+    public float satisfactionLowLine = 40f;
+    [Tooltip("口碑好时每位入住多给的赏钱（两）。与跑堂小费叠加，钱在接待当刻结")]
+    public int satisfactionTip = 1;
+    [Tooltip("日结「口碑好」额外加的声誉")]
+    public int satisfactionHighRepBonus = 2;
+    [Tooltip("日结「口碑差」额外扣的声誉")]
+    public int satisfactionLowRepPenalty = 2;
+
     [Header("等级与钱庄（第 13 周）")]
     [Tooltip("钱庄日息（0.02 = 每天 2%）。欠款越多利息越重；付不出会滚进本金")]
     public float loanDailyRate = 0.02f;

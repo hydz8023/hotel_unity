@@ -41,6 +41,11 @@ MonoBehaviour:
   roomTagMatchGain: 2
   roomTagMismatchPenalty: 5
   stewardOnDutyAtStart: 0
+  satisfactionHighLine: 80
+  satisfactionLowLine: 40
+  satisfactionTip: 1
+  satisfactionHighRepBonus: 2
+  satisfactionLowRepPenalty: 2
   loanDailyRate: 0.02
   loanStep: 100
   bedCapacityPerDay: 1
