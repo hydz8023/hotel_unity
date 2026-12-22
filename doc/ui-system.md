@@ -36,14 +36,15 @@ GameInputGate             ──►  玩法层查询 AllowsWorldInput
 Assets/script/UI/
 ├── Core/          UILayer, GameInputMode, UIPanelBase, UIPanelHandle
 ├── Data/          UIPanelConfig, UIPanelRegistry, InputModeVariable
-├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel / RumorBookPanel / QuestPanel
+├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / BuildPanel / MainScreenPanel / RumorBookPanel / QuestPanel
 │                  （每个均为 XxxPanelBase + XxxPanel）
 ├── UIManager.cs
 ├── GameInputGate.cs
 └── UIDemoController.cs   # F1 刷新 HUD / F2 日结 / B 商店 / F3 打烊 / F4 来客 / F5 扩建 / F6 倍速 / F7 日志目录 / F8 重开（开发期）
 
-Assets/Prefabs/UI/         HUDPanel / DailyReportPanel / ShopPanel / MainScreenPanel / RumorBookPanel / QuestPanel .prefab
+Assets/Prefabs/UI/         HUDPanel / DailyReportPanel / ShopPanel / BuildPanel / MainScreenPanel / RumorBookPanel / QuestPanel .prefab
 Assets/Editor/UI/          UIPanelCodeGenerator.cs（生成器）
+Tools/gen_build_ui_prefabs.py  生成 BuildPanel.prefab 并往 HUDPanel.prefab 追加 btn_build（不依赖 Unity）
 ```
 
 > `UIPanelRuntimeFactory`、`HUDData`、`DailyReportData` 已移除，不再运行时构造 UI。
@@ -113,6 +114,7 @@ sequenceDiagram
 - `HUDPanel` 在 `OnShow` 订阅 `PlayerWallet.OnSilverChanged`、`OnClose` 退订，扣款/收入后银两数字实时刷新，不依赖重新 `Refresh`。
 - `HUDPanel` 另在 `Update` 里每 0.05s 调 `InnDirector.GetHudState()` 铺「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」；没有 `InnDirector` 时退化为旧的参数刷新（`Refresh<HUDPanel>(silver, satisfaction)` 仍兼容）。UI 只读状态，不回写玩法。
 - `HUDPanel` 同一节拍刷新「客栈 W×H」文本与「扩建 N 两」按钮（满级置灰），数据来自 `InnExpansion.Instance`。点击按钮只调 `InnExpansion.TryExpand()`，**面板本身不碰网格占用、不改存档**。
+- **建造面板（`BuildPanel`，Popup）**：HUD 第二行的「建造」按钮（`btn_build` → `HUDPanel.buildButton`）→ `UIManager.ShowPanel<BuildPanel>()`。面板是预制体实现、两级选择：第 1 级 `tra_typeStep` 列建筑类型（`InnBuildRules.CollectCategories` 按 `FurnitureCategory` 枚举顺序、只列库里有货的分类，`tra_typeGrid` 三列）；点类型切到第 2 级 `tra_itemStep` 列出该类型的具体建筑（`InnBuildRules.CollectItems`），`btn_back` 返回类型页。两级的行都是克隆预制体里的模板节点（`btn_type` / `btn_item`，inactive），代码只填文案、绑点击、切步骤。未解锁行压暗并写 `InnFurnitureInfo.LockText`。点选建筑时只走 `InnBuildRules.Check`（等级 → 预制体 → 银两，与商店同一口径），通过后 `RequestClose()` + `PlacementPreview.StartPlacement`，落位成功才扣银两；面板不碰网格占用也不写存档。`database` / `placementPreview` 留空时回退 `UIManager.furnitureDatabase` / 场景查找。
 - **提示条优先级**：`UIToast`（静态事件，`Show` / `ShowWarning`）> `InnDirector` 的导演提示。两者共用一个 `ToastText`，外部提示到期后自动回落到导演提示，全部无内容时淡出。购买失败/扩建失败/读档失败都走 `UIToast.ShowWarning`（橙红），成功走 `Show`。
 - 面板实例化后由 `UIFontFallback.Apply` 统一补中文：Unity 内置 Arial（LiberationSans）无中文字形，缺字形时优先加载内置 `Resources/Fonts/NotoSansCJKsc-Regular`（Noto Sans CJK SC，OFL 1.1，随包分发、真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。面板预制体本身仍保留 Arial，因此 Scene 视图里中文可能显示为方块，属预期行为，运行即正常。
 - **日结面板的流失明细**：`DailyReportPanel` 除了收支/盈亏/满意度，还显示「今日到店 N · 入住 M · 流失 K」+ 按原因的逐行明细（来自 `InnDayReport.lostBreakdown`，`;` 分隔、面板内换成换行）。参数约定 `ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, lostBreakdown, guests, served, lost)`；只传前四个（旧调试调用）时该行隐藏，不会误显示「无人到店」。
@@ -189,6 +191,7 @@ if (UIManager.Instance.HasOpenPopup()) { ... }
 - [x] Esc：优先关闭顶层 Popup；无 Popup 时再取消拖拽/预览
 - [x] 面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`、`RumorBookPanel`、`QuestPanel`（均由 `Assets/Prefabs/UI/` 下预制体实例化）
 - [x] `ShopPanel`：列出家具 → 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement`（落位成功后由预览扣款）
+- [x] `BuildPanel`（预制体）：HUD「建造」→ 建筑类型 → 具体建筑 → 与商店共用的 `InnBuildRules.Check` → `PlacementPreview.StartPlacement`（规则自检见 `Tools/客栈/自检 家具与撤销` 的 `CheckBuildRules`）
 - [x] `UIDemoController`：F1 刷新 HUD、F2 打开日结、B 打开商店（演示数据）
 
 ### 场景接入

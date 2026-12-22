@@ -19,6 +19,7 @@ public class UIManager : MonoBehaviour
     public GameObject hudPrefab;
     public GameObject dailyReportPrefab;
     public GameObject shopPrefab;
+    public GameObject buildPrefab;
     public GameObject mainScreenPrefab;
     public GameObject rumorBookPrefab;
     public GameObject questPrefab;
@@ -518,6 +519,17 @@ public class UIManager : MonoBehaviour
             config.blockInputBelow = true;
             config.pauseGameplay = true;
             config.prefab = questPrefab;
+            return config;
+        }
+
+        // 建造面板：HUD「建造」按钮 → 类型 → 具体建筑 → PlacementPreview.StartPlacement（预制体实现）
+        if (panelId == ResolvePanelId(typeof(BuildPanel)))
+        {
+            config.layer = UILayer.Popup;
+            config.cacheOnClose = true;
+            config.blockInputBelow = true;
+            config.pauseGameplay = true;
+            config.prefab = buildPrefab;
             return config;
         }
 

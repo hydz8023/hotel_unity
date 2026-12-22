@@ -72,6 +72,22 @@ public static class InnFurnitureInfo
     }
 
     /// <summary>
+    /// 未解锁的家具第二行写什么：告诉玩家去哪一级、那一级还带什么好处。
+    /// 商店与建造面板共用同一段文案。
+    /// </summary>
+    public static string LockText(FurnitureData furniture)
+    {
+        if (furniture == null)
+        {
+            return string.Empty;
+        }
+
+        InnRankInfo info = InnRank.Of(furniture.requiredRank);
+        return $"<color=#E0A870>未解锁：{InnRank.Label(furniture.requiredRank)}起售</color>" +
+               $"（升到这一级：客流 +{info.guestBonus}、房费 +{info.roomFeeBonus}）";
+    }
+
+    /// <summary>
     /// 一句话说清这件家具干什么用的。按「玩法数值 → 标签 → 纯装饰」的顺序拼，
     /// 带数字的放前面，因为那才是玩家比价时真正看的东西。
     /// </summary>

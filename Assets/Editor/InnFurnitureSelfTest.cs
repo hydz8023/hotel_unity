@@ -29,6 +29,7 @@ public static class InnFurnitureSelfTest
         CheckSameLayout();
         CheckFunctionText();
         CheckShopTabs();
+        CheckBuildRules();
         CheckClampToGrid();
         CheckRealFurnitureAssets();
 
@@ -190,6 +191,77 @@ public static class InnFurnitureSelfTest
         }
 
         Check("页签标签都不为空", string.IsNullOrEmpty(InnFurnitureInfo.ShopTabs[3].label), false);
+    }
+
+    // ── 建造面板规则（InnBuildRules） ───────────────────
+
+    private static void CheckBuildRules()
+    {
+        Check("空库没有建筑类型", InnBuildRules.CollectCategories(null).Count, 0);
+        Check("空库按类型取建筑为空", InnBuildRules.CollectItems(null, FurnitureCategory.Bed).Count, 0);
+
+        GameObject probe = new GameObject("build_probe");
+        FurnitureData table = MakeFurniture("t1", FurnitureCategory.TableAndChair, new FurnitureTag[0]);
+        table.price = 20;
+        table.requiredRank = 1;
+        table.prefab = probe;
+        FurnitureData bedLow = MakeFurniture("b1", FurnitureCategory.Bed, new FurnitureTag[0]);
+        bedLow.price = 25;
+        bedLow.requiredRank = 1;
+        bedLow.prefab = probe;
+        FurnitureData bedHigh = MakeFurniture("b2", FurnitureCategory.Bed, new FurnitureTag[0]);
+        bedHigh.price = 90;
+        bedHigh.requiredRank = 2;
+        bedHigh.prefab = probe;
+        FurnitureData counter = MakeFurniture("c1", FurnitureCategory.Counter, new FurnitureTag[0]);
+        counter.price = 260;
+        counter.requiredRank = 4;
+        counter.prefab = probe;
+
+        try
+        {
+            List<FurnitureData> all = new List<FurnitureData> { table, bedLow, null, bedHigh, counter };
+
+            // 类型按枚举顺序（桌椅 → 柜台 → 床铺），只列有货的，计数正确
+            List<InnBuildCategory> categories = InnBuildRules.CollectCategories(all);
+            Check("只列有货的分类数", categories.Count, 3);
+            Check("第一类是桌椅", categories[0].category, FurnitureCategory.TableAndChair);
+            Check("第一类标签取自 InnFurnitureInfo", categories[0].label, "桌椅");
+            Check("第二类是柜台（枚举顺序，不是插入顺序）", categories[1].category, FurnitureCategory.Counter);
+            Check("第三类是床铺", categories[2].category, FurnitureCategory.Bed);
+            Check("床铺计数 2", categories[2].count, 2);
+            Check("空分类不被列出", categories.Exists(c => c.category == FurnitureCategory.Lighting), false);
+
+            // 具体建筑保持数据库顺序
+            List<FurnitureData> beds = InnBuildRules.CollectItems(all, FurnitureCategory.Bed);
+            Check("床铺取到 2 件", beds.Count, 2);
+            Check("床铺按库内顺序", beds[0].furnitureId, "b1");
+            Check("第二件是高价床", beds[1].furnitureId, "b2");
+            Check("不串类", InnBuildRules.CollectItems(all, FurnitureCategory.Stove).Count, 0);
+
+            // 前置校验：null → 等级 → 预制体 → 银两；优先级与商店一致
+            Check("空家具被拒", InnBuildRules.Check(null, 4, 999).block, InnBuildBlock.NoFurniture);
+            Check("等级不够先报等级", InnBuildRules.Check(bedHigh, 1, 999).block, InnBuildBlock.RankLocked);
+            FurnitureData noPrefab = MakeFurniture("np", FurnitureCategory.Bed, new FurnitureTag[0]);
+            noPrefab.price = 10;
+            noPrefab.requiredRank = 1;
+            Check("缺预制体被拒", InnBuildRules.Check(noPrefab, 2, 999).block, InnBuildBlock.MissingPrefab);
+            InnBuildCheck poor = InnBuildRules.Check(counter, 4, 259);
+            Check("银两不足被拒", poor.block, InnBuildBlock.NotEnoughSilver);
+            Check("差 1 两报 1", poor.shortfall, 1);
+            Check("银两不足时 Ok=false", poor.Ok, false);
+            Check("钱刚好够可以开始放置", InnBuildRules.Check(counter, 4, 260).Ok, true);
+            Check("低价建筑不看银两门槛之外的东西", InnBuildRules.Check(bedLow, 1, 25).block, InnBuildBlock.None);
+            Check("没解锁时即使缺预制体也先报等级", InnBuildRules.Check(noPrefab, 0, 999).block, InnBuildBlock.RankLocked);
+        }
+        finally
+        {
+            Object.DestroyImmediate(probe);
+            Object.DestroyImmediate(table);
+            Object.DestroyImmediate(bedLow);
+            Object.DestroyImmediate(bedHigh);
+            Object.DestroyImmediate(counter);
+        }
     }
 
     // ── 旋转夹边 ───────────────────────────────────────

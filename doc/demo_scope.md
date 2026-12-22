@@ -204,7 +204,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 ### 8.5.1 场景外观（2026-12-03）
 
-原来 `StartScene` 只有一块 20×20 的草地平面，看不出是客栈。现在整座建筑**静态烘焙在 `InnEnvironment/Shell` 下**（打开场景就能看见，不用按 Play），几何仍由一张零件表算出：
+原来 `StartScene` 只有一块 20×20 的草地平面，看不出是客栈。现在整座建筑**静态烘焙在环境预制体 `Assets/Prefabs/Environments/InnEnvironment_Default.prefab` 的 `Shell` 下**（打开预制体就能看见，不用按 Play；运行时由 `InnEnvironmentManager` 进入游戏后实例化），几何仍由一张零件表算出：
 
 - `InnShellLayout.cs` 出**纯几何表**（156 件 / 5×5）：木地板、0.36 米石台基、立柱 + 檐枋、背面实墙、单坡青瓦顶（含屋脊、封檐板、瓦当、椽）、堂号匾额「清风客栈」、门口两只红灯笼（带暖光灯）、酒旗、酒坛水缸柴堆、石板路与台阶、一圈白墙灰瓦的院墙。
 - **面向相机的 -X/-Z 两面故意不砌高墙**：相机俯角约 31°，2.3 米墙会遮住身后 3.8 米地面，5×5 的屋子就看不见了。实墙、屋顶、匾额全放在 +X/+Z 背面。
@@ -345,7 +345,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 **新增（Phase 3 已完成）**
 - `Assets/script/InnExpansion.cs`（MonoBehaviour，单例；扩建校验/扣款/扩网格/存档，`CurrentSize` / `NextCost` / `ExpandCount` 供 HUD 读）
-- `Assets/script/InnShellLayout.cs` + `InnShell.cs` + `Assets/Editor/InnShellBaker.cs`（几何表 + 场景烘焙；改布局后跑菜单 **Tools/客栈/烘焙客栈建筑到场景**，或用 `Tools/bake_inn_shell_scene.py`）
+- `Assets/script/InnShellLayout.cs` + `InnShell.cs` + `Assets/Editor/InnShellBaker.cs`（几何表 + 环境预制体烘焙；改布局后跑菜单 **Tools/客栈/烘焙客栈建筑到环境预制体**，或用 `Tools/bake_inn_shell_environment.py`；运行时由 `InnEnvironmentManager` 按 `Resources/InnEnvironmentCatalog` 动态添加）
 - `Assets/script/UI/Core/UIToast.cs`（静态提示通道，`Show` / `ShowWarning`）
 
 **新增（Phase 4 工具）**

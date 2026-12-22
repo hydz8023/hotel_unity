@@ -64,9 +64,10 @@ public static class InnPerfSelfTest
         Check("全 60 帧不超预算", stats.OverBudgetRatio(17f), 0f);
 
         stats.Reset();
-        stats.Sample(0.02f);
+        // 10ms / 50ms / 10ms：只有中间那帧超过 16.67ms，超预算占 1/3
+        stats.Sample(0.01f);
         stats.Sample(0.05f);
-        stats.Sample(0.02f);
+        stats.Sample(0.01f);
         CheckNear("最差帧取 p99", stats.WorstMs, 50f, 0.01f);
         CheckNear("超 16.7ms 占 1/3", stats.OverBudgetRatio(1000f / 60f), 1f / 3f, 0.001f);
 
@@ -124,7 +125,8 @@ public static class InnPerfSelfTest
         GameObject ownerGo = new GameObject("TestGuest");
         GuestBubble bubble = GuestBubble.Create(ownerGo.transform, 1.6f);
 
-        Check("气泡不再自带 Canvas", bubble.GetComponent<Canvas>(), null);
+        // 用 Unity 的 == 判空（UnityEngine.Object 的 null 语义不能用 object.Equals 比）
+        Check("气泡不再自带 Canvas", bubble.GetComponent<Canvas>() == null, true);
         Check("气泡挂在共享 Canvas 下", bubble.transform.parent, GuestBubbleCanvas.Root);
         Check("共享 Canvas 是唯一的", GuestBubbleCanvas.Instance != null, true);
 
@@ -168,7 +170,9 @@ public static class InnPerfSelfTest
         Check("100 是名动一方", InnReputation.Tier(100f), "名动一方");
         Check("80 是小有名气", InnReputation.Tier(80f), "小有名气");
         Check("50 是初露头角", InnReputation.Tier(50f), "初露头角");
-        Check("30 是平平无奇", InnReputation.Tier(30f), "平平无奇");
+        // 第 23 周门槛等比放大：≥48 初露头角、≥32 平平无奇、<32 声名狼藉
+        Check("35 是平平无奇", InnReputation.Tier(35f), "平平无奇");
+        Check("30 是声名狼藉", InnReputation.Tier(30f), "声名狼藉");
 
         Check("敌对线 -20", InnFavor.HostileAt, -20);
         Check("-22 判敌对", InnFavor.TierOf(-22) == FavorTier.Hostile, true);

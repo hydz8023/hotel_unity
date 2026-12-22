@@ -98,16 +98,17 @@ public static class InnProgressSelfTest
         Check("声誉初始 50", rep.Rounded, 50);
 
         rep.OnServed();
-        Check("接一位客人 +1.5", rep.Rounded, 52);
+        // 第 23 周加递减收益：50 分时 1.5 × (1 − 0.7×50/120) = 1.0625
+        Check("接一位客人 +1.06（递减）", rep.Rounded, 51);
 
         rep.OnLost(GuestFailBehavior.BadReview);
-        Check("差评 -3", rep.Rounded, 49);
+        Check("差评 -3", rep.Rounded, 48);
 
         rep.OnLost(GuestFailBehavior.CauseTrouble);
-        Check("闹事 -5", rep.Rounded, 44);
+        Check("闹事 -5", rep.Rounded, 43);
 
         rep.Add(200f);
-        Check("声誉上限 100", rep.Rounded, 100);
+        Check("声誉上限 120", rep.Rounded, 120);
 
         rep.Add(-500f);
         Check("声誉下限 0", rep.Rounded, 0);

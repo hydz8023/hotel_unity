@@ -1,28 +1,28 @@
 using System.Collections.Generic;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 把 <see cref="InnShellLayout"/> 的零件表**烘焙成场景里的静态对象**，
-/// 打开场景就能看见，不用按 Play。
+/// 把 <see cref="InnShellLayout"/> 的零件表**烘焙成环境预制体里的静态对象**
+/// （`Assets/Prefabs/Environments/*.prefab`），打开预制体就能看见，不用按 Play；
+/// 运行时由 <see cref="InnEnvironmentManager"/> 进入游戏后实例化。
 ///
-/// 和 `Tools/bake_inn_shell_scene.py` 是同一件事的两条路：
+/// 和 `Tools/bake_inn_shell_environment.py` 是同一件事的两条路：
 /// 那个脚本不开 Unity 也能跑（CI / 改完布局先看一眼），这个菜单在编辑器里点一下就行。
 /// 两边都读同一张零件表，谁跑都一样。
 ///
-/// 用法：改完 `InnShellLayout.cs` 或 `gridSize` 后点 **Tools/客栈/烘焙客栈建筑到场景**，
-/// 然后 Ctrl+S 保存场景。
+/// 用法：改完 `InnShellLayout.cs` 或 `gridSize` 后点 **Tools/客栈/烘焙客栈建筑到环境预制体**，
+/// 保存预制体即可（`PrefabUtility.SaveAsPrefabAsset` 会直接落盘）。
 /// </summary>
 public static class InnShellBaker
 {
-    private const string HostName = "InnEnvironment";
+    private const string EnvironmentsDir = "Assets/Prefabs/Environments";
     private const string ShellName = "Shell";
     private const int IgnoreRaycastLayer = 2;
     private const string BundledFontPath = "Fonts/NotoSansCJKsc-Regular";
 
-    [MenuItem("Tools/客栈/烘焙客栈建筑到场景", false, 20)]
+    [MenuItem("Tools/客栈/烘焙客栈建筑到环境预制体", false, 20)]
     public static void Bake()
     {
         if (EditorApplication.isPlaying)
@@ -31,114 +31,170 @@ public static class InnShellBaker
             return;
         }
 
-        InnShell shell = FindHost();
-        if (shell == null)
-        {
-            EditorUtility.DisplayDialog("烘焙客栈建筑",
-                $"场景里找不到挂着 InnShell 的 {HostName} 对象。", "好");
-            return;
-        }
-
         GridSystem grid = Object.FindObjectOfType<GridSystem>();
         if (grid == null)
         {
-            EditorUtility.DisplayDialog("烘焙客栈建筑", "场景里找不到 GridSystem。", "好");
+            EditorUtility.DisplayDialog("烘焙客栈建筑", "场景里找不到 GridSystem，请先打开 StartScene。", "好");
+            return;
+        }
+
+        string[] paths = FindEnvironmentPrefabs();
+        if (paths.Length == 0)
+        {
+            EditorUtility.DisplayDialog("烘焙客栈建筑",
+                $"在 {EnvironmentsDir} 下找不到环境预制体。", "好");
             return;
         }
 
         Vector2Int size = grid.gridSize;
         float cell = grid.cellSize;
+        int baked = 0;
+        int failed = 0;
 
-        Undo.RegisterFullObjectHierarchyUndo(shell.gameObject, "烘焙客栈建筑");
-        int removed = DestroyOldShell(shell.transform);
-
-        GameObject root = new GameObject(ShellName);
-        root.layer = IgnoreRaycastLayer;
-        root.transform.SetParent(shell.transform, false);
-        List<ShellPart> parts = InnShellLayout.Build(size.x, size.y, cell);
-        Material[] palette = ReadPalette(shell);
-        Mesh cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
-
-        int cubes = 0;
-        int texts = 0;
-        for (int i = 0; i < parts.Count; i++)
+        for (int i = 0; i < paths.Length; i++)
         {
-            ShellPart part = parts[i];
-            if (part.color == "text" && !string.IsNullOrEmpty(part.text))
+            GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(paths[i]);
+            if (asset == null || asset.GetComponent<InnShell>() == null)
             {
-                BuildText(part, root.transform);
-                texts++;
+                Debug.LogWarning($"[InnShellBaker] 跳过 {paths[i]}：根节点没有挂 InnShell。");
+                failed++;
+                continue;
             }
-            else
+
+            GameObject root = PrefabUtility.LoadPrefabContents(paths[i]);
+            try
             {
-                BuildCube(part, root.transform, cube, palette);
-                cubes++;
+                InnShell shell = root.GetComponent<InnShell>();
+                int removed = DestroyOldShell(shell.transform);
+
+                GameObject shellRoot = new GameObject(ShellName);
+                shellRoot.layer = IgnoreRaycastLayer;
+                shellRoot.transform.SetParent(shell.transform, false);
+                List<ShellPart> parts = InnShellLayout.Build(size.x, size.y, cell);
+                Material[] palette = ReadPalette(shell);
+                Mesh cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+
+                int cubes = 0;
+                int texts = 0;
+                for (int p = 0; p < parts.Count; p++)
+                {
+                    ShellPart part = parts[p];
+                    if (part.color == "text" && !string.IsNullOrEmpty(part.text))
+                    {
+                        BuildText(part, shellRoot.transform);
+                        texts++;
+                    }
+                    else
+                    {
+                        BuildCube(part, shellRoot.transform, cube, palette);
+                        cubes++;
+                    }
+                }
+
+                int lights = AddLanternLights(parts, shellRoot.transform);
+                shell.MarkBaked(size, cell);
+
+                PrefabUtility.SaveAsPrefabAsset(root, paths[i]);
+                baked++;
+                Debug.Log($"[InnShellBaker] 已烘焙 {paths[i]}（{size.x}×{size.y}）：清理旧对象 {removed} 个，" +
+                          $"方块 {cubes}、匾额 {texts}、灯笼灯 {lights}。");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(root);
             }
         }
 
-        Undo.RegisterCreatedObjectUndo(root, "烘焙客栈建筑");
-        int lights = AddLanternLights(parts, root.transform);
-
-        shell.MarkBaked(size, cell);
-        EditorUtility.SetDirty(shell);
-        EditorSceneManager.MarkSceneDirty(shell.gameObject.scene);
-
-        Debug.Log($"[InnShellBaker] 已烘焙 {size.x}×{size.y} 客栈建筑：清理旧对象 {removed} 个，" +
-                  $"方块 {cubes}、匾额 {texts}、灯笼灯 {lights}。记得 Ctrl+S 保存场景。");
+        AssetDatabase.SaveAssets();
+        Debug.Log($"[InnShellBaker] 环境预制体烘焙完成：成功 {baked} 个，跳过 {failed} 个。");
     }
 
     [MenuItem("Tools/客栈/校验客栈烘焙", false, 21)]
     public static void Verify()
     {
-        InnShell shell = FindHost();
-        if (shell == null)
-        {
-            Debug.LogError($"[InnShellBaker] 场景里找不到 {HostName}。");
-            return;
-        }
-
         GridSystem grid = Object.FindObjectOfType<GridSystem>();
-        Transform root = shell.transform.Find(ShellName);
-        if (root == null || grid == null)
+        if (grid == null)
         {
-            Debug.LogError("[InnShellBaker] 还没烘焙过（找不到 Shell 或 GridSystem）。");
+            Debug.LogError("[InnShellBaker] 场景里找不到 GridSystem，请先打开 StartScene。");
             return;
         }
 
-        List<ShellPart> parts = InnShellLayout.Build(grid.gridSize.x, grid.gridSize.y, grid.cellSize);
-        int expectLights = 0;
-        for (int i = 0; i < parts.Count; i++)
+        string[] paths = FindEnvironmentPrefabs();
+        if (paths.Length == 0)
         {
-            if (parts[i].name != null && parts[i].name.StartsWith("lantern_")
-                && parts[i].name.EndsWith("_body"))
+            Debug.LogError($"[InnShellBaker] {EnvironmentsDir} 下没有环境预制体。");
+            return;
+        }
+
+        bool allOk = true;
+        for (int i = 0; i < paths.Length; i++)        {
+            GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(paths[i]);
+            InnShell shell = asset != null ? asset.GetComponent<InnShell>() : null;
+            Transform root = asset != null ? asset.transform.Find(ShellName) : null;
+            if (shell == null || root == null)
             {
-                expectLights++;
+                Debug.LogError($"[InnShellBaker] {paths[i]} 还没烘焙过（找不到 InnShell 或 Shell）。");
+                allOk = false;
+                continue;
+            }
+
+            List<ShellPart> parts = InnShellLayout.Build(grid.gridSize.x, grid.gridSize.y, grid.cellSize);
+            int expectLights = 0;
+            for (int p = 0; p < parts.Count; p++)
+            {
+                if (parts[p].name != null && parts[p].name.StartsWith("lantern_")
+                    && parts[p].name.EndsWith("_body"))
+                {
+                    expectLights++;
+                }
+            }
+
+            int expect = parts.Count + expectLights;
+            int actual = root.childCount;
+            bool sizeOk = shell.BakedSize == grid.gridSize
+                          && Mathf.Approximately(shell.BakedCell, grid.cellSize);
+            bool ok = actual == expect && sizeOk;
+
+            if (ok)
+            {
+                Debug.Log($"[InnShellBaker] 校验通过：{paths[i]}，{actual} 个子对象，烘焙尺寸与 GridSystem 一致。");
+            }
+            else
+            {
+                allOk = false;
+                Debug.LogError($"[InnShellBaker] 校验失败：{paths[i]} 子对象 {actual} 个（应为 {expect}），" +
+                               $"烘焙尺寸 {shell.BakedSize} / {shell.BakedCell}，" +
+                               $"当前 {grid.gridSize} / {grid.cellSize}。点「烘焙客栈建筑到环境预制体」重烘。");
             }
         }
 
-        int expect = parts.Count + expectLights;
-        int actual = root.childCount;
-        bool sizeOk = shell.BakedSize == grid.gridSize
-                      && Mathf.Approximately(shell.BakedCell, grid.cellSize);
-        bool ok = actual == expect && sizeOk;
-
-        if (ok)
+        if (allOk)
         {
-            Debug.Log($"[InnShellBaker] 校验通过：{actual} 个子对象，烘焙尺寸与 GridSystem 一致。");
-        }
-        else
-        {
-            Debug.LogError($"[InnShellBaker] 校验失败：子对象 {actual} 个（应为 {expect}），" +
-                           $"烘焙尺寸 {shell.BakedSize} / {shell.BakedCell}，" +
-                           $"当前 {grid.gridSize} / {grid.cellSize}。点「烘焙客栈建筑到场景」重烘。");
+            Debug.Log($"[InnShellBaker] 校验通过：{paths.Length} 个环境预制体均与 GridSystem 一致。");
         }
     }
 
     // ── 装配 ─────────────────────────────────────────
-    private static InnShell FindHost()
+    private static string[] FindEnvironmentPrefabs()
     {
-        GameObject host = GameObject.Find(HostName);
-        return host != null ? host.GetComponent<InnShell>() : null;
+        if (!AssetDatabase.IsValidFolder(EnvironmentsDir))
+        {
+            return new string[0];
+        }
+
+        string[] guids = AssetDatabase.FindAssets("t:Prefab", new[] { EnvironmentsDir });
+        List<string> paths = new List<string>(guids.Length);
+        for (int i = 0; i < guids.Length; i++)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+            if (!string.IsNullOrEmpty(path) && !paths.Contains(path))
+            {
+                paths.Add(path);
+            }
+        }
+
+        paths.Sort(System.StringComparer.Ordinal);
+        return paths.ToArray();
     }
 
     private static int DestroyOldShell(Transform host)
@@ -150,7 +206,7 @@ public static class InnShellBaker
         }
 
         int count = CountAll(old);
-        Undo.DestroyObjectImmediate(old.gameObject);
+        Object.DestroyImmediate(old.gameObject);
         return count;
     }
 

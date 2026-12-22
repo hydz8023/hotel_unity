@@ -54,7 +54,7 @@ public static class InnRecipeLabSelfTest
         RecipeCatalog.SetDynamicBook(book);
         Check("静态表仍 10 道", RecipeCatalog.Count, 10);
         Check("ById 查到招牌", RecipeCatalog.ById(InnSignatureRecipes.SignatureId) != null, true);
-        RecipeCatalog.SetDynamicBook(null);
+        // 动态簿保留到第 4 节之后：排行评分要能查到招牌菜，跑完再摘掉
 
         // ── 3. 火候：4 道升 1 级，上限 3 级，只改速度不碰银两 ──
         InnRecipeMastery mastery = new InnRecipeMastery();
@@ -83,6 +83,7 @@ public static class InnRecipeLabSelfTest
         Check("空菜单无加成", InnDishRanking.FlowBonus(new string[0], null), 0);
         Check("加成封顶 2", InnDishRanking.MaxFlowBonus, 2);
         Check("归因文案只对正数", string.IsNullOrEmpty(InnDishRanking.Describe(0)), true);
+        RecipeCatalog.SetDynamicBook(null);
 
         // ── 5. 存档 v10 ──
         Check("存档升到 v11", InnLayoutData.CurrentVersion, 11);

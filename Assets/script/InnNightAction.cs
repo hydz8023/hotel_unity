@@ -261,7 +261,8 @@ public static class InnNightActionRules
     /// <summary>面板用：把 0~1 的成功率写成「N%」，不做写死的文案。</summary>
     public static string ChanceText(float chance)
     {
-        int percent = (int)Math.Round(Clamp01(chance) * 100f, MidpointRounding.AwayFromZero);
+        // +1e-4 抵消 float32 乘法误差：0.355f×100 实际是 35.499998，否则半进一会被误判成 35
+        int percent = (int)Math.Round(Clamp01(chance) * 100f + 1e-4f, MidpointRounding.AwayFromZero);
         return percent.ToString(CultureInfo.InvariantCulture) + "%";
     }
 

@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 InnShellLayout 的零件表烘焙成场景里的静态对象（不需要按 Play）。
+"""把 InnShellLayout 的零件表烘焙成环境预制体里的静态对象（不需要按 Play）。
 
 为什么要有这个脚本：
-- 建筑原来靠 `InnShell` 在运行时生成，打开场景是空的，不按 Play 什么都看不见；
-- 烘焙后 156 个方块直接写进 `StartScene.unity`，选中场景就能看到整体比例；
+- 建筑原来靠 `InnShell` 在运行时生成，打开预制体是空的，不按 Play 什么都看不见；
+- 烘焙后 150+ 个方块直接写进 `Assets/Prefabs/Environments/InnEnvironment_Default.prefab`，
+  打开预制体就能看到整体比例；运行时由 `InnEnvironmentManager` 进入游戏后实例化；
 - 运行时仍保留 `InnShell`，但只在**扩建**（gridSize 变化）时重建 —— 静态摆好的墙
   不会跟着 5×5 → 9×9 自己外扩，这一步必须留。
 
 用法：
-    python Tools/bake_inn_shell_scene.py                 # 5×5，写回 StartScene
-    python Tools/bake_inn_shell_scene.py --grid 9 9      # 按 9×9 烘焙
-    python Tools/bake_inn_shell_scene.py --check         # 只核对场景，不写
-    python Tools/bake_inn_shell_scene.py --preview       # 顺带重画 Tools/inn_shell_preview.svg
+    python Tools/bake_inn_shell_environment.py                 # 5×5，写回默认环境预制体
+    python Tools/bake_inn_shell_environment.py --grid 9 9      # 按 9×9 烘焙
+    python Tools/bake_inn_shell_environment.py --check         # 只核对预制体，不写
+    python Tools/bake_inn_shell_environment.py --preview       # 顺带重画 Tools/inn_shell_preview.svg
 
 零件表来自 `Tools/InnShellDump`（把 `Assets/script/InnShellLayout.cs` 编译进控制台程序跑一遍），
-所以场景、预览、运行时三处永远是同一份几何。
+所以预制体、预览、运行时三处永远是同一份几何。
 """
 
 import argparse
@@ -27,7 +28,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCENE = os.path.join(ROOT, "Assets", "Scene", "StartScene.unity")
+SCENE = os.path.join(ROOT, "Assets", "Prefabs", "Environments", "InnEnvironment_Default.prefab")
 DUMP_PROJECT = os.path.join(ROOT, "Tools", "InnShellDump")
 MATERIAL_DIR = os.path.join(ROOT, "Assets", "Materials")
 FONT_META = os.path.join(ROOT, "Assets", "Resources", "Fonts", "NotoSansCJKsc-Regular.otf.meta")
@@ -612,9 +613,10 @@ def bake(scene, grid):
                         vec3(1, 1, 1), children, host_tr, vec3(0, 0, 0)),
     ]
 
-    # 3) 挂进 InnEnvironment，并写入烘焙尺寸
+    # 3) 挂进 InnEnvironment 根节点，并写入烘焙尺寸
+    #    环境预制体没有场景的 SceneRoots 块，find_first 返回 None 时直接追加到块列表末尾
     scene.set_children(host_tr, [shell_tr])
-    shell_fid = scene.find_first(1660057539)      # SceneRoots 永远在最后一个，插在它前面
+    shell_fid = scene.find_first(1660057539)
     for chunk in shell_body + blocks:
         match = BLOCK_RE.match(chunk)
         fid, cls = int(match.group(2)), int(match.group(1))
@@ -703,7 +705,7 @@ def verify(scene, data, grid):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="把客栈建筑烘焙进场景")
+    parser = argparse.ArgumentParser(description="把客栈建筑烘焙进环境预制体")
     parser.add_argument("--grid", nargs=2, type=int, default=[5, 5], metavar=("W", "H"))
     parser.add_argument("--check", action="store_true", help="只校验已有烘焙，不重新生成")
     parser.add_argument("--preview", action="store_true", help="顺带重画等距预览图")

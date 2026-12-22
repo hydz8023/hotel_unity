@@ -77,8 +77,8 @@ public static class InnFavorSelfTest
     {
         // 每一档的边界两侧都要判 —— 阈值写错一位，玩家的体感就是「差一格没到友善」
         Check("−50 敌对", InnFavor.TierOf(-50), FavorTier.Hostile);
-        Check("−35 敌对（含等号）", InnFavor.TierOf(-35), FavorTier.Hostile);
-        Check("−34 冷淡", InnFavor.TierOf(-34), FavorTier.Cold);
+        Check("−20 敌对（含等号，第 23 周由 −35 上调）", InnFavor.TierOf(-20), FavorTier.Hostile);
+        Check("−19 冷淡", InnFavor.TierOf(-19), FavorTier.Cold);
         Check("−15 冷淡（含等号）", InnFavor.TierOf(-15), FavorTier.Cold);
         Check("−14 中立", InnFavor.TierOf(-14), FavorTier.Neutral);
         Check("0 中立", InnFavor.TierOf(0), FavorTier.Neutral);
@@ -100,8 +100,8 @@ public static class InnFavorSelfTest
     private static void CheckWeights()
     {
         CheckNear("敌对权重 0（不来）", InnFavor.WeightOf(-50), 0f);
-        CheckNear("−35 权重 0", InnFavor.WeightOf(-35), 0f);
-        CheckNear("冷淡权重 0.5", InnFavor.WeightOf(-34), 0.5f);
+        CheckNear("−20 权重 0", InnFavor.WeightOf(-20), 0f);
+        CheckNear("冷淡权重 0.5", InnFavor.WeightOf(-19), 0.5f);
         CheckNear("−15 权重 0.5", InnFavor.WeightOf(-15), 0.5f);
         CheckNear("中立权重 1.0", InnFavor.WeightOf(0), 1f);
         CheckNear("+14 权重 1.0", InnFavor.WeightOf(14), 1f);
@@ -252,10 +252,10 @@ public static class InnFavorSelfTest
         Check("友善文案", friendly.Contains("友善"), true);
         Check("正数带 + 号", friendly.Contains("+18"), true);
 
-        favor.Set(GuestFaction.Court, -20);
+        favor.Set(GuestFaction.Court, -19);
         string cold = favor.Describe(GuestFaction.Court);
         Check("冷淡文案", cold.Contains("冷淡"), true);
-        Check("负数不带 + 号", cold.Contains("-20"), true);
+        Check("负数不带 + 号", cold.Contains("-19"), true);
 
         Check("旅人没有文案", favor.Describe(GuestFaction.None), string.Empty);
         Check("敬重判定", favor.IsRespected(GuestFaction.Orthodox), false);

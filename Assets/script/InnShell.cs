@@ -3,11 +3,12 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 把 <see cref="InnShellLayout"/> 的零件表搭成场景里的客栈建筑（墙、柱、檐、屋顶、匾额、灯笼、院前杂物）。
+/// 把 <see cref="InnShellLayout"/> 的零件表搭成客栈建筑（墙、柱、檐、屋顶、匾额、灯笼、院前杂物）。
 ///
-/// 建筑本身是**静态烘焙**在场景里的（`InnEnvironment/Shell` 下那一百多个方块，
-/// 由 <c>Tools/bake_inn_shell_scene.py</c> 或菜单 **Tools/客栈/烘焙客栈建筑到场景** 写入），
-/// 打开场景就能看见，不用按 Play。本组件平时什么都不做，
+/// 建筑本身**静态烘焙在环境预制体里**（`Assets/Prefabs/Environments/InnEnvironment_Default.prefab`
+/// 的 `Shell` 下那一百多个方块，由 <c>Tools/bake_inn_shell_environment.py</c> 或菜单
+/// **Tools/客栈/烘焙客栈建筑到环境预制体** 写入），运行时由 <see cref="InnEnvironmentManager"/>
+/// 进入游戏后实例化。本组件平时什么都不做，
 /// 只有在**栅格扩建**（gridSize 与 <see cref="bakedSize"/> 不一致）时才清掉旧建筑重搭一遍 ——
 /// 静态摆好的墙没法跟着 5×5 → 9×9 自己外扩，这一步必须留。
 ///
@@ -29,8 +30,8 @@ public class InnShell : MonoBehaviour
     [SerializeField] private bool castShadows = true;
     [SerializeField] private bool lanternLights = true;
 
-    [Header("场景烘焙（由烘焙工具写入，不要手改）")]
-    [Tooltip("场景里已经摆好的建筑对应的栅格尺寸；与 GridSystem 一致时启动不重建。")]
+    [Header("预制体烘焙（由烘焙工具写入，不要手改）")]
+    [Tooltip("预制体里已经摆好的建筑对应的栅格尺寸；与 GridSystem 一致时启动不重建。")]
     [SerializeField] private Vector2Int bakedSize;
     [SerializeField] private float bakedCell = 1f;
 
@@ -59,6 +60,15 @@ public class InnShell : MonoBehaviour
     private float builtCell = -1f;
     private static Mesh cubeMesh;
 
+    /// <summary>
+    /// 由 <see cref="InnEnvironmentManager"/> 在实例化环境预制体后注入场景里的 GridSystem。
+    /// 预制体不能序列化场景对象引用（存盘会丢），所以 `gridSystem` 在预制体里是空的，必须从外部绑定。
+    /// </summary>
+    public void BindGrid(GridSystem grid)
+    {
+        gridSystem = grid;
+    }
+
     private void Start()
     {
         if (gridSystem == null)
@@ -66,7 +76,7 @@ public class InnShell : MonoBehaviour
             gridSystem = FindObjectOfType<GridSystem>();
         }
 
-        // 场景里已经烘好了同尺寸的建筑：什么都不用做
+        // 预制体里已经烘好了同尺寸的建筑：什么都不用做
         // （`Shell` 万一被手动删了，这里也要能落回重建，不然整座建筑消失）
         Transform bakedRoot = transform.Find(ShellRootName);
         if (bakedRoot != null
@@ -143,10 +153,14 @@ public class InnShell : MonoBehaviour
 
     private void OnDestroy()
     {
-        Clear();
+        // 场景关闭 / 退出 Play 时整棵子树会随父对象一起销毁，这里只需断开引用。
+        // 不能走 Clear()：它会 SetParent(null) 把烘焙好的 158 个子对象摘成场景根对象，
+        // 退出时 Unity 会报 "Some objects were not cleaned up when closing the scene"。
+        spawned.Clear();
+        shellRoot = null;
     }
 
-    /// <summary>复用场景里烘焙好的 `Shell` 父节点；没有就新建一个。</summary>
+    /// <summary>复用预制体里烘焙好的 `Shell` 父节点；没有就新建一个。</summary>
     private Transform EnsureRoot()
     {
         Transform existing = transform.Find(ShellRootName);
@@ -357,7 +371,7 @@ public class InnShell : MonoBehaviour
 
 #if UNITY_EDITOR
     /// <summary>
-    /// 编辑器烘焙工具用：记录场景里已经摆好的尺寸并接管 `Shell` 父节点，
+    /// 编辑器烘焙工具用：记录预制体里已经摆好的尺寸并接管 `Shell` 父节点，
     /// 让 Play 时 Start 直接跳过生成。
     /// </summary>
     public void MarkBaked(Vector2Int size, float cell)

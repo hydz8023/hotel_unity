@@ -6,14 +6,15 @@ using UnityEngine;
 /// <summary>
 /// 客栈建筑自检：菜单 **Tools/客栈/自检 客栈建筑**。
 ///
-/// 建筑是**静态烘焙**在场景里的（`InnEnvironment/Shell`，见 `InnShellBaker`），
+/// 建筑是**静态烘焙**在环境预制体里的（`Assets/Prefabs/Environments/InnEnvironment_Default.prefab`
+/// 的 `Shell`，见 `InnShellBaker`），运行时由 `InnEnvironmentManager` 进入游戏后实例化；
 /// 但几何仍然由 `InnShellLayout` 一张表算出来。改几个数字就可能出现
 /// 「正面砌起了高墙，整间屋子的地面被挡住」或「入口被封住，客人从墙里穿过去」，
-/// 也可能出现「改了布局忘了重烘，场景里还是旧的」。
+/// 也可能出现「改了布局忘了重烘，预制体里还是旧的」。
 /// 所以这里把三条写成断言：
 /// 1) 相机俯角只有 ~31°，高 2.3 米的墙会遮住 3.8 米地面 —— 面向相机的两面不许有高墙；
 /// 2) 客人出生点在 entry + (-1,0,-1)×1.2，走的是对角线 —— 这条线不许穿过任何实体；
-/// 3) 场景里烘焙的 `Shell` 子对象数必须与零件表对得上（多一个少一个都是没重烘）。
+/// 3) 环境预制体里烘焙的 `Shell` 子对象数必须与零件表对得上（多一个少一个都是没重烘）。
 /// </summary>
 public static class InnShellSelfTest
 {
@@ -252,20 +253,28 @@ public static class InnShellSelfTest
         return p.y + p.sy * 0.5f > 0.2f;    // 0.2 米以下当台阶踩过去
     }
 
-    // ── 场景烘焙：点「烘焙客栈建筑到场景」之后有没有跟代码同步 ─────────
+    // ── 预制体烘焙：点「烘焙客栈建筑到环境预制体」之后有没有跟代码同步 ─────────
     private static void CheckBaked()
     {
-        GameObject host = GameObject.Find("InnEnvironment");
-        if (host == null)
+        InnEnvironmentCatalog catalog = Resources.Load<InnEnvironmentCatalog>(InnEnvironmentManager.CatalogResourcePath);
+        Check("环境目录存在（Resources/InnEnvironmentCatalog）", catalog != null, true);
+        if (catalog == null)
         {
-            // 没打开 StartScene 时跳过，不当成失败
-            passed++;
             return;
         }
 
-        InnShell shell = host.GetComponent<InnShell>();
-        Transform root = host.transform.Find("Shell");
-        Check("场景里烘焙了 Shell（没有就点 Tools/客栈/烘焙客栈建筑到场景）", root != null, true);
+        string defaultId = catalog.ResolveDefaultId();
+        InnEnvironmentCatalog.Entry entry = defaultId != null ? catalog.Find(defaultId) : null;
+        Check("环境目录有默认环境", entry != null && entry.prefab != null, true);
+        if (entry == null || entry.prefab == null)
+        {
+            return;
+        }
+
+        InnShell shell = entry.prefab.GetComponent<InnShell>();
+        Transform root = entry.prefab.transform.Find("Shell");
+        Check("环境预制体烘焙了 Shell（没有就点 Tools/客栈/烘焙客栈建筑到环境预制体）",
+            root != null && shell != null, true);
         if (root == null || shell == null)
         {
             return;

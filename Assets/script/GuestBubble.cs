@@ -143,7 +143,15 @@ public class GuestBubble : MonoBehaviour
         }
 
         GuestBubbleCanvas.Unregister(this);
-        Destroy(gameObject);
+        // 编辑器自检在 edit mode 下调 Dispose：那里 Destroy 会报错且不生效
+        if (Application.isPlaying)
+        {
+            Destroy(gameObject);
+        }
+        else
+        {
+            DestroyImmediate(gameObject);
+        }
     }
 
     /// <summary>

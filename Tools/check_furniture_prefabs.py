@@ -73,7 +73,8 @@ for shape in SHAPES["shapes"]:
     if root_tr:
         rtid = root_tr.group(1)
         block = root_tr.group(0)
-        listed = re.findall(r"m_Children: \n((?:  - \{fileID: \d+\}\n)+)", block)
+        # Unity 重存后的 prefab 可能写成 `m_Children:`（无尾空格），两种都兼容
+        listed = re.findall(r"m_Children:[ \t]*\n((?:  - \{fileID: \d+\}\n)+)", block)
         kids = re.findall(r"fileID: (\d+)", listed[0]) if listed else []
         check(len(kids) == n_parts + 1, f"{pid}: 根 m_Children {len(kids)} != {n_parts + 1}")
         for kid in kids:

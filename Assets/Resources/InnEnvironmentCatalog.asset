@@ -9,13 +9,11 @@ MonoBehaviour:
   m_GameObject: {fileID: 0}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: cb12a63bb0011dc499c0f41a1b0d054e, type: 3}
-  m_Name: New Furniture
+  m_Script: {fileID: 11500000, guid: 96c6e57cfa68490190db170234cecb59, type: 3}
+  m_Name: InnEnvironmentCatalog
   m_EditorClassIdentifier: 
-  furnitureId: 
-  furnitureName: 
-  prefab: {fileID: 0}
-  gridSize: {x: 1, y: 1}
-  price: 0
-  category: 0
-  icon: {fileID: 0}
+  defaultId: Default
+  entries:
+  - id: Default
+    displayName: "\u521D\u59CB\u5BA2\u6808"
+    prefab: {fileID: 1850000002, guid: 416d05af45db4e54b662bc848baa2997, type: 3}

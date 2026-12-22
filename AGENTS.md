@@ -12,6 +12,8 @@
 - `Assets/`：游戏资源与玩法脚本。运行时 C# **统一在 `Assets/script/`**（含相机控制），目录大小写已统一，不存在 `Assets/Script/`。
 - `Assets/Editor/`：编辑器工具（家具生成器、UI 面板代码生成器）。
 - `Assets/Prefabs/UI/`：UI 面板预制体。
+- `Assets/Prefabs/Environments/`：环境（客栈外观）预制体，运行时由 `InnEnvironmentManager` 进入游戏后实例化。
+- `Assets/Resources/InnEnvironmentCatalog.asset`：环境目录，新增/切换环境只改预制体与这张表。
 - `ProjectSettings/`：Unity 工程级配置资源。
 - `.vscode/`：本地编辑器与调试配置。
 - `doc/`：参考文档，职责见「文档索引」。
@@ -22,7 +24,7 @@
 
 **核心链路**：拖拽/商店购买 → `GridSystem.SnapToGrid` 吸附（左下角为逻辑原点 `(0,0)`）→ `IsPositionAvailable` 校验 → 材质反馈 → `FurniturePlacer` 改已放置列表（唯一真源）→ `RebuildGridOccupancy()` 整表重建占用 → `LayoutSaver` 持久化。调试时 `OnDrawGizmos` 绘制网格并标注每格 `(x,z)`。
 
-**UI 链路**：场景挂 `UIManager` → 启动先打开主界面（`MainScreenPanel`）→ 点「开始经营」经 `UIManager.EnterGame()` 关闭主界面并打开 HUD → `Refresh<HUDPanel>` / `ShowPanel<DailyReportPanel>` 注入数据 → Popup（`pauseGameplay=true`）打开时 `InputMode=UIOnly`，摆放/预览/相机经 `GameInputGate` 暂停 → Esc 先关栈顶 Popup（`closeOnEscape=false` 的面板除外），再处理拖拽/预览取消。
+**UI 链路**：场景挂 `UIManager` → 启动先打开主界面（`MainScreenPanel`）→ 点「开始经营」经 `UIManager.EnterGame()` 关闭主界面并打开 HUD（HUD 打开后 `InnEnvironmentManager` 再按环境目录实例化默认环境）→ `Refresh<HUDPanel>` / `ShowPanel<DailyReportPanel>` 注入数据 → Popup（`pauseGameplay=true`）打开时 `InputMode=UIOnly`，摆放/预览/相机经 `GameInputGate` 暂停 → Esc 先关栈顶 Popup（`closeOnEscape=false` 的面板除外），再处理拖拽/预览取消。**建造入口**：HUD 的「建造」按钮（`btn_build` → `HUDPanelBase.buildButton`）→ `UIManager.ShowPanel<BuildPanel>()`（预制体 `Assets/Prefabs/UI/BuildPanel.prefab`，两级选择：`tra_typeStep` 列建筑类型 → `tra_itemStep` 列具体建筑）→ 点建筑只走 `InnBuildRules.Check`（与商店共用的纯逻辑：等级 → 预制体 → 银两）→ `RequestClose()` 后 `PlacementPreview.StartPlacement`，落位成功才由预览扣银两；面板不碰占用表、不写存档。预制体与 `btn_build` 由 `Tools/gen_build_ui_prefabs.py` 生成（`UIManager.buildPrefab` 已接场景）。
 
 **难度与事件链路（第 17 周）**：主界面选档 → `PlayerPrefs["InnDifficulty"]` + `PlayerWallet.ApplyDifficulty`（开局银两），工资在 `InnDirector.PayrollRates` 一处套倍率、耐心在 `Guest.Initialize`，挑剔客权重与事件率/后果也从 `InnDifficultyTable` 读。**基准档「江湖掌柜」六系数必须全 1**。`StartDay` 先抽 8 条势力事件、没抽到才抽 10 条经营事件（同日只弹一类，共用 `FactionEventPanel`），面板点击只调 `InnDirector.TryResolveEventOption` 分流。经营事件的正邪后果写进 `InnAlignment`（−100~+100，只由选项改），回报是正/邪派抽客权重 ±20% 与踢馆帮腔；**踢馆唯一判定 `InnGuard.CanIntercept(onDuty, armories)`：在岗 + 兵器架**。存档 version 8（`alignment` + `eventSeen`）。
 
@@ -77,11 +79,13 @@
   - `PlacementPreview.cs`：购买预览（跟随/校验/放置/取消），依赖 Inspector 注入。
 - **相机控制**
   - `CameraController.cs`：`WASD` 平移、`Q/E` 水平旋转、滚轮缩放；旋转时绕当前视角中心点公转。
-- **客栈建筑（场景外观）**
+- **客栈建筑（环境外观，动态加载）**
   - `InnShellLayout.cs`：建筑零件的**纯几何表**（不依赖 UnityEngine）。台基、四面墙、柱、檐枋、单坡屋顶、匾额、灯笼、酒旗、院墙、院前杂物全在这里按栅格尺寸算，5×5 → 9×9 自动外扩。
-  - `InnShell.cs`：**建筑是静态烘焙在场景里的**（`InnEnvironment/Shell` 下 155 个方块 + 匾额 + 2 盏灯），打开场景就能看见，不用按 Play。组件平时什么都不做；只有 `gridSize` 变了（扩建）才清掉重搭。**不挂 Collider、统一 Ignore Raycast 层**。
-  - ⚠️ **改完 `InnShellLayout.cs` 必须重烘**，否则场景里还是旧建筑。两条路等价：菜单 **Tools/客栈/烘焙客栈建筑到场景**（编辑器里点，带 Undo），或 `python Tools/bake_inn_shell_scene.py`（不开 Unity，改完先看一眼）。烘焙会把 `bakedSize` / `bakedCell` 写进 `InnShell`，自检用它们判断场景有没有落后于代码。
-  - ⚠️ **不要用 Unity 的 Prefab 包这套建筑**：一个 158 个子物体的 prefab 改一次要重存整份，而且扩建时还要 `Instantiate` 再改尺寸。对象直接摊在场景里最省事。
+  - `InnEnvironmentManager.cs`：**环境不再静态摆在 `StartScene`**。`StartScene` 只挂管理器，等 HUD 打开（进入游戏）后读 `Resources/InnEnvironmentCatalog`，按默认 id 实例化 `Assets/Prefabs/Environments/*.prefab`；`Show(id)` 强制重建、`Switch(id)` 同 id 不重建；实例化后给每个 `InnShell.BindGrid` 注入场景的 `GridSystem`（预制体不能持有场景引用）。目录缺失/id 不存在只告警、保持当前环境。
+  - `InnEnvironmentCatalog.cs`：环境目录 SO（`id / displayName / prefab` + `defaultId`）。**新增环境** = 复制环境预制体放 `Assets/Prefabs/Environments/` + 在 `Resources/InnEnvironmentCatalog.asset` 加一条；**切换** = `InnEnvironmentManager.Instance.Switch(id)`。
+  - `InnShell.cs`：**建筑静态烘焙在环境预制体里**（`InnEnvironment_Default.prefab` 的 `Shell` 下 155 个方块 + 匾额 + 2 盏灯），打开预制体就能看见，不用按 Play。组件平时什么都不做；只有 `gridSize` 变了（扩建）才清掉重搭。**不挂 Collider、统一 Ignore Raycast 层**。
+  - ⚠️ **改完 `InnShellLayout.cs` 必须重烘**，否则预制体里还是旧建筑。两条路等价：菜单 **Tools/客栈/烘焙客栈建筑到环境预制体**（编辑器里点，直接改写预制体），或 `python Tools/bake_inn_shell_environment.py`（不开 Unity，改完先看一眼）。烘焙会把 `bakedSize` / `bakedCell` 写进 `InnShell`，自检用它们判断预制体有没有落后于代码。
+  - ⚠️ **环境预制体改一次会整份重存，编辑器工具改动后注意别手改文件**：烘焙工具扫 `Assets/Prefabs/Environments/` 下所有根挂 `InnShell` 的预制体；改布局统一跑工具，不要手工改 158 个子物体。
   - `Tools/preview_inn_shell.py` + `Tools/preview_furniture.py`：等距预览，不开 Unity 就能看比例（相机参数照抄 `Main Camera`）。
   - ⚠️ **相机俯角只有约 31°，高度 h 的东西会遮住身后 1.64h 的地面**：2.3 米墙挡住 3.8 米，5×5 的屋子会看不见。所以 -X/-Z（面向相机）两面只做 0.36 米台基 + 立柱 + 檐枋，实墙、屋顶、匾额全部放在 +X/+Z 背面。**别为了「更像房子」把近侧墙加回来**，家具会被墙挡住。
   - ⚠️ 入口必须开在 (-X,-Z) 角上：客人出生点固定为 `entry + (-1,0,-1)×1.2`，走对角线进屋；门开在墙中间会让客人直接从墙里穿过去（寻路网预先烘焙，加墙不改路径）。
@@ -116,7 +120,8 @@
   - `InnObstacle.cs`：给家具挂 `NavMeshObstacle`。`size` 必须用**未旋转**的格数（方向交给 root 的 Y 旋转），否则长方形家具会斜着挡路；拖拽期间 `SetCarving(false)`，落位恢复。
   - `InnStaff.cs`：跑堂的纯逻辑层 —— `InnServeSource`（Self/Waiter/Player）、`InnWaiterStamina`（体力阈值与三种恢复速率）、`InnWaiterPick.Nearest`（选客：最近优先 + 冷却跳过）。**不依赖 MonoBehaviour，自检可纯逻辑跑**。
   - `InnWaiter.cs`：店小二（自举，`NavMeshAgent` 驱动）。走到 `Ready` 客人身边 → `director.TryServeGuest(guest, InnServeSource.Waiter, out income)`。**里面没有任何需求判定**，判定仍只走 `InnRoomLayout.Plan` + 客房账本；来源只影响小费与日结计数。`H` 键雇佣/解雇，体力见底去最近的 `chair_01` 歇脚。
-  - `InnFurnitureInfo.cs`：家具对玩家可见的「功能文案」与商店分类页（`ShopTabs`）的唯一真源。**新增 FurnitureCategory 必须同时给它安排一个页签**，否则那类家具在商店里买不到（数据完整性检查会红）。
+  - `InnFurnitureInfo.cs`：家具对玩家可见的「功能文案」与商店分类页（`ShopTabs`）的唯一真源。**新增 FurnitureCategory 必须同时给它安排一个页签**，否则那类家具在商店里买不到（数据完整性检查会红）。`LockText` 是未解锁行的统一文案（商店/建造面板共用）。
+  - `InnBuildRules.cs`：建造面板与商店共用的纯静态规则（`CollectCategories` / `CollectItems` / `Check`）：类型按 `FurnitureCategory` 枚举顺序只列有货的分类；点建筑前置校验顺序 = 等级 → 预制体 → 银两；不扣款。**两个面板不许再各写一份等级/银两判定**；自检 `Tools/客栈/自检 家具与撤销` 的 `CheckBuildRules` 钉住。
   - `InnLayoutHistory.cs`：撤销/重做栈（纯 C#）。存的是**布局快照对**（before/after）+ `silverDelta`，不是「逆操作」——满配才二十几件，拍快照比实现移动/旋转/删除/购买的逆操作可靠得多。`silverDelta` 记的是「应用 after 时钱包的变化」，撤销按 `-delta` 退钱，所以中途的营业收不会被撤销一起抹掉。
   - `InnIngredients.cs`：食材枚举（米/菜/肉/酒）+ `IngredientInfo`（显示名、采买单价、每日到货量），纯静态。
   - `RecipeCatalog.cs`：**菜谱唯一真源**（10 道菜，纯静态）：id / 菜名 / 基础菜价 / 烹饪秒数 / 偏爱客群 / 食材配方 / 解锁势力与门槛（家常菜不填）；`DefaultServedIds` 是开局在售的 3 道，全是家常菜。**加菜只改这里**，菜单、点单、厨房、自检全部读它。独家菜排末尾 —— `EnsureValid` 补菜按目录顺序走，先补家常的。
@@ -143,7 +148,7 @@
   - `UIManager.cs`：面板 Show/Close/Refresh、Popup 栈、输入模式切换；`ShowPanel<T>` / `Refresh<T>` 按类名推导 panelId。
   - `UIPanelRegistry` / `UIPanelConfig`：面板 id 与 Prefab/层级配置（ScriptableObject）。
   - `UIPanelBase` / `UIPanelHandle`：面板基类与运行时句柄，生命周期 `OnShow` / `OnRefresh` / `OnClose`，参数用 `Arg<T>(object[], index)` 解包。
-  - 已生成面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`MainScreenPanel`、`RumorBookPanel`、`QuestPanel`（`UI/Panels/<Name>/` 下 Base + 业务类，Prefab 在 `Assets/Prefabs/UI/`）。
+  - 已生成面板：`HUDPanel`、`DailyReportPanel`、`ShopPanel`、`BuildPanel`、`MainScreenPanel`、`RumorBookPanel`、`QuestPanel`（`UI/Panels/<Name>/` 下 Base + 业务类，Prefab 在 `Assets/Prefabs/UI/`）。
   - `MenuPanel`（第 11 周）、`RoomPanel`（第 12 周）、`LedgerPanel`（第 13 周）与 `FactionEventPanel`（第 14 周）是**没有预制体**的面板：整屏由代码搭（菜单：库存/可滚动菜谱/采买；客房：每间一行 + 点行循环挂牌 + 雇掌柜；账房：等级与升级按钮 + 钱庄借还 + 江湖关系四行好感条（第 14 周第三段）；势力事件：正文 + 三个选项，没有关闭按钮）。菜单的菜谱区是 `ScrollRect` + `RectMask2D`（10 道塞不进一屏，行高不动、一屏仍是 6 行）。`UIManager.InstantiatePanel` 在 prefab 为空时走 `BuildPanelInCode`，只认这四个 panelId —— 其余缺 prefab 仍然报错，免得配置漏了却静默半残。一周改三次版式的面板不值得维护一份 YAML。
   - `InputModeVariable`（SO）+ `GameInputGate`：输入模式由 SO 承载，玩法层不反向依赖 `UIManager.Instance`。
   - `UIDemoController`：开发期 F1 刷新 HUD、F2 打开日结、B 打开商店、F3 打烊、F4 来客、F5 扩建、F6 倍速、F7 日志目录、F8 重开一局、F9 清空风闻已读、L 委托面板、G 领取委托奖励（`H` 雇/解雇店小二在 `InnWaiter` 自己那里，因为它不依赖 UI 层）。
@@ -299,8 +304,8 @@
 | 招聘候选人自检 | 菜单 **Tools/客栈/自检 招聘候选人**（`Assets/Editor/InnCandidateSelfTest.cs`，86 条断言）：规则参数钳制（池下限 1、上限不低于下限、折扣 0–1、门槛写反时精通不早于入门）、**名字表与权重表长度对齐岗位数**（加岗位忘了补表会取到空名字）、等级→人数 1/2/3/4 = 3/4/5/5 与越界钳制、**声望门槛两侧 59/60/84/85**、溢价只读 `InnStaffSkill.CostOf`（0.8 折 = 16/52/12/40）、**纯函数生成同参同果 / 异天异等级异声望换人**、池内不重名且至少一位有词条岗位、**20 批里无词条岗位恒 0 级 0 溢价**（护院在候选池天然最弱）、报价与「买不到提升」判定、文案精确比对、一次付清确实比分期便宜但不是白送；末尾三条「对齐守卫」钉住岗位数 5 / 词条上限 2 / **存档仍是 v7**（谁把这一步改成 v8 立刻红） |
 | 武功词条自检 | 菜单 **Tools/客栈/自检 武功词条**（`Assets/Editor/InnStaffSkillSelfTest.cs`，66 条断言）：词条归属（跑堂→轻功、厨子→刀法、**掌柜没有**、`RoleOf` 对 None 返回 −1）；花费表与越界返回 0、**二级必须比一级贵**（否则「攒满」永远最优）；**未学必须正好 1 倍 / 0 加成**（这条决定没请过师傅的伙计和旧版本表现一致）、负等级与超上限也退回 1/0；2.2 → 2.86 / 3.52、1.6 + 0.4 / 0.8 = 2.0 / 2.4、**刀法精通不超过满灶台（2.5）**；等级名「未学/入门/精通」（越界当未学）；效果文案精确比对（`移速 ×1.30`、`出菜速度 +0.4`，0 级按一级展示）；等级簿（写入、夹取 −4/9、**掌柜写不进**、描述顺序、Reset）；存档往返（version 7 两个 int、**旧档读出未学**、导入 null 清空、脏档 7/−2 夹成 2/0） |
 | 菜谱与厨房自检 | 菜单 **Tools/客栈/自检 菜谱与厨房**（`Assets/Editor/InnKitchenSelfTest.cs`，约 120 条断言）：菜谱 **10 道（6 家常 + 4 独家）** / 独家菜各归一势力、门槛统一 +35、毛利高于最好卖的家常菜、**四面中立时一道也上不了架**、敬重后能上架且点得到、好感掉回中立被摘牌 / id 唯一 / 菜价与耗时区间 / **每道菜食材成本低于售价** / 4 种食材都被用到；菜单 3–5 道边界（3 道时停售被拒、满 5 道再加被拒、停一道能换一道）、`EnsureValid` 清幽灵菜并补到下限；**点单只在「在售且料够」里挑**、客群匹配的菜被点率显著高于平均（3000 次统计）、全缺料返回 null；库存报价与实际扣费一致、上限截断、**缺一样料时一点料都不扣**、扣料数量按配方；厨房串行（只推进队首、第二单原地不动）、2 倍速 7 秒出锅、手动出菜立刻完成、`TakeRemaining` 交出剩余全部单且**保持原状**（不再默认「已出锅」）、做一半的单完成度 50%、2 倍速下完成度按实际进度算、`InnKitchenClose.Caught` 判「做到六成算赶上」（67% 算 / 0% 不算 / 门槛 70% 时 67% 不算 / 门槛 ≤0 一律算 / 空单不算 / 缺省六成）；**排队上限**（排满 3 单拒单、拒单不进队列、出货腾位后能再接、上限 0 一律拒、不设上限时行为不变）；餐价 = 菜价 + 封顶加成（旧 `MealValue` 与新 `MealValueFor` 同源） |
-| 客栈建筑自检 | 菜单 **Tools/客栈/自检 客栈建筑**（`Assets/Editor/InnShellSelfTest.cs`，26 条断言）：零件数/命名唯一/配色键/尺寸/除地板外不埋地；地板盖满栅格；**面向相机的 -X/-Z 侧没有大面高墙**、屋顶只在背面（这条防的是「墙把整间屋子的地面遮住」）；入口通道（出生点 → 入口格）不被实体挡住、门槛石 ≤0.12 米；9×9 扩建后墙体外移且近侧仍无高墙；两条负向自检（真墙搬到近侧必须被抓住、栅格外 1.25 米院墙必须放行）。**「高墙」的判据是 `IsTallWall`：顶部 ≥1.5 米 + 高度 ≥0.8 米 + 长度 ≥1.2 米 + 必须伸进栅格范围** —— 别用「面积」当判据，檐枋（0.22 米厚、10 米长）和院墙（在 -8.5、离屋里 4 米、只 1.25 米高）都会误报 |
-| 客栈烘焙自检 | 菜单 **Tools/客栈/校验客栈烘焙**，或含在 **自检 客栈建筑** 里：`Shell` 子对象数 = 零件数 + 灯笼灯数、`bakedSize` 与 `GridSystem.gridSize` 一致（防「改了布局忘了重烘」） |
+| 客栈建筑自检 | 菜单 **Tools/客栈/自检 客栈建筑**（`Assets/Editor/InnShellSelfTest.cs`，28 条断言）：零件数/命名唯一/配色键/尺寸/除地板外不埋地；地板盖满栅格；**面向相机的 -X/-Z 侧没有大面高墙**、屋顶只在背面（这条防的是「墙把整间屋子的地面遮住」）；入口通道（出生点 → 入口格）不被实体挡住、门槛石 ≤0.12 米；9×9 扩建后墙体外移且近侧仍无高墙；两条负向自检（真墙搬到近侧必须被抓住、栅格外 1.25 米院墙必须放行）；环境目录/默认环境/prefab 烘焙与 `GridSystem` 同步。**「高墙」的判据是 `IsTallWall`：顶部 ≥1.5 米 + 高度 ≥0.8 米 + 长度 ≥1.2 米 + 必须伸进栅格范围** —— 别用「面积」当判据，檐枋（0.22 米厚、10 米长）和院墙（在 -8.5、离屋里 4 米、只 1.25 米高）都会误报 |
+| 客栈烘焙自检 | 菜单 **Tools/客栈/校验客栈烘焙**，或含在 **自检 客栈建筑** 里：扫 `Assets/Prefabs/Environments/`，每个预制体的 `Shell` 子对象数 = 零件数 + 灯笼灯数、`bakedSize` 与 `GridSystem.gridSize` 一致（防「改了布局忘了重烘」）；目录 `Resources/InnEnvironmentCatalog.asset` 的默认环境必须指向烘焙好的预制体 |
 | 中文字体 | **已内置**：`Assets/Resources/Fonts/NotoSansCJKsc-Regular.otf`（Noto Sans CJK SC，SIL OFL 1.1，可随包分发，见 `THIRD_PARTY_NOTICES.md`）。`UIFontFallback` 由 `UIManager.CreateHandle` 对所有面板调用：缺字形时先加载内置字体（真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。替换字体保持文件名与路径不变即可（真机若 OTF 渲染异常，换同族 TTF 同名替换，无需改代码） |
 | 存档加固 | **已完成**：`LayoutSaver` 原子写（写 `.tmp` → `File.Replace`）、读档异常兜底（坏档/版本过高按无存档处理，不把异常抛给玩法）、`FurniturePlacer` 变更防抖（`saveDebounceSeconds` 默认 0.5s 合并写盘，`OnDisable`/退出强制 flush）。扩建与手动存档仍走 `SaveAllFurniture()` 立即落盘 |
 | 日结归因 | **已接通**：`DailyReportPanel` 除收支/盈亏/满意度，还显示「到店 / 入住 / 流失」与逐条流失原因（`InnDayReport.lostBreakdown`），玩家当场看到「文人：缺少屏风×2」而不用等 CSV |

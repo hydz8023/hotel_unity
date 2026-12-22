@@ -130,7 +130,7 @@ public static class InnStorytellerSelfTest
     {
         // 说书人是第四个岗位，但没有词条（他的本事是嘴，不是身手）
         Check("说书人是第 4 个岗位", (int)InnStaffRole.Storyteller, 3);
-        Check("岗位数量 4", InnPayroll.RoleCount, 4);
+        Check("岗位数量 5", InnPayroll.RoleCount, 5);
         Check("说书人没有词条", InnStaffSkill.SkillOf(InnStaffRole.Storyteller), StaffSkillId.None);
         Check("说书人在词条簿里写不进", BookCannotLearn(), true);
 
@@ -180,18 +180,19 @@ public static class InnStorytellerSelfTest
     private static void CheckReputationEntry()
     {
         // 声望只走 InnReputation.OnServed 一个口子，说书人的加成是它的参数
+        // 第 23 周起带递减收益：taper = 1 − 0.7×Value/120
         InnReputation rep = new InnReputation(50f);
-        CheckNear("接待一位涨 1.5", rep.OnServed(), 1.5f);
-        CheckNear("接待后到 51.5", rep.Value, 51.5f);
-        CheckNear("开讲接待涨 2.0", rep.OnServed(0.5f), 2f);
-        CheckNear("两次之后到 53.5", rep.Value, 53.5f);
+        CheckNear("接待一位涨 1.06（递减）", rep.OnServed(), 1.0625f);
+        CheckNear("接待后到 51.06", rep.Value, 51.0625f);
+        CheckNear("开讲接待涨 1.40", rep.OnServed(0.5f), 1.4043f);
+        CheckNear("两次之后到 52.47", rep.Value, 52.4668f);
 
-        // 顶到 100 时多出来的那份吃不到：返回值必须是**实际**涨了多少，
+        // 顶到 120 时多出来的那份吃不到：返回值必须是**实际**涨了多少，
         // 否则日结会写一个没到账的数字
-        InnReputation capped = new InnReputation(99.5f);
+        InnReputation capped = new InnReputation(119.5f);
         CheckNear("快满时只吃到 0.5", capped.OnServed(0.5f), 0.5f);
         CheckNear("满了以后涨 0", capped.OnServed(0.5f), 0f);
-        CheckNear("声望着顶不越界", capped.Value, 100f);
+        CheckNear("声望着顶不越界", capped.Value, InnReputation.Max);
     }
 
     // ── 与客池资产对齐 ─────────────────────────────────

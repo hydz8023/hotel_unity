@@ -94,8 +94,9 @@ public static class InnEventSelfTest
         InnEventBook restored = new InnEventBook();
         restored.Import(exported);
         Check("导入后仍冷却", restored.IsCooling(InnEventCatalog.ChallengeId, 3), true);
-        restored.Import(new[] { "unknown:1", "challenge:oops" });
-        Check("坏数据不污染", restored.IsCooling(InnEventCatalog.ChallengeId, 3), true);
+        // Import 是整表替换：脏条目被丢弃，不影响同一批里的合法条目
+        restored.Import(new[] { InnEventCatalog.ChallengeId + ":1", "unknown:1", "not_an_event" });
+        Check("坏数据不污染", restored.IsCooling(InnEventCatalog.ChallengeId, 2), true);
 
         // ── 5. 难度：事件率与负面占比 ──
         InnDifficultyTier easy = InnDifficultyTable.Get(InnDifficultyLevel.Leisure);
@@ -117,7 +118,9 @@ public static class InnEventSelfTest
         // Add 返回的是「实际改动量」，不是新值 —— 顶到边界时两者不一样，别混。
         Check("改回邪道", a.Add(-80), -80);
         Check("邪道档", a.Tier, InnAlignmentTier.Wicked);
-        Check("上限夹住", a.Value, 100);
+        // Add 返回实际改动量：从 −40 加 500 只到 +100，实际改动 +140
+        Check("上限夹住", a.Add(500), 140);
+        Check("上限值", a.Value, 100);
         Check("下限夹住", a.Add(-500), -200);
         Check("下限值", a.Value, -100);
         CheckNear("侠义偏正派", InnAlignment.WeightMultiplier(GuestFaction.Orthodox, InnAlignmentTier.Just), 1.2f);

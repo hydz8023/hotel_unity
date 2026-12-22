@@ -133,13 +133,15 @@ public static class InnGuestIndoorRules
     /// <summary>剩余距离够不够近（NavMesh 的 remainingDistance 口径）。</summary>
     public static bool Arrived(float remainingDistance, float stoppingDistance)
     {
-        return remainingDistance <= stoppingDistance + ArriveTolerance;
+        // 1e-4 容差：0.35f + 0.05f 在 float32 里是 0.39999998，会把正好等于边界的 0.40 判成没到
+        return remainingDistance <= stoppingDistance + ArriveTolerance + 1e-4f;
     }
 
     /// <summary>这一拍的位移算不算「在走」。</summary>
     public static bool CountsAsMove(float dx, float dz)
     {
-        return dx * dx + dz * dz >= MinMoveSqr;
+        // 1e-6 容差：0.04f² 在 float32 里是 0.0015999999，会把正好等于阈值的位移判成没动
+        return dx * dx + dz * dz >= MinMoveSqr - 1e-6f;
     }
 
     /// <summary>该不该放弃进屋、就地开吃：总时长超上限，或者原地不动够久。</summary>

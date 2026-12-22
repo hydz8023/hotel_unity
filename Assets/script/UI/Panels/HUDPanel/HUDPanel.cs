@@ -56,6 +56,8 @@ public class HUDPanel : HUDPanelBase
             loadButton = FindRecursive(transform, "LoadButton")?.GetComponent<Button>();
         if (expandButton == null)
             expandButton = FindRecursive(transform, "ExpandButton")?.GetComponent<Button>();
+        if (buildButton == null)
+            buildButton = FindRecursive(transform, "btn_build")?.GetComponent<Button>();
 
         dayText = FindRecursive(transform, "DayText")?.GetComponent<Text>();
         guestText = FindRecursive(transform, "GuestText")?.GetComponent<Text>();
@@ -82,6 +84,8 @@ public class HUDPanel : HUDPanelBase
             loadButton.onClick.AddListener(OnLoadClicked);
         if (expandButton != null)
             expandButton.onClick.AddListener(OnExpandClicked);
+        if (buildButton != null)
+            buildButton.onClick.AddListener(OnBuildClicked);
     }
 
     private void OnEnable()
@@ -449,6 +453,12 @@ public class HUDPanel : HUDPanelBase
 
         manager.furniturePlacer.LoadAllFurniture(manager.furnitureDatabase);
         UIToast.Show("已读取上次布局");
+    }
+
+    /// <summary>打开建造面板（类型 → 具体建筑 → 场景放置）。面板是暂停类 Popup，关闭后自动恢复摆放输入。</summary>
+    private void OnBuildClicked()
+    {
+        UIManager.ShowPanel<BuildPanel>();
     }
 
     private void OnExpandClicked()

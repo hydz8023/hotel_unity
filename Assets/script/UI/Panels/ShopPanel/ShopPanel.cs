@@ -332,7 +332,7 @@ public class ShopPanel : ShopPanelBase
 
         // 第二行：这件家具到底干什么用的（数值优先）；未解锁时改成「怎么解锁」
         Text functionText = CreateText(item.transform, "Function",
-            locked ? LockText(furniture) : InnFurnitureInfo.FunctionText(furniture), TextAnchor.UpperLeft, 15);
+            locked ? InnFurnitureInfo.LockText(furniture) : InnFurnitureInfo.FunctionText(furniture), TextAnchor.UpperLeft, 15);
         functionText.color = locked ? new Color(0.78f, 0.6f, 0.42f) : new Color(0.72f, 0.78f, 0.72f);
         functionText.supportRichText = true;
         RectTransform functionRect = functionText.GetComponent<RectTransform>();
@@ -374,9 +374,12 @@ public class ShopPanel : ShopPanelBase
     {
         ResolveDependencies();
 
-        // 等级不够（第 13 周）：先拦在这里，给一句「怎么才能买」，而不是让玩家点半天没反应
         int rank = CurrentRank();
-        if (furniture.requiredRank > rank)
+        int silver = wallet != null ? wallet.Silver : 0;
+        InnBuildCheck check = InnBuildRules.Check(furniture, rank, silver);
+
+        // 等级不够（第 13 周）：先拦在这里，给一句「怎么才能买」，而不是让玩家点半天没反应
+        if (check.block == InnBuildBlock.RankLocked)
         {
             SetMessage($"{furniture.furnitureName} 要 {furniture.requiredRank} 级客栈才进得到货（现在 {InnRank.Label(rank)}）");
             UIToast.ShowWarning(
@@ -390,7 +393,7 @@ public class ShopPanel : ShopPanelBase
             return;
         }
 
-        if (furniture.prefab == null)
+        if (check.block == InnBuildBlock.MissingPrefab)
         {
             SetMessage($"商品缺少 Prefab：{furniture.furnitureName}");
             return;
@@ -403,25 +406,21 @@ public class ShopPanel : ShopPanelBase
         }
 
         // 只校验余额，不在此扣款；银两由 PlacementPreview 在落位成功后扣除
-        if (wallet.Silver < furniture.price)
+        if (check.block == InnBuildBlock.NotEnoughSilver)
         {
-            int shortfall = furniture.price - wallet.Silver;
-            SetMessage($"银两不足，还差 {shortfall}");
+            SetMessage($"银两不足，还差 {check.shortfall}");
             UIToast.ShowWarning($"银两不足：{furniture.furnitureName} 需 {furniture.price}，现有 {wallet.Silver}");
+            return;
+        }
+
+        if (check.block == InnBuildBlock.NoFurniture)
+        {
             return;
         }
 
         // 关闭商店（恢复 World 输入）后进入放置预览
         RequestClose();
         placementPreview.StartPlacement(furniture);
-    }
-
-    /// <summary>未解锁时第二行写什么：告诉玩家去哪一级、那一级还带什么好处。</summary>
-    private static string LockText(FurnitureData furniture)
-    {
-        InnRankInfo info = InnRank.Of(furniture.requiredRank);
-        return $"<color=#E0A870>未解锁：{InnRank.Label(furniture.requiredRank)}起售</color>" +
-               $"（升到这一级：客流 +{info.guestBonus}、房费 +{info.roomFeeBonus}）";
     }
 
     private void ClearItems()

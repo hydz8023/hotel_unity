@@ -260,10 +260,10 @@ public static class InnEconomySelfTest
         Check("等级能存进 JSON 再读回来", back != null ? back.innRank : -1, 3);
         Check("JSON 里带着 innRank 字段", json.Contains("innRank"), true);
 
-        // 旧档（version 3）没有这个字段 → 反序列化后是 0，靠 Clamp 兜到 1 级
+        // 旧档（version 3）没有这个字段 → 反序列化走字段初始值 1（兜底后也是 1 级）
         InnLayoutData legacy = JsonUtility.FromJson<InnLayoutData>("{\"version\":3,\"furnitures\":[]}");
-        Check("旧存档读出来等级是 0", legacy != null ? legacy.innRank : -1, 0);
-        Check("旧存档经 Clamp 回到 1 级", InnRank.Clamp(legacy != null ? legacy.innRank : 0), 1);
+        Check("旧存档读出来等级是 1（字段默认兜底）", legacy != null ? legacy.innRank : -1, 1);
+        Check("旧存档经 Clamp 仍是 1 级", InnRank.Clamp(legacy != null ? legacy.innRank : 0), 1);
     }
 
     // ── 辅助 ───────────────────────────────────────────

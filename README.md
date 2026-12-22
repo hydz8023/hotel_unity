@@ -11,7 +11,7 @@ Unity 2022.3.14f1c1 做的单机客栈经营原型，核心命题是「**布置�
 1. 用 Unity Hub 打开本工程（**2022.3.14f1c1**，其他版本未验证）。
 2. 打开 `Assets/Scene/StartScene.unity`。
 3. 菜单 **Tools/客栈/烘焙地面 NavMesh** —— 首次打开或改过场景后必须做一次，否则店小二会退化成直线移动。
-4. 点 Play。客栈建筑已经静态烘焙在场景里，**不用运行就能看见**。
+4. 点 Play，在主界面点「开始经营」。客栈建筑烘焙在环境预制体 `Assets/Prefabs/Environments/InnEnvironment_Default.prefab` 里，进入游戏后由 `InnEnvironmentManager` 动态加载；想不运行就看整体比例，直接双击这个预制体。
 
 没保存过的开局是 5×5 的地、150 两银子、第 1 天。
 
