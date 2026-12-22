@@ -1814,7 +1814,7 @@ public class InnDirector : MonoBehaviour
 
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
         }
 
         // 主界面还开着就不算营业时间：等 HUD 打开（EnterGame）后再开局

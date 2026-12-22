@@ -28,6 +28,7 @@ public static class InnShellSelfTest
         failures.Clear();
 
         CheckBasics();
+        CheckZoneLayouts();
         CheckCoversGrid();
         CheckNoWallOnCameraSide();
         CheckEntrancePathClear();
@@ -280,7 +281,7 @@ public static class InnShellSelfTest
             return;
         }
 
-        GridSystem grid = Object.FindObjectOfType<GridSystem>();
+        GridSystem grid = InnZoneManager.ResolveHallGrid();
         Check("场景里有 GridSystem", grid != null, true);
         if (grid == null)
         {
@@ -288,17 +289,96 @@ public static class InnShellSelfTest
         }
 
         List<ShellPart> parts = InnShellLayout.Build(grid.gridSize.x, grid.gridSize.y, grid.cellSize);
-        int lanterns = 0;
+        Check("大堂烘焙尺寸与 GridSystem 一致（改了 gridSize 要重烘）", shell.BakedSize == grid.gridSize, true);
+        Check("大堂 Shell 子对象数 = 零件 + 灯笼灯", root.childCount, parts.Count + CountLanterns(parts));
+
+        // 二楼 / 后院：子根各挂 InnShell，尺寸按默认分区网格
+        Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+        string[] zoneNames = { "SecondFloor", "Courtyard" };
+        int[] zoneIds = { 1, 2 };
+        for (int z = 0; z < zoneNames.Length; z++)
+        {
+            Transform zoneRoot = entry.prefab.transform.Find(zoneNames[z]);
+            InnShell zoneShell = zoneRoot != null ? zoneRoot.GetComponent<InnShell>() : null;
+            Transform zoneBaked = zoneShell != null ? zoneShell.transform.Find("Shell") : null;
+            Check($"{zoneNames[z]} 子根存在且挂了 InnShell（分区号 {zoneIds[z]}）",
+                zoneShell != null && zoneShell.ZoneIndex == zoneIds[z], true);
+            if (zoneShell == null || zoneBaked == null)
+            {
+                continue;
+            }
+
+            List<ShellPart> zoneParts = InnShellLayout.BuildFor(zoneIds[z], zoneSize.x, zoneSize.y, grid.cellSize);
+            Check($"{zoneNames[z]} 烘焙尺寸 = {zoneSize.x}×{zoneSize.y}", zoneShell.BakedSize == zoneSize, true);
+            Check($"{zoneNames[z]} Shell 子对象数 = 零件 + 灯笼灯",
+                zoneBaked.childCount, zoneParts.Count + CountLanterns(zoneParts));
+        }
+    }
+
+    private static int CountLanterns(List<ShellPart> parts)
+    {
+        int count = 0;
         for (int i = 0; i < parts.Count; i++)
         {
-            if (parts[i].name.StartsWith("lantern_") && parts[i].name.EndsWith("_body"))
+            if (InnShellLayout.IsLanternBody(parts[i].name))
             {
-                lanterns++;
+                count++;
             }
         }
+        return count;
+    }
 
-        Check("烘焙尺寸与 GridSystem 一致（改了 gridSize 要重烘）", shell.BakedSize == grid.gridSize, true);
-        Check("Shell 子对象数 = 零件 + 灯笼灯", root.childCount, parts.Count + lanterns);
+    // ── 分区布局：配色 / 命名 / 尺寸 / 不埋地 / 近侧不挡视线 ────────────
+    private static void CheckZoneLayouts()
+    {
+        var palette = new HashSet<string>(InnShell.PaletteKeys);
+        string[] labels = { "二楼", "后院" };
+        int[] zones = { 1, 2 };
+
+        for (int z = 0; z < zones.Length; z++)
+        {
+            List<ShellPart> parts = InnShellLayout.BuildFor(zones[z], 5, 5, 1f);
+            Check($"{labels[z]}零件数 ≥ 30", parts.Count >= 30, true);
+
+            var names = new HashSet<string>();
+            bool dup = false, colorOk = true, sizeOk = true, aboveGround = true, nearSideOk = true;
+            string intruder = null;
+            const float half = 2.5f;
+            float nearEdge = half + InnShellLayout.Margin - 0.45f;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                ShellPart p = parts[i];
+                if (!names.Add(p.name)) dup = true;
+                if (p.color != "text" && !palette.Contains(p.color)) colorOk = false;
+                if (p.sx <= 0f || p.sy <= 0f || p.sz <= 0f) sizeOk = false;
+                if (!p.name.StartsWith("floor_") && p.y - p.sy * 0.5f < -0.012f) aboveGround = false;
+                if (IsTallWall(p, half) && !IsBehind(p, nearEdge))
+                {
+                    nearSideOk = false;
+                    intruder = p.name;
+                }
+            }
+
+            Check($"{labels[z]}零件名唯一", dup, false);
+            Check($"{labels[z]}配色键都在 PaletteKeys 里", colorOk, true);
+            Check($"{labels[z]}没有零尺寸零件", sizeOk, true);
+            Check($"{labels[z]}除地板外没有零件埋进地面", aboveGround, true);
+            Check($"{labels[z]}面向相机的 -X/-Z 侧没有大面高墙" + (intruder != null ? $"（违规：{intruder}）" : ""),
+                nearSideOk, true);
+        }
+
+        List<ShellPart> second = InnShellLayout.BuildFor(1, 5, 5, 1f);
+        Check("二楼有走廊灯笼两盏", CountLanterns(second), 2);
+        List<ShellPart> courtyard = InnShellLayout.BuildFor(2, 5, 5, 1f);
+        bool hasWell = false, hasHearth = false;
+        foreach (ShellPart p in courtyard)
+        {
+            if (p.name == "well_base") hasWell = true;
+            if (p.name == "shed_hearth") hasHearth = true;
+        }
+        Check("后院有水井", hasWell, true);
+        Check("后院有灶台", hasHearth, true);
     }
 
     // ── 扩建后仍然成立（9×9 是上限）──────────────────────

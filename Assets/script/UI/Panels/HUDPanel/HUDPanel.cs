@@ -86,6 +86,13 @@ public class HUDPanel : HUDPanelBase
             expandButton.onClick.AddListener(OnExpandClicked);
         if (buildButton != null)
             buildButton.onClick.AddListener(OnBuildClicked);
+
+        // 区域页签（大堂 / 二楼 / 后院）：HUD 预制体里没有，代码挂在顶部居中；没有分区管理器就跳过
+        InnZoneManager zoneManager = InnZoneManager.Instance != null
+            ? InnZoneManager.Instance
+            : FindObjectOfType<InnZoneManager>();
+        if (zoneManager != null)
+            InnZoneTabBar.Attach(transform, zoneManager);
     }
 
     private void OnEnable()

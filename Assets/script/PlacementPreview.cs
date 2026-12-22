@@ -23,13 +23,38 @@ public class PlacementPreview : MonoBehaviour
     
     void Start()
     {
-        // 优先使用 Inspector 注入的引用；未分配时回退到场景查找（兼容旧场景）
+        // 优先使用 Inspector 注入的引用；未分配时回退到场景主网格（大堂），兼容旧场景
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
             if (gridSystem == null)
                 Debug.LogWarning("[PlacementPreview] 未分配 GridSystem 引用，且场景中未找到。");
         }
+    }
+
+    /// <summary>当前操作分区的网格（切区后跟着换，预览才会落到本区地面高度上）。</summary>
+    private GridSystem ResolveGrid()
+    {
+        if (furniturePlacer == null)
+        {
+            furniturePlacer = FindObjectOfType<FurniturePlacer>();
+        }
+
+        if (furniturePlacer != null)
+        {
+            GridSystem active = furniturePlacer.ActiveGrid;
+            if (active != null)
+            {
+                return active;
+            }
+        }
+
+        if (gridSystem == null)
+        {
+            gridSystem = InnZoneManager.ResolveHallGrid();
+        }
+
+        return gridSystem;
     }
     
     void Update()
@@ -37,21 +62,27 @@ public class PlacementPreview : MonoBehaviour
         if (!isPlacing) return;
         if (!GameInputGate.AllowsWorldInput) return;
         
-        // 预览跟随鼠标
+        // 预览跟随鼠标（地面高度按当前分区，二楼是抬高的）
+        GridSystem grid = ResolveGrid();
+        if (grid == null)
+        {
+            return;
+        }
+
         Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
-        Plane groundPlane = new Plane(Vector3.up, Vector3.zero);
+        Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, grid.BaseY, 0f));
         
         if (groundPlane.Raycast(ray, out float enter))
         {
             Vector3 targetPos = ray.GetPoint(enter);
-            Vector3 snappedPos = gridSystem.SnapToGrid(targetPos);
+            Vector3 snappedPos = grid.SnapToGrid(targetPos);
             previewObject.transform.position = snappedPos;
             
             // 获取家具占用的网格尺寸（考虑旋转后交换长宽，与落位 footprint 一致）
             Vector2Int gridSize = GridSystem.GetFootprint(pendingFurniture.GridSizeInt, previewObject.transform.eulerAngles.y);
             
             // 检查是否可放置
-            bool isValid = gridSystem.IsPositionAvailable(snappedPos, gridSize);
+            bool isValid = grid.IsPositionAvailable(snappedPos, gridSize);
             SetPreviewMaterial(isValid);
             
             // 点击放置

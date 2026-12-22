@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
@@ -16,12 +17,33 @@ using UnityEngine;
 [InitializeOnLoad]
 public static class SelfTestRunner
 {
-    private const string FlagPath = "Temp/run_all_selftests.flag";
-    private const string OutPath = "Temp/selftest_report.txt";
+    // 用工程根绝对路径：编辑器进程的当前目录不一定是工程根（从 Hub 启动时尤其如此），
+    // 写相对路径会出现「旗标放在工程 Temp 下却永远读不到」。
+    private static string ProjectRoot => Path.GetDirectoryName(Application.dataPath);
+    private static string FlagPath => Path.Combine(ProjectRoot, "Temp", "run_all_selftests.flag");
+    private static string OutPath => Path.Combine(ProjectRoot, "Temp", "selftest_report.txt");
 
     static SelfTestRunner()
     {
         EditorApplication.delayCall += TryRunFromFlag;
+    }
+
+    /// <summary>
+    /// 批处理（-batchMode -executeMethod SelfTestRunner.RunAll）启动时没有打开任何场景，
+    /// 建筑 / 寻路 / 烘焙校验依赖 StartScene 里的 GridSystem：没找到就先把 StartScene 打开。
+    /// </summary>
+    private static void EnsureSceneLoaded()
+    {
+        if (UnityEngine.Object.FindObjectOfType<GridSystem>() != null)
+        {
+            return;
+        }
+
+        const string scenePath = "Assets/Scene/StartScene.unity";
+        if (File.Exists(Path.Combine(ProjectRoot, scenePath)))
+        {
+            EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+        }
     }
 
     private static void TryRunFromFlag()
@@ -36,6 +58,8 @@ public static class SelfTestRunner
     [MenuItem("Tools/客栈/自检 全部（汇总）")]
     public static void RunAll()
     {
+        EnsureSceneLoaded();
+
         StringBuilder report = new StringBuilder();
         report.AppendLine("==== 全量自检汇总 @ " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " ====");
         report.AppendLine("isPlaying=" + EditorApplication.isPlaying + " isCompiling=" + EditorApplication.isCompiling);
@@ -74,6 +98,7 @@ public static class SelfTestRunner
             "InnStaffSkillSelfTest",
             "InnPerfSelfTest",
             "InnShellSelfTest",
+            "InnZoneSelfTest",
         };
 
         List<KeyValuePair<LogType, string>> curLogs = new List<KeyValuePair<LogType, string>>();

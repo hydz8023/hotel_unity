@@ -500,8 +500,63 @@ def load_materials():
     return table
 
 
-def build_blocks(data, shell_tr, ids, materials, font_guid):
-    parts = data["parts"]
+ZONE_ROOT_SPECS = [
+    ("SecondFloor", 1, (0.0, 3.2, 0.0)),   # 与 InnZoneManager.DefaultSecondFloorOrigin 一致
+    ("Courtyard", 2, (0.0, 0.0, 8.0)),     # 与 InnZoneManager.DefaultCourtyardOrigin 一致
+]
+
+
+def is_lantern_body(name):
+    """灯笼本体（红框）：大厅叫 lantern_gate_*_body，分区叫 lantern2_*_body，按包含判定。"""
+    return bool(name) and name.endswith("_body") and "lantern" in name
+
+
+def child_named(scene, parent_tr, name):
+    for child in scene.children(parent_tr):
+        go = scene.go_of(child)
+        if go is not None and re.search(r"^  m_Name: %s$" % re.escape(name),
+                                        scene.body(go), re.M):
+            return child
+    return None
+
+
+def rewrite_shell_body(body, fid, go, zone_index, grid, cell):
+    """改写一份 InnShell 组件块：换 fileID / 所属 GO，写入分区号与烘焙尺寸。"""
+    body = re.sub(r"^--- !u!114 &\d+", "--- !u!114 &%d" % fid, body, count=1, flags=re.M)
+    body = re.sub(r"  m_GameObject: \{fileID: \d+\}",
+                  "  m_GameObject: {fileID: %d}" % go, body, count=1)
+    body = re.sub(r"  zoneIndex: -?\d+\n", "", body)
+    body = re.sub(r"  bakedSize: \{x: \d+, y: \d+\}\n", "", body)
+    body = re.sub(r"  bakedCell: [\d.]+\n", "", body)
+    body = body.replace(
+        "  castShadows:",
+        "  zoneIndex: %d\n  bakedSize: {x: %d, y: %d}\n  bakedCell: %s\n  castShadows:"
+        % (zone_index, grid[0], grid[1], num(cell)),
+        1,
+    )
+    return body
+
+
+def append_chunks(scene, chunks):
+    for chunk in chunks:
+        match = BLOCK_RE.match(chunk)
+        fid, cls = int(match.group(2)), int(match.group(1))
+        scene.order.append(fid)
+        scene.blocks[fid] = (cls, chunk)
+
+
+def drop_children_named(scene, parent_tr, names):
+    """删掉 parent 下指定名字的子对象整棵子树，返回删掉的对象数。"""
+    doomed = set()
+    for name in names:
+        tr = child_named(scene, parent_tr, name)
+        if tr is not None:
+            doomed |= scene.subtree(tr)
+    scene.drop(doomed)
+    return len(doomed)
+
+
+def build_blocks(parts, shell_tr, ids, materials, font_guid):
     child_transforms = []
     out = []
 
@@ -513,10 +568,10 @@ def build_blocks(data, shell_tr, ids, materials, font_guid):
         out.extend(blocks)
         child_transforms.append(tr)
 
-    # 灯笼里的暖光：只有 lantern_*_body 加一盏点光
+    # 灯笼里的暖光：只有 *lantern*_body 加一盏点光
     for part in parts:
         name = part["name"]
-        if not name.startswith("lantern_") or not name.endswith("_body"):
+        if not is_lantern_body(name):
             continue
         go, tr, light = ids.next(), ids.next(), ids.next()
         out.extend([
@@ -529,6 +584,19 @@ def build_blocks(data, shell_tr, ids, materials, font_guid):
         child_transforms.append(tr)
 
     return out, child_transforms
+
+
+def build_shell_subtree(parent_tr, parts, ids, materials, font_guid):
+    """在 parent_tr 下建一个 Shell 节点 + 全部零件（+ 灯笼点光），返回 (shell_tr, 块列表)。"""
+    shell_go, shell_tr = ids.next(), ids.next()
+    blocks, children = build_blocks(parts, shell_tr, ids, materials, font_guid)
+    chunks = [
+        go_block(shell_go, SHELL_ROOT_NAME, IGNORE_RAYCAST_LAYER, [shell_tr]),
+        transform_block(shell_tr, shell_go, vec3(0, 0, 0), quat_str(0, 0, 0),
+                        vec3(1, 1, 1), children, parent_tr, vec3(0, 0, 0)),
+    ]
+    chunks.extend(blocks)
+    return shell_tr, chunks
 
 
 def build_cube(part, shell_tr, ids, materials):
@@ -581,52 +649,63 @@ def bake(scene, grid):
     data = run_dump(grid)
     materials = load_materials()
     font_guid = guid_of(FONT_META)
+    shell_script = guid_of(os.path.join(ROOT, "Assets", "script", "InnShell.cs.meta"))
 
     host_go = scene.go_named(INN_SHELL_NAME)
     if host_go is None:
         raise SystemExit("[错误] 场景里找不到 %s，先确认它是装配点" % INN_SHELL_NAME)
     host_tr = scene.transform_of(host_go)
 
-    # 1) 删掉上一次烘焙的 Shell 子树
-    removed = 0
-    old_shell = None
-    for child in scene.children(host_tr):
-        if scene.go_of(child) and scene.blocks[scene.go_of(child)][0] == 1:
-            name = re.search(r"m_Name: (.*)", scene.body(scene.go_of(child))).group(1)
-            if name == SHELL_ROOT_NAME:
-                old_shell = child
-                break
-    if old_shell is not None:
-        doomed = scene.subtree(old_shell)
-        removed = len(doomed)
-        scene.drop(doomed)
+    host_mb = None
+    for cid in scene.components(host_go):
+        cls, body = scene.blocks.get(cid, (0, ""))
+        if cls == 114 and shell_script in body:
+            host_mb = cid
+            break
+    if host_mb is None:
+        raise SystemExit("[错误] InnEnvironment 根节点上没有 InnShell 组件")
+
+    # 1) 删掉上一次烘焙的 Shell 与两个分区根（整棵子树）
+    removed = drop_children_named(scene, host_tr,
+                                  [SHELL_ROOT_NAME] + [n for n, _, _ in ZONE_ROOT_SPECS])
 
     used = set(scene.blocks.keys())
     ids = Ids(ID_BASE, used)
+    chunks = []
 
-    # 2) Shell 父节点 + 全部零件
-    shell_go, shell_tr = ids.next(), ids.next()
-    blocks, children = build_blocks(data, shell_tr, ids, materials, font_guid)
-    shell_body = [
-        go_block(shell_go, SHELL_ROOT_NAME, IGNORE_RAYCAST_LAYER, [shell_tr]),
-        transform_block(shell_tr, shell_go, vec3(0, 0, 0), quat_str(0, 0, 0),
-                        vec3(1, 1, 1), children, host_tr, vec3(0, 0, 0)),
-    ]
+    # 2) 大堂：Shell 直接挂在 InnEnvironment 根节点下，复用根上已有的 InnShell
+    shell_tr, hall_chunks = build_shell_subtree(host_tr, data["parts"], ids, materials, font_guid)
+    chunks.extend(hall_chunks)
+    root_children = [shell_tr]
 
-    # 3) 挂进 InnEnvironment 根节点，并写入烘焙尺寸
-    #    环境预制体没有场景的 SceneRoots 块，find_first 返回 None 时直接追加到块列表末尾
-    scene.set_children(host_tr, [shell_tr])
-    shell_fid = scene.find_first(1660057539)
-    for chunk in shell_body + blocks:
-        match = BLOCK_RE.match(chunk)
-        fid, cls = int(match.group(2)), int(match.group(1))
-        idx = scene.order.index(shell_fid) if shell_fid in scene.order else len(scene.order)
-        scene.order.insert(idx, fid)
-        scene.blocks[fid] = (cls, chunk)
+    # 3) 二楼 / 后院：各一个子根（挂 InnShell，材质表照抄根节点），下面再挂 Shell
+    zone_map = {z["name"]: z for z in data.get("zones", [])}
+    for name, zone_index, pos in ZONE_ROOT_SPECS:
+        zdata = zone_map.get(name)
+        if zdata is None:
+            raise SystemExit("[错误] 零件表缺分区 %s" % name)
 
+        zgo, ztr, zmb = ids.next(), ids.next(), ids.next()
+        zshell_tr, zchunks = build_shell_subtree(ztr, zdata["parts"], ids, materials, font_guid)
+        zbody = rewrite_shell_body(scene.body(host_mb), zmb, zgo, zone_index,
+                                   (zdata["w"], zdata["h"]), 1.0)
+        chunks.extend([
+            go_block(zgo, name, IGNORE_RAYCAST_LAYER, [ztr, zmb]),
+            transform_block(ztr, zgo, vec3(*pos), quat_str(0, 0, 0),
+                            vec3(1, 1, 1), [zshell_tr], host_tr, vec3(0, 0, 0)),
+            zbody,
+        ])
+        chunks.extend(zchunks)
+        root_children.append(ztr)
+
+    append_chunks(scene, chunks)
+    scene.set_children(host_tr, root_children)
+
+    # 4) 根节点 InnShell 写回烘焙尺寸，并补上 zoneIndex: 0
     set_baked(scene, host_go, grid, 1.0)
 
-    return data, removed, len(children)
+    total = len(data["parts"]) + sum(len(z["parts"]) for z in data.get("zones", []))
+    return data, removed, total
 
 
 def set_baked(scene, host_go, grid, cell):
@@ -635,17 +714,53 @@ def set_baked(scene, host_go, grid, cell):
         cls, body = scene.blocks.get(cid, (0, ""))
         if cls != 114 or script not in body:
             continue
-        body = re.sub(r"  bakedSize: \{x: \d+, y: \d+\}\n", "", body)
-        body = re.sub(r"  bakedCell: [\d.]+\n", "", body)
-        body = body.replace("  castShadows:", "  bakedSize: {x: %d, y: %d}\n  bakedCell: %s\n  castShadows:"
-                            % (grid[0], grid[1], num(cell)), 1)
-        scene.blocks[cid] = (114, body)
+        scene.blocks[cid] = (114, rewrite_shell_body(body, cid, host_go, 0, grid, cell))
         return
     raise SystemExit("[错误] InnEnvironment 上找不到 InnShell 组件")
 
 
+def verify_shell(scene, label, shell_tr, parts, known_materials, problems):
+    kids = scene.children(shell_tr)
+    expect_lights = len([p for p in parts if is_lantern_body(p["name"])])
+    expected = len(parts) + expect_lights
+    if len(kids) != expected:
+        problems.append("%s Shell 子节点 %d 个，零件表 %d + %d 盏灯"
+                        % (label, len(kids), len(parts), expect_lights))
+
+    # 每个子节点都要有 MeshRenderer（或 Canvas/Light），材质 guid 必须存在；父子要对称
+    cubes = texts = lights = 0
+    for tr in kids:
+        go = scene.go_of(tr)
+        if go is None:
+            problems.append("%s：Transform %d 没有 GameObject" % (label, tr))
+            continue
+        comps = scene.components(go)
+        classes = {scene.blocks[c][0] for c in comps if c in scene.blocks}
+        name = re.search(r"m_Name: (.*)", scene.body(go)).group(1)
+        if 23 in classes:
+            cubes += 1
+            m = re.search(r"m_Materials:\n  - \{fileID: 2100000, guid: (\w+), type: 2\}",
+                          scene.body(next(c for c in comps if scene.blocks[c][0] == 23)))
+            if not m or m.group(1) not in known_materials:
+                problems.append("%s：%s 的材质引用解析不了" % (label, name))
+        elif 223 in classes:
+            texts += 1
+        elif 108 in classes:
+            lights += 1
+        else:
+            problems.append("%s：%s 没有渲染组件" % (label, name))
+
+        if f"m_Father: {{fileID: {shell_tr}}}" not in scene.body(tr):
+            problems.append("%s：Transform %d 的 m_Father 不是 Shell" % (label, tr))
+
+    if lights != expect_lights:
+        problems.append("%s：灯笼灯 %d 盏，应为 %d" % (label, lights, expect_lights))
+
+    print("  %s：方块 %d · 匾额 %d · 灯 %d" % (label, cubes, texts, lights))
+
+
 def verify(scene, data, grid):
-    """烘焙后自检：对象数、父子、材质引用、fileID 唯一。"""
+    """烘焙后自检：三区对象数、父子、材质引用、fileID 唯一。"""
     problems = []
 
     fids = scene.order
@@ -653,54 +768,66 @@ def verify(scene, data, grid):
         problems.append("fileID 重复")
 
     host_go = scene.go_named(INN_SHELL_NAME)
+    if host_go is None:
+        return ["找不到 InnEnvironment 根节点"]
     host_tr = scene.transform_of(host_go)
-    shells = [c for c in scene.children(host_tr)
-              if scene.go_of(c) and SHELL_ROOT_NAME in scene.body(scene.go_of(c))]
-    if len(shells) != 1:
-        problems.append("InnEnvironment 下的 Shell 子节点数量 = %d（应为 1）" % len(shells))
-        return problems
-
-    shell_tr = shells[0]
-    kids = scene.children(shell_tr)
-
-    expect_lights = len([p for p in data["parts"]
-                         if p["name"].startswith("lantern_") and p["name"].endswith("_body")])
-    expected = len(data["parts"]) + expect_lights
-    if len(kids) != expected:
-        problems.append("Shell 子节点 %d 个，零件表 %d + %d 盏灯" % (len(kids), len(data["parts"]), expect_lights))
-
-    # 每个子节点都要有 MeshRenderer（或 Canvas），材质 guid 必须存在
     known_materials = set(load_materials().values())
-    cubes = texts = lights = 0
-    for tr in kids:
-        go = scene.go_of(tr)
-        if go is None:
-            problems.append("Transform %d 没有 GameObject" % tr)
+    shell_script = guid_of(os.path.join(ROOT, "Assets", "script", "InnShell.cs.meta"))
+
+    def mb_body(go, guid):
+        for cid in scene.components(go):
+            cls, body = scene.blocks.get(cid, (0, ""))
+            if cls == 114 and guid in body:
+                return body
+        return None
+
+    # 大堂
+    hall_body = mb_body(host_go, shell_script)
+    if hall_body is None:
+        problems.append("InnEnvironment 根节点上没有 InnShell")
+    else:
+        if "zoneIndex: 0" not in hall_body:
+            problems.append("InnEnvironment 的 InnShell 缺 zoneIndex: 0")
+        if "bakedSize: {x: %d, y: %d}" % (grid[0], grid[1]) not in hall_body:
+            problems.append("InnEnvironment 烘焙尺寸不是 %d×%d" % (grid[0], grid[1]))
+
+    hall_shell = child_named(scene, host_tr, SHELL_ROOT_NAME)
+    if hall_shell is None:
+        problems.append("InnEnvironment 下找不到 Shell 子节点")
+    else:
+        verify_shell(scene, "大堂", hall_shell, data["parts"], known_materials, problems)
+
+    # 二楼 / 后院
+    zone_map = {z["name"]: z for z in data.get("zones", [])}
+    for name, zone_index, pos in ZONE_ROOT_SPECS:
+        zdata = zone_map.get(name)
+        if zdata is None:
+            problems.append("零件表缺分区 %s" % name)
             continue
-        comps = scene.components(go)
-        classes = {scene.blocks[c][0] for c in comps if c in scene.blocks}
-        if 23 in classes:
-            cubes += 1
-            m = re.search(r"m_Materials:\n  - \{fileID: 2100000, guid: (\w+), type: 2\}",
-                          scene.body(next(c for c in comps if scene.blocks[c][0] == 23)))
-            if not m or m.group(1) not in known_materials:
-                problems.append("%s 的材质引用解析不了" % re.search(r"m_Name: (.*)", scene.body(go)).group(1))
-        elif 223 in classes:
-            texts += 1
-        elif 108 in classes:
-            lights += 1
+
+        ztr = child_named(scene, host_tr, name)
+        if ztr is None:
+            problems.append("InnEnvironment 下找不到 %s 子根" % name)
+            continue
+
+        body = mb_body(scene.go_of(ztr), shell_script)
+        if body is None:
+            problems.append("%s 子根上没有 InnShell" % name)
         else:
-            problems.append("%s 没有渲染组件" % re.search(r"m_Name: (.*)", scene.body(go)).group(1))
+            if ("zoneIndex: %d" % zone_index) not in body:
+                problems.append("%s 的 zoneIndex 应为 %d" % (name, zone_index))
+            if "bakedSize: {x: %d, y: %d}" % (zdata["w"], zdata["h"]) not in body:
+                problems.append("%s 烘焙尺寸不是 %d×%d" % (name, zdata["w"], zdata["h"]))
 
-    if lights != expect_lights:
-        problems.append("灯笼灯 %d 盏，应为 %d" % (lights, expect_lights))
+        if ("m_LocalPosition: %s" % vec3(*pos)) not in scene.body(ztr):
+            problems.append("%s 的 localPosition 不是 %s" % (name, vec3(*pos)))
 
-    # 父子对称
-    for tr in kids:
-        if f"m_Father: {{fileID: {shell_tr}}}" not in scene.body(tr):
-            problems.append("Transform %d 的 m_Father 不是 Shell" % tr)
+        zshell = child_named(scene, ztr, SHELL_ROOT_NAME)
+        if zshell is None:
+            problems.append("%s 下找不到 Shell 子节点" % name)
+        else:
+            verify_shell(scene, name, zshell, zdata["parts"], known_materials, problems)
 
-    print("  方块 %d · 匾额 %d · 灯 %d" % (cubes, texts, lights))
     return problems
 
 

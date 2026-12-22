@@ -19,6 +19,8 @@ public static class InnShellBaker
 {
     private const string EnvironmentsDir = "Assets/Prefabs/Environments";
     private const string ShellName = "Shell";
+    private const string SecondFloorName = "SecondFloor";
+    private const string CourtyardName = "Courtyard";
     private const int IgnoreRaycastLayer = 2;
     private const string BundledFontPath = "Fonts/NotoSansCJKsc-Regular";
 
@@ -31,7 +33,7 @@ public static class InnShellBaker
             return;
         }
 
-        GridSystem grid = Object.FindObjectOfType<GridSystem>();
+        GridSystem grid = InnZoneManager.ResolveHallGrid();
         if (grid == null)
         {
             EditorUtility.DisplayDialog("烘焙客栈建筑", "场景里找不到 GridSystem，请先打开 StartScene。", "好");
@@ -47,6 +49,9 @@ public static class InnShellBaker
         }
 
         Vector2Int size = grid.gridSize;
+        Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+        Vector3 secondFloorPos = InnZoneManager.DefaultSecondFloorOrigin;
+        Vector3 courtyardPos = InnZoneManager.DefaultCourtyardOrigin;
         float cell = grid.cellSize;
         int baked = 0;
         int failed = 0;
@@ -65,39 +70,28 @@ public static class InnShellBaker
             try
             {
                 InnShell shell = root.GetComponent<InnShell>();
-                int removed = DestroyOldShell(shell.transform);
-
-                GameObject shellRoot = new GameObject(ShellName);
-                shellRoot.layer = IgnoreRaycastLayer;
-                shellRoot.transform.SetParent(shell.transform, false);
-                List<ShellPart> parts = InnShellLayout.Build(size.x, size.y, cell);
+                shell.SetZone(0);
                 Material[] palette = ReadPalette(shell);
                 Mesh cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
 
-                int cubes = 0;
-                int texts = 0;
-                for (int p = 0; p < parts.Count; p++)
-                {
-                    ShellPart part = parts[p];
-                    if (part.color == "text" && !string.IsNullOrEmpty(part.text))
-                    {
-                        BuildText(part, shellRoot.transform);
-                        texts++;
-                    }
-                    else
-                    {
-                        BuildCube(part, shellRoot.transform, cube, palette);
-                        cubes++;
-                    }
-                }
-
-                int lights = AddLanternLights(parts, shellRoot.transform);
+                // 大堂
+                int removed = DestroyOldShell(shell.transform, ShellName);
+                BuildShellNode(shell.transform, ShellName, shell, size, cell, palette, cube,
+                    out int cubes, out int texts, out int lights);
                 shell.MarkBaked(size, cell);
+
+                // 二楼 / 后院：子根各挂一个 InnShell（材质表照抄根节点），下面再挂 Shell
+                int zoneCubes = 0;
+                int zoneLights = 0;
+                BuildZoneRoot(root.transform, SecondFloorName, 1, secondFloorPos, zoneSize, cell,
+                    shell, palette, cube, ref zoneCubes, ref zoneLights, ref removed);
+                BuildZoneRoot(root.transform, CourtyardName, 2, courtyardPos, zoneSize, cell,
+                    shell, palette, cube, ref zoneCubes, ref zoneLights, ref removed);
 
                 PrefabUtility.SaveAsPrefabAsset(root, paths[i]);
                 baked++;
-                Debug.Log($"[InnShellBaker] 已烘焙 {paths[i]}（{size.x}×{size.y}）：清理旧对象 {removed} 个，" +
-                          $"方块 {cubes}、匾额 {texts}、灯笼灯 {lights}。");
+                Debug.Log($"[InnShellBaker] 已烘焙 {paths[i]}（大堂 {size.x}×{size.y} + 二楼/后院 {zoneSize.x}×{zoneSize.y}）：" +
+                          $"清理旧对象 {removed} 个，大堂方块 {cubes}、匾额 {texts}、灯 {lights}；分区方块 {zoneCubes}、灯 {zoneLights}。");
             }
             finally
             {
@@ -112,7 +106,7 @@ public static class InnShellBaker
     [MenuItem("Tools/客栈/校验客栈烘焙", false, 21)]
     public static void Verify()
     {
-        GridSystem grid = Object.FindObjectOfType<GridSystem>();
+        GridSystem grid = InnZoneManager.ResolveHallGrid();
         if (grid == null)
         {
             Debug.LogError("[InnShellBaker] 场景里找不到 GridSystem，请先打开 StartScene。");
@@ -126,52 +120,165 @@ public static class InnShellBaker
             return;
         }
 
+        Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
         bool allOk = true;
-        for (int i = 0; i < paths.Length; i++)        {
+        for (int i = 0; i < paths.Length; i++)
+        {
             GameObject asset = AssetDatabase.LoadAssetAtPath<GameObject>(paths[i]);
             InnShell shell = asset != null ? asset.GetComponent<InnShell>() : null;
-            Transform root = asset != null ? asset.transform.Find(ShellName) : null;
-            if (shell == null || root == null)
+            if (shell == null)
             {
-                Debug.LogError($"[InnShellBaker] {paths[i]} 还没烘焙过（找不到 InnShell 或 Shell）。");
+                Debug.LogError($"[InnShellBaker] {paths[i]} 还没烘焙过（找不到 InnShell）。");
                 allOk = false;
                 continue;
             }
 
-            List<ShellPart> parts = InnShellLayout.Build(grid.gridSize.x, grid.gridSize.y, grid.cellSize);
-            int expectLights = 0;
-            for (int p = 0; p < parts.Count; p++)
+            bool ok = VerifyShell(paths[i], "大堂", shell, grid.gridSize, grid.cellSize);
+            if (ok)
             {
-                if (parts[p].name != null && parts[p].name.StartsWith("lantern_")
-                    && parts[p].name.EndsWith("_body"))
+                string[] zoneNames = { SecondFloorName, CourtyardName };
+                int[] zoneIds = { 1, 2 };
+                for (int z = 0; z < zoneNames.Length && ok; z++)
                 {
-                    expectLights++;
+                    Transform zoneRoot = asset.transform.Find(zoneNames[z]);
+                    InnShell zoneShell = zoneRoot != null ? zoneRoot.GetComponent<InnShell>() : null;
+                    if (zoneShell == null || zoneShell.ZoneIndex != zoneIds[z])
+                    {
+                        Debug.LogError($"[InnShellBaker] 校验失败：{paths[i]} 缺少 {zoneNames[z]} 子根（或 zoneIndex 不对）。");
+                        ok = false;
+                        break;
+                    }
+
+                    ok = VerifyShell(paths[i], zoneNames[z], zoneShell, zoneSize, grid.cellSize);
                 }
             }
 
-            int expect = parts.Count + expectLights;
-            int actual = root.childCount;
-            bool sizeOk = shell.BakedSize == grid.gridSize
-                          && Mathf.Approximately(shell.BakedCell, grid.cellSize);
-            bool ok = actual == expect && sizeOk;
-
             if (ok)
             {
-                Debug.Log($"[InnShellBaker] 校验通过：{paths[i]}，{actual} 个子对象，烘焙尺寸与 GridSystem 一致。");
+                Debug.Log($"[InnShellBaker] 校验通过：{paths[i]}，大堂 + 二楼 + 后院三区烘焙尺寸与网格一致。");
             }
             else
             {
                 allOk = false;
-                Debug.LogError($"[InnShellBaker] 校验失败：{paths[i]} 子对象 {actual} 个（应为 {expect}），" +
-                               $"烘焙尺寸 {shell.BakedSize} / {shell.BakedCell}，" +
-                               $"当前 {grid.gridSize} / {grid.cellSize}。点「烘焙客栈建筑到环境预制体」重烘。");
             }
         }
 
         if (allOk)
         {
-            Debug.Log($"[InnShellBaker] 校验通过：{paths.Length} 个环境预制体均与 GridSystem 一致。");
+            Debug.Log($"[InnShellBaker] 校验通过：{paths.Length} 个环境预制体三区均与网格一致。");
         }
+    }
+
+    private static bool VerifyShell(string path, string label, InnShell shell, Vector2Int size, float cell)
+    {
+        Transform root = shell.transform.Find(ShellName);
+        if (root == null)
+        {
+            Debug.LogError($"[InnShellBaker] 校验失败：{path} 的 {label} 还没烘焙过（找不到 Shell）。");
+            return false;
+        }
+
+        List<ShellPart> parts = InnShellLayout.BuildFor(shell.ZoneIndex, size.x, size.y, cell);
+        int expectLights = 0;
+        for (int p = 0; p < parts.Count; p++)
+        {
+            if (InnShellLayout.IsLanternBody(parts[p].name))
+            {
+                expectLights++;
+            }
+        }
+
+        int expect = parts.Count + expectLights;
+        int actual = root.childCount;
+        bool sizeOk = shell.BakedSize == size && Mathf.Approximately(shell.BakedCell, cell);
+        bool ok = actual == expect && sizeOk;
+        if (!ok)
+        {
+            Debug.LogError($"[InnShellBaker] 校验失败：{path} 的 {label} 子对象 {actual} 个（应为 {expect}），" +
+                           $"烘焙尺寸 {shell.BakedSize} / {shell.BakedCell}，应为 {size} / {cell}。" +
+                           "点「烘焙客栈建筑到环境预制体」重烘。");
+        }
+
+        return ok;
+    }
+
+    private static void BuildZoneRoot(Transform parent, string name, int zoneIndex, Vector3 localPos,
+        Vector2Int size, float cell, InnShell source, Material[] palette, Mesh cube,
+        ref int cubes, ref int lights, ref int removed)
+    {
+        Transform old = parent.Find(name);
+        if (old != null)
+        {
+            removed += CountAll(old);
+            Object.DestroyImmediate(old.gameObject);
+        }
+
+        GameObject zoneGo = new GameObject(name);
+        zoneGo.layer = IgnoreRaycastLayer;
+        zoneGo.transform.SetParent(parent, false);
+        zoneGo.transform.localPosition = localPos;
+
+        InnShell zoneShell = zoneGo.AddComponent<InnShell>();
+        zoneShell.SetZone(zoneIndex);
+        CopyAppearance(source, zoneShell);
+        BuildShellNode(zoneShell.transform, ShellName, zoneShell, size, cell, palette, cube,
+            out int c, out int t, out int l);
+        zoneShell.MarkBaked(size, cell);
+        cubes += c;
+        lights += l;
+    }
+
+    private static void BuildShellNode(Transform host, string nodeName, InnShell shell,
+        Vector2Int size, float cell, Material[] palette, Mesh cube,
+        out int cubes, out int texts, out int lights)
+    {
+        GameObject shellRoot = new GameObject(nodeName);
+        shellRoot.layer = IgnoreRaycastLayer;
+        shellRoot.transform.SetParent(host, false);
+
+        List<ShellPart> parts = InnShellLayout.BuildFor(shell.ZoneIndex, size.x, size.y, cell);
+        cubes = 0;
+        texts = 0;
+        for (int p = 0; p < parts.Count; p++)
+        {
+            ShellPart part = parts[p];
+            if (part.color == "text" && !string.IsNullOrEmpty(part.text))
+            {
+                BuildText(part, shellRoot.transform);
+                texts++;
+            }
+            else
+            {
+                BuildCube(part, shellRoot.transform, cube, palette);
+                cubes++;
+            }
+        }
+
+        lights = AddLanternLights(parts, shellRoot.transform);
+    }
+
+    private static void CopyAppearance(InnShell from, InnShell to)
+    {
+        SerializedObject src = new SerializedObject(from);
+        SerializedObject dst = new SerializedObject(to);
+
+        SerializedProperty srcPalette = src.FindProperty("palette");
+        SerializedProperty dstPalette = dst.FindProperty("palette");
+        if (srcPalette != null && dstPalette != null)
+        {
+            dstPalette.arraySize = srcPalette.arraySize;
+            for (int i = 0; i < srcPalette.arraySize; i++)
+            {
+                dstPalette.GetArrayElementAtIndex(i).objectReferenceValue =
+                    srcPalette.GetArrayElementAtIndex(i).objectReferenceValue;
+            }
+        }
+
+        SerializedProperty cast = src.FindProperty("castShadows");
+        SerializedProperty lantern = src.FindProperty("lanternLights");
+        if (cast != null) dst.FindProperty("castShadows").boolValue = cast.boolValue;
+        if (lantern != null) dst.FindProperty("lanternLights").boolValue = lantern.boolValue;
+        dst.ApplyModifiedPropertiesWithoutUndo();
     }
 
     // ── 装配 ─────────────────────────────────────────
@@ -197,9 +304,9 @@ public static class InnShellBaker
         return paths.ToArray();
     }
 
-    private static int DestroyOldShell(Transform host)
+    private static int DestroyOldShell(Transform host, string nodeName)
     {
-        Transform old = host.Find(ShellName);
+        Transform old = host.Find(nodeName);
         if (old == null)
         {
             return 0;
@@ -291,7 +398,7 @@ public static class InnShellBaker
         for (int i = 0; i < parts.Count; i++)
         {
             ShellPart part = parts[i];
-            if (part.name == null || !part.name.StartsWith("lantern_") || !part.name.EndsWith("_body"))
+            if (!InnShellLayout.IsLanternBody(part.name))
             {
                 continue;
             }

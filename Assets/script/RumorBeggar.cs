@@ -35,7 +35,7 @@ public class RumorBeggar : MonoBehaviour
     {
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
         }
 
         PlaceAtEntrance();

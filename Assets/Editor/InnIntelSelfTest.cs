@@ -98,7 +98,7 @@ public static class InnIntelSelfTest
         Check("脏索引兜破败", InnScenarioTable.At(-1).scenario, InnScenario.Roadside);
 
         // ── 6. 存档 ──
-        Check("存档v11", InnLayoutData.CurrentVersion, 11);
+        Check("存档v12", InnLayoutData.CurrentVersion, 12);
         InnLayoutData fresh = new InnLayoutData();
         Check("新档无包打听", fresh.analystState, "");
         Check("新档无结局", fresh.endingId, "");

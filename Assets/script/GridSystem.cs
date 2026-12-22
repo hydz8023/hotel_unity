@@ -33,6 +33,12 @@ public class GridSystem : MonoBehaviour
     private bool[,] occupiedGrid;  // 占用标记
 
     /// <summary>
+    /// 地面高度（世界 Y）。三区里二楼是抬高的（挂在 y=3.2 的 Zone 根下），
+    /// 吸附/入格/世界坐标换算都要带这层高度，否则家具会掉回一楼。默认 0，老场景行为不变。
+    /// </summary>
+    public float BaseY => transform.position.y;
+
+    /// <summary>
     /// 场地水平范围（世界坐标，含 6 单位高度）。相机遮挡回退用它判断"是否已经出了屋子"（第 23 周）。
     /// 每次取都按当前 gridSize 重算：扩建会改它，缓存住就会用旧尺寸把相机卡在原地。
     /// </summary>
@@ -43,7 +49,7 @@ public class GridSystem : MonoBehaviour
             Vector2 corner = GetGridCornerOrigin();
             float width = gridSize.x * cellSize;
             float depth = gridSize.y * cellSize;
-            Vector3 center = new Vector3(corner.x + width * 0.5f, 3f, corner.y + depth * 0.5f);
+            Vector3 center = new Vector3(corner.x + width * 0.5f, BaseY + 3f, corner.y + depth * 0.5f);
             return new Bounds(center, new Vector3(width, 6f, depth));
         }
     }
@@ -82,7 +88,7 @@ public class GridSystem : MonoBehaviour
         Vector2 cornerOrigin = GetGridCornerOrigin();
         float x = Mathf.Round((worldPos.x - cornerOrigin.x) / cellSize) * cellSize + cornerOrigin.x;
         float z = Mathf.Round((worldPos.z - cornerOrigin.y) / cellSize) * cellSize + cornerOrigin.y;
-        return new Vector3(x, 0, z);
+        return new Vector3(x, BaseY, z);
     }
     
     /// <summary>
@@ -270,7 +276,7 @@ public class GridSystem : MonoBehaviour
 
         return new Vector3(
             cornerOrigin.x + (clampedX + halfX) * cellSize,
-            0f,
+            BaseY,
             cornerOrigin.y + (clampedZ + halfZ) * cellSize);
     }
 
@@ -283,7 +289,7 @@ public class GridSystem : MonoBehaviour
         Vector2 cornerOrigin = GetGridCornerOrigin();
         return new Vector3(
             cornerOrigin.x + (cell.x + 0.5f) * cellSize,
-            0f,
+            BaseY,
             cornerOrigin.y + (cell.y + 0.5f) * cellSize);
     }
 
@@ -301,7 +307,7 @@ public class GridSystem : MonoBehaviour
         float halfZ = Mathf.Max(1, sizeZ) * 0.5f;
         return new Vector3(
             cornerOrigin.x + (gridX + halfX) * cellSize,
-            0f,
+            BaseY,
             cornerOrigin.y + (gridZ + halfZ) * cellSize);
     }
 
@@ -361,15 +367,15 @@ public class GridSystem : MonoBehaviour
         Gizmos.color = Color.gray;
         for (int x = 0; x <= gridSize.x; x++)
         {
-            Vector3 start = new Vector3(cornerOrigin.x + x * cellSize, 0, cornerOrigin.y);
-            Vector3 end = new Vector3(cornerOrigin.x + x * cellSize, 0, cornerOrigin.y + gridSize.y * cellSize);
+            Vector3 start = new Vector3(cornerOrigin.x + x * cellSize, BaseY, cornerOrigin.y);
+            Vector3 end = new Vector3(cornerOrigin.x + x * cellSize, BaseY, cornerOrigin.y + gridSize.y * cellSize);
             Gizmos.DrawLine(start, end);
         }
 
         for (int z = 0; z <= gridSize.y; z++)
         {
-            Vector3 start = new Vector3(cornerOrigin.x, 0, cornerOrigin.y + z * cellSize);
-            Vector3 end = new Vector3(cornerOrigin.x + gridSize.x * cellSize, 0, cornerOrigin.y + z * cellSize);
+            Vector3 start = new Vector3(cornerOrigin.x, BaseY, cornerOrigin.y + z * cellSize);
+            Vector3 end = new Vector3(cornerOrigin.x + gridSize.x * cellSize, BaseY, cornerOrigin.y + z * cellSize);
             Gizmos.DrawLine(start, end);
         }
 
@@ -378,7 +384,7 @@ public class GridSystem : MonoBehaviour
         Vector2 entryOrigin = GetGridCornerOrigin();
         Vector3 entryCenter = new Vector3(
             entryOrigin.x + (entryCell.x + 0.5f) * cellSize,
-            0.05f,
+            BaseY + 0.05f,
             entryOrigin.y + (entryCell.y + 0.5f) * cellSize);
         Gizmos.DrawWireCube(entryCenter, new Vector3(cellSize, 0.02f, cellSize));
 
@@ -396,7 +402,7 @@ public class GridSystem : MonoBehaviour
             {
                 Vector3 cellCenter = new Vector3(
                     cornerOrigin.x + (x + 0.5f) * cellSize,
-                    0.02f,
+                    BaseY + 0.02f,
                     cornerOrigin.y + (z + 0.5f) * cellSize
                 );
                 Handles.Label(cellCenter, $"({x},{z})", labelStyle);

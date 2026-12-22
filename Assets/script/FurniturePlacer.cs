@@ -27,6 +27,9 @@ public class FurniturePlacer : MonoBehaviour
     private Vector2Int originalFootprint;   // 抬起时的原 footprint，拖动期校验收作「自己那块」
     private bool isDragging = false;
     private List<GameObject> placedFurnitures = new List<GameObject>();
+    private GridSystem dragGrid;            // 当前拖动家具所在分区的网格（大堂以外区域不共用主网格）
+    private int dragZone = 0;
+    private InnZoneManager zoneManager;     // 切区时按 FurnitureItem.zone 显隐家具，避免二楼家具悬在大堂上方
 
     // 撤销/重做：只认布局快照，见 InnLayoutHistory 的说明
     private readonly LayoutHistory history = new LayoutHistory();
@@ -55,9 +58,102 @@ public class FurniturePlacer : MonoBehaviour
     /// <summary>
     /// 当前已放置的家具对象（只读视图，调用方不要修改集合）。
     /// 供经营系统查询布置状态，如 InnDirector 组装需求判定快照。
+    /// 包含所有分区；需要分区的调用方自己读 FurnitureItem.zone。
     /// </summary>
     public IReadOnlyList<GameObject> PlacedObjects => placedFurnitures;
+
+    /// <summary>是否正拖着家具（切区前用它决定要不要先把家具放回原位）。</summary>
+    public bool IsDragging => isDragging;
+
+    /// <summary>当前正在操作的分区索引（InnZoneId 整数值；没有分区管理器时就是 0 = 大堂）。</summary>
+    public int CurrentZoneIndex
+    {
+        get
+        {
+            InnZoneManager zones = InnZoneManager.Instance;
+            return zones != null ? (int)zones.CurrentZoneId : 0;
+        }
+    }
+
+    /// <summary>当前正在操作分区的网格；没有分区管理器时退回序列化的主网格（大堂）。</summary>
+    public GridSystem ActiveGrid
+    {
+        get
+        {
+            InnZoneManager zones = InnZoneManager.Instance;
+            if (zones != null && zones.CurrentGrid != null)
+            {
+                return zones.CurrentGrid;
+            }
+
+            if (gridSystem == null)
+            {
+                gridSystem = InnZoneManager.ResolveHallGrid();
+            }
+
+            return gridSystem;
+        }
+    }
+
+    /// <summary>某个分区的网格（0 大堂 / 1 二楼 / 2 后院）。</summary>
+    public static GridSystem GridForZone(int zone)
+    {
+        InnZoneManager zones = InnZoneManager.Instance;
+        if (zones != null)
+        {
+            return zones.GetGrid(zone);
+        }
+
+        return InnZoneManager.ResolveHallGrid();
+    }
+
+    private static int NormalizeZone(int zone)
+    {
+        return zone >= 0 && zone <= (int)InnZoneId.Courtyard ? zone : 0;
+    }
     
+    void Start()
+    {
+        zoneManager = InnZoneManager.Instance != null ? InnZoneManager.Instance : FindObjectOfType<InnZoneManager>();
+        if (zoneManager != null)
+        {
+            zoneManager.OnZoneChanged -= HandleZoneChanged;
+            zoneManager.OnZoneChanged += HandleZoneChanged;
+        }
+
+        RefreshZoneVisibility();
+    }
+
+    void HandleZoneChanged(InnZone zone)
+    {
+        RefreshZoneVisibility();
+    }
+
+    /// <summary>
+    /// 只显示当前区的家具（二楼就在大堂正上方，不隐藏的话切回大堂会看见家具悬在半空）。
+    /// 隐藏只关对象显隐，家具仍在 placedFurnitures 里，占用表 / 存档 / 经营快照照常读得到。
+    /// </summary>
+    public void RefreshZoneVisibility()
+    {
+        int active = CurrentZoneIndex;
+        for (int i = 0; i < placedFurnitures.Count; i++)
+        {
+            GameObject furniture = placedFurnitures[i];
+            if (furniture == null)
+            {
+                continue;
+            }
+
+            FurnitureItem item = furniture.GetComponent<FurnitureItem>();
+            int zone = item != null ? NormalizeZone(item.zone) : 0;
+            bool show = zone == active;
+            if (furniture.activeSelf != show)
+            {
+                furniture.SetActive(show);
+            }
+        }
+    }
+
     void Update()
     {
         // 落盘不依赖输入门禁：弹窗暂停时也应把挂起的变更写完
@@ -74,6 +170,25 @@ public class FurniturePlacer : MonoBehaviour
     void OnDisable()
     {
         FlushLayoutIfDirty(true);
+
+        if (zoneManager != null)
+        {
+            zoneManager.OnZoneChanged -= HandleZoneChanged;
+            zoneManager = null;
+        }
+    }
+
+    void OnEnable()
+    {
+        if (zoneManager == null)
+        {
+            zoneManager = InnZoneManager.Instance != null ? InnZoneManager.Instance : FindObjectOfType<InnZoneManager>();
+            if (zoneManager != null)
+            {
+                zoneManager.OnZoneChanged -= HandleZoneChanged;
+                zoneManager.OnZoneChanged += HandleZoneChanged;
+            }
+        }
     }
 
     void OnApplicationQuit()
@@ -164,6 +279,20 @@ public class FurniturePlacer : MonoBehaviour
             FurnitureItem furnitureItem = hit.collider.GetComponentInParent<FurnitureItem>();
             if (furnitureItem != null)
             {
+                // 只允许操作当前分区的家具：在二楼视角点到大堂的家具（反之亦然）不该拖走
+                dragZone = NormalizeZone(furnitureItem.zone);
+                InnZoneManager zones = InnZoneManager.Instance;
+                if (zones != null && dragZone != (int)zones.CurrentZoneId)
+                {
+                    return;
+                }
+
+                dragGrid = GridForZone(dragZone);
+                if (dragGrid == null)
+                {
+                    return;
+                }
+
                 currentDraggingFurniture = furnitureItem.gameObject;
                 currentFurnitureData = furnitureItem.furnitureData;
                 originalPosition = currentDraggingFurniture.transform.position;
@@ -191,16 +320,25 @@ public class FurniturePlacer : MonoBehaviour
     /// </summary>
     void DragFurniture()
     {
+        if (dragGrid == null)
+        {
+            dragGrid = GridForZone(dragZone);
+            if (dragGrid == null)
+            {
+                return;
+            }
+        }
+
         Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
-        Plane groundPlane = new Plane(Vector3.up, Vector3.zero);
+        Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, dragGrid.BaseY, 0f));
         
         if (groundPlane.Raycast(ray, out float enter))
         {
             Vector3 targetPos = ray.GetPoint(enter);
-            Vector3 snappedPos = gridSystem.SnapToGrid(targetPos);
+            Vector3 snappedPos = dragGrid.SnapToGrid(targetPos);
             
             // 检查位置是否可用（按当前旋转计算 footprint，自己抬起的原格子视为空闲）
-            bool isValid = gridSystem.IsPositionAvailable(
+            bool isValid = dragGrid.IsPositionAvailable(
                 snappedPos,
                 GridSystem.GetFootprint(currentFurnitureData.GridSizeInt, currentDraggingFurniture.transform.eulerAngles.y),
                 originalPosition,
@@ -223,7 +361,8 @@ public class FurniturePlacer : MonoBehaviour
         Vector2Int gridSize = GridSystem.GetFootprint(currentFurnitureData.GridSizeInt, currentDraggingFurniture.transform.eulerAngles.y);
 
         // 检查最终位置是否合法（忽略自己抬起前占的格子）
-        if (gridSystem.IsPositionAvailable(finalPos, gridSize, originalPosition, originalFootprint))
+        bool valid = dragGrid != null && dragGrid.IsPositionAvailable(finalPos, gridSize, originalPosition, originalFootprint);
+        if (valid)
         {
             // 更新数据
             FurnitureItem item = currentDraggingFurniture.GetComponent<FurnitureItem>();
@@ -268,6 +407,8 @@ public class FurniturePlacer : MonoBehaviour
         isDragging = false;
         currentDraggingFurniture = null;
         currentFurnitureData = null;
+        dragGrid = null;
+        dragZone = 0;
     }
     
     /// <summary>
@@ -285,10 +426,19 @@ public class FurniturePlacer : MonoBehaviour
 
         // 贴着墙的长条家具转过来会多占出去一格：先夹回网格内，玩家才看得出"是越界了"，
         // 否则家具停在原地变红，位置本身明明在屋里，读不出原因
-        Vector3 clamped = gridSystem.ClampToGrid(currentDraggingFurniture.transform.position, footprint);
+        if (dragGrid == null)
+        {
+            dragGrid = GridForZone(dragZone);
+        }
+        if (dragGrid == null)
+        {
+            return;
+        }
+
+        Vector3 clamped = dragGrid.ClampToGrid(currentDraggingFurniture.transform.position, footprint);
         currentDraggingFurniture.transform.position = clamped;
 
-        bool isValid = gridSystem.IsPositionAvailable(
+        bool isValid = dragGrid.IsPositionAvailable(
             clamped,
             footprint,
             originalPosition,
@@ -301,16 +451,30 @@ public class FurniturePlacer : MonoBehaviour
     /// </summary>
     void CancelDragging()
     {
-        currentDraggingFurniture.transform.position = originalPosition;
-        currentDraggingFurniture.transform.rotation = originalRotation;
-        // 占用表在整段拖动里没被改动过，直接退出即可
-        SetMaterial(currentDraggingFurniture, normalMaterial);
-        InnObstacle.SetCarving(currentDraggingFurniture, true);
+        if (currentDraggingFurniture != null)
+        {
+            currentDraggingFurniture.transform.position = originalPosition;
+            currentDraggingFurniture.transform.rotation = originalRotation;
+            // 占用表在整段拖动里没被改动过，直接退出即可
+            SetMaterial(currentDraggingFurniture, normalMaterial);
+            InnObstacle.SetCarving(currentDraggingFurniture, true);
+        }
 
         dragStartLayout = null;
         isDragging = false;
         currentDraggingFurniture = null;
         currentFurnitureData = null;
+        dragGrid = null;
+        dragZone = 0;
+    }
+
+    /// <summary>切区 / 重开时取消手上拖拽：家具回原位，占用表本就未动，无需回写。</summary>
+    public void CancelActiveDrag()
+    {
+        if (isDragging)
+        {
+            CancelDragging();
+        }
     }
     
     /// <summary>
@@ -336,6 +500,8 @@ public class FurniturePlacer : MonoBehaviour
         isDragging = false;
         currentDraggingFurniture = null;
         currentFurnitureData = null;
+        dragGrid = null;
+        dragZone = 0;
     }
     
     /// <summary>
@@ -345,20 +511,30 @@ public class FurniturePlacer : MonoBehaviour
     /// </summary>
     public bool AddFurniture(FurnitureData furniture, Vector3 position, float rotationY = 0f, int paidSilver = 0)
     {
-        Vector3 snappedPos = gridSystem.SnapToGrid(position);
+        GridSystem grid = ActiveGrid;
+        if (grid == null)
+        {
+            Debug.LogWarning("[FurniturePlacer] 找不到当前分区的网格，无法放置家具");
+            return false;
+        }
+
+        int zone = NormalizeZone(CurrentZoneIndex);
+        Vector3 snappedPos = grid.SnapToGrid(position);
         Vector2Int gridSize = GridSystem.GetFootprint(furniture.GridSizeInt, rotationY);
         
-        if (gridSystem.IsPositionAvailable(snappedPos, gridSize))
+        if (grid.IsPositionAvailable(snappedPos, gridSize))
         {
             List<PlacedFurniture> before = CaptureLayout();
 
             GameObject newFurniture = Instantiate(furniture.prefab, snappedPos, Quaternion.Euler(0, rotationY, 0));
             FurnitureItem item = newFurniture.AddComponent<FurnitureItem>();
             item.Initialize(furniture);
+            item.zone = zone;
             AttachObstacle(newFurniture, furniture);
 
             placedFurnitures.Add(newFurniture);
             RebuildGridOccupancy();
+            RefreshZoneVisibility();
 
             // 购买是一条带银两的操作：delta 记负数，撤销时按 -delta 退还
             history.Push(before, CaptureLayout(), -Mathf.Max(0, paidSilver), "购买家具");
@@ -400,6 +576,8 @@ public class FurniturePlacer : MonoBehaviour
         currentDraggingFurniture = null;
         currentFurnitureData = null;
         isDragging = false;
+        dragGrid = null;
+        dragZone = 0;
 
         // 取消挂起的写盘，否则刚删完档又被延迟保存写回一个空档
         layoutDirty = false;
@@ -420,7 +598,7 @@ public class FurniturePlacer : MonoBehaviour
             return;
         }
 
-        float cell = gridSystem != null ? gridSystem.cellSize : 1f;
+        float cell = gridSystem != null ? gridSystem.cellSize : (ActiveGrid != null ? ActiveGrid.cellSize : 1f);
         Vector2Int footprint = data != null ? data.GridSizeInt : Vector2Int.one;
         InnObstacle.Attach(instance, footprint, cell);
     }
@@ -469,7 +647,8 @@ public class FurniturePlacer : MonoBehaviour
             snapshot.Add(new PlacedFurniture(
                 item.furnitureData.furnitureId,
                 furniture.transform.position,
-                furniture.transform.eulerAngles.y));
+                furniture.transform.eulerAngles.y,
+                NormalizeZone(item.zone)));
         }
 
         return snapshot;
@@ -512,18 +691,28 @@ public class FurniturePlacer : MonoBehaviour
                 continue;
             }
 
+            int zone = NormalizeZone(data.zone);
+            Vector3 pos = data.GetPosition();
+            GridSystem grid = GridForZone(zone);
+            if (grid != null && Mathf.Abs(pos.y - grid.BaseY) > 0.01f)
+            {
+                pos.y = grid.BaseY;   // 旧快照缺 y 时按分区地面补齐
+            }
+
             GameObject instance = Instantiate(
                 furnitureData.prefab,
-                data.GetPosition(),
+                pos,
                 Quaternion.Euler(0, data.rotationY, 0));
             FurnitureItem item = instance.AddComponent<FurnitureItem>();
             item.Initialize(furnitureData);
+            item.zone = zone;
             AttachObstacle(instance, furnitureData);
 
             placedFurnitures.Add(instance);
         }
 
         RebuildGridOccupancy();
+        RefreshZoneVisibility();
         OnFurniturePlaced?.Invoke();
         MarkLayoutDirty();
     }
@@ -676,7 +865,8 @@ public class FurniturePlacer : MonoBehaviour
                 layout.furnitures.Add(new PlacedFurniture(
                     item.furnitureData.furnitureId,
                     furniture.transform.position,
-                    furniture.transform.eulerAngles.y
+                    furniture.transform.eulerAngles.y,
+                    NormalizeZone(item.zone)
                 ));
             }
         }
@@ -746,9 +936,18 @@ public class FurniturePlacer : MonoBehaviour
             FurnitureData furnitureData = database.GetFurnitureById(data.furnitureId);
             if (furnitureData != null)
             {
-                GameObject newFurniture = Instantiate(furnitureData.prefab, data.GetPosition(), Quaternion.Euler(0, data.rotationY, 0));
+                int zone = NormalizeZone(data.zone);
+                Vector3 pos = data.GetPosition();
+                GridSystem grid = GridForZone(zone);
+                if (grid != null && data.y == 0f && zone != 0)
+                {
+                    pos.y = grid.BaseY;
+                }
+
+                GameObject newFurniture = Instantiate(furnitureData.prefab, pos, Quaternion.Euler(0, data.rotationY, 0));
                 FurnitureItem item = newFurniture.AddComponent<FurnitureItem>();
                 item.Initialize(furnitureData);
+                item.zone = zone;
                 AttachObstacle(newFurniture, furnitureData);
 
                 placedFurnitures.Add(newFurniture);
@@ -757,6 +956,7 @@ public class FurniturePlacer : MonoBehaviour
 
         // 全部放完再一次性重建，避免逐件 OccupyCells 与列表不同步
         RebuildGridOccupancy();
+        RefreshZoneVisibility();
 
         // 客房挂牌（第 12 周）：旧存档没有 rooms 字段 → 空表，等于没挂牌
         InnRoomBook.Import(layout.rooms);
@@ -814,35 +1014,48 @@ public class FurniturePlacer : MonoBehaviour
     /// </summary>
     private void RebuildGridOccupancy()
     {
-        if (gridSystem == null)
+        InnZoneManager zones = InnZoneManager.Instance;
+        int zoneCount = zones != null ? 3 : 1;
+        int conflicts = 0;
+
+        for (int zone = 0; zone < zoneCount; zone++)
         {
-            return;
-        }
-
-        occupancyBuffer.Clear();
-
-        for (int i = 0; i < placedFurnitures.Count; i++)
-        {
-            GameObject furniture = placedFurnitures[i];
-
-            // 已 Destroy 但尚未移除的引用会变成 Unity 假 null
-            if (furniture == null)
+            GridSystem grid = GridForZone(zone);
+            if (grid == null)
             {
                 continue;
             }
 
-            FurnitureItem item = furniture.GetComponent<FurnitureItem>();
-            if (item == null || item.furnitureData == null)
+            occupancyBuffer.Clear();
+
+            for (int i = 0; i < placedFurnitures.Count; i++)
             {
-                continue;
+                GameObject furniture = placedFurnitures[i];
+
+                // 已 Destroy 但尚未移除的引用会变成 Unity 假 null
+                if (furniture == null)
+                {
+                    continue;
+                }
+
+                FurnitureItem item = furniture.GetComponent<FurnitureItem>();
+                if (item == null || item.furnitureData == null)
+                {
+                    continue;
+                }
+
+                if (zoneCount > 1 && NormalizeZone(item.zone) != zone)
+                {
+                    continue;
+                }
+
+                occupancyBuffer.Add(new GridOccupancy(
+                    furniture.transform.position,
+                    GridSystem.GetFootprint(item.furnitureData.GridSizeInt, furniture.transform.eulerAngles.y)));
             }
 
-            occupancyBuffer.Add(new GridOccupancy(
-                furniture.transform.position,
-                GridSystem.GetFootprint(item.furnitureData.GridSizeInt, furniture.transform.eulerAngles.y)));
+            conflicts += grid.RebuildOccupancy(occupancyBuffer);
         }
-
-        int conflicts = gridSystem.RebuildOccupancy(occupancyBuffer);
 
         // 重建是「按列表重算」，列表自身若已重叠（坏存档/手工改档）这里会如实暴露一次
         if (conflicts > 0 && !conflictReported)

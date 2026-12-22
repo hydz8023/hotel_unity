@@ -2,6 +2,9 @@ using UnityEngine;
 
 public class CameraController : MonoBehaviour
 {
+    /// <summary>切区时的默认机位偏移（相对分区网格中心的地面点）：场景初始机位。</summary>
+    public static readonly Vector3 DefaultOffset = new Vector3(-11.71f, 11.22f, -14.17f);
+
     [Header("Move")]
     public float moveSpeed = 8f;
 
@@ -38,7 +41,36 @@ public class CameraController : MonoBehaviour
     private void Start()
     {
         desiredPosition = transform.position;
+        InnZoneManager zones = InnZoneManager.Instance;
+        if (zones != null && zones.CurrentGrid != null)
+        {
+            grid = zones.CurrentGrid;
+            pivotPlaneY = grid.BaseY;
+        }
         rotatePivot = GetViewCenterPointOnPlane();
+    }
+
+    /// <summary>
+    /// 切到某个分区：换网格（遮挡裁剪用）、抬高枢轴平面，并把机位摆到本区的固定视角。
+    /// 只改 desiredPosition，实际位置仍由 LateUpdate 的遮挡解算收边。
+    /// </summary>
+    public void FocusZone(InnZone zone)
+    {
+        if (zone == null || zone.grid == null)
+        {
+            return;
+        }
+
+        grid = zone.grid;
+        pivotPlaneY = zone.FloorY;
+        isRotatingLastFrame = false;
+
+        Vector3 center = zone.CenterWorld;
+        Vector3 position = zone.CameraPosition;
+        transform.position = position;
+        transform.rotation = Quaternion.LookRotation(center - position);
+        desiredPosition = position;
+        rotatePivot = center;
     }
 
     private void Update()
@@ -138,7 +170,8 @@ public class CameraController : MonoBehaviour
     {
         if (grid == null)
         {
-            grid = FindObjectOfType<GridSystem>();
+            InnZoneManager zones = InnZoneManager.Instance;
+            grid = zones != null ? zones.CurrentGrid : InnZoneManager.ResolveHallGrid();
         }
 
         if (grid == null)

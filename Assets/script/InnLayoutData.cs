@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 11;
+    public const int CurrentVersion = 12;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -116,15 +116,24 @@ public class PlacedFurniture
 {
     public string furnitureId; //家具ID
     public float x, z;          // 位置
+    public float y;             // 地面高度（version 12 起：二楼家具 y=3.2；旧档缺省 0 = 大堂）
     public float rotationY;     // 旋转角度
+    /// <summary>所属分区（InnZoneId：0 大堂 / 1 二楼 / 2 后院）。version 12 起；旧档缺省 0。</summary>
+    public int zone;
 
-    public PlacedFurniture(string id, Vector3 pos, float rot)
+    public PlacedFurniture(string id, Vector3 pos, float rot) : this(id, pos, rot, 0)
+    {
+    }
+
+    public PlacedFurniture(string id, Vector3 pos, float rot, int zoneIndex)
     {
         furnitureId = id;
         x = pos.x;
+        y = pos.y;
         z = pos.z;
         rotationY = rot;
+        zone = zoneIndex;
     }
-    
-    public Vector3 GetPosition() => new Vector3(x, 0, z);
+
+    public Vector3 GetPosition() => new Vector3(x, y, z);
 }

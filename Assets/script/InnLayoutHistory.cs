@@ -124,7 +124,7 @@ public sealed class LayoutHistory
                 continue;
             }
 
-            copy.Add(new PlacedFurniture(item.furnitureId, item.GetPosition(), item.rotationY));
+            copy.Add(new PlacedFurniture(item.furnitureId, item.GetPosition(), item.rotationY, item.zone));
         }
 
         return copy;
@@ -163,8 +163,10 @@ public sealed class LayoutHistory
             }
 
             if (System.Math.Abs(x.x - y.x) > 0.001f
+                || System.Math.Abs(x.y - y.y) > 0.001f
                 || System.Math.Abs(x.z - y.z) > 0.001f
-                || System.Math.Abs(x.rotationY - y.rotationY) > 0.01f)
+                || System.Math.Abs(x.rotationY - y.rotationY) > 0.01f
+                || x.zone != y.zone)
             {
                 return false;
             }

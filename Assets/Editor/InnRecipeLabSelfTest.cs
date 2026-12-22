@@ -86,7 +86,7 @@ public static class InnRecipeLabSelfTest
         RecipeCatalog.SetDynamicBook(null);
 
         // ── 5. 存档 v10 ──
-        Check("存档升到 v11", InnLayoutData.CurrentVersion, 11);
+        Check("存档升到 v12", InnLayoutData.CurrentVersion, 12);
         InnLayoutData fresh = new InnLayoutData();
         Check("新档研发空串", fresh.researchedRecipes, string.Empty);
         Check("新档火候空串", fresh.recipeMastery, string.Empty);

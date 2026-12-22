@@ -86,7 +86,7 @@ public class InnExpansion : MonoBehaviour
 
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
         }
 
         if (gridSystem == null)

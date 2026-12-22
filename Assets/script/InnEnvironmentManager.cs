@@ -25,6 +25,11 @@ public class InnEnvironmentManager : MonoBehaviour
 
     private GameObject current;
     private string currentId = string.Empty;
+    private InnZoneManager zones;
+
+    private const string HallShellName = "Shell";
+    private const string SecondFloorName = "SecondFloor";
+    private const string CourtyardName = "Courtyard";
 
     public GameObject Current => current;
     public string CurrentId => currentId;
@@ -47,7 +52,17 @@ public class InnEnvironmentManager : MonoBehaviour
 
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
+        }
+
+        zones = InnZoneManager.Instance;
+        if (zones == null)
+        {
+            zones = FindObjectOfType<InnZoneManager>();
+        }
+        if (zones != null)
+        {
+            zones.OnZoneChanged += HandleZoneChanged;
         }
     }
 
@@ -67,9 +82,48 @@ public class InnEnvironmentManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (zones != null)
+        {
+            zones.OnZoneChanged -= HandleZoneChanged;
+        }
+
         if (Instance == this)
         {
             Instance = null;
+        }
+    }
+
+    /// <summary>切区后只显示当前区的建筑壳（二楼在大堂正上方，不隐藏会悬在半空）。</summary>
+    private void HandleZoneChanged(InnZone zone)
+    {
+        ApplyZoneVisibility();
+    }
+
+    public void ApplyZoneVisibility()
+    {
+        if (current == null)
+        {
+            return;
+        }
+
+        InnZoneId active = zones != null ? zones.CurrentZoneId : InnZoneId.Hall;
+        SetShellActive(HallShellName, active == InnZoneId.Hall);
+        SetShellActive(SecondFloorName, active == InnZoneId.SecondFloor);
+        SetShellActive(CourtyardName, active == InnZoneId.Courtyard);
+    }
+
+    private void SetShellActive(string zoneRootName, bool active)
+    {
+        Transform root = current.transform.Find(zoneRootName);
+        if (root == null)
+        {
+            return;
+        }
+
+        Transform shell = root.name == HallShellName ? root : root.Find(HallShellName);
+        if (shell != null)
+        {
+            shell.gameObject.SetActive(active);
         }
     }
 
@@ -129,17 +183,23 @@ public class InnEnvironmentManager : MonoBehaviour
 
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
+        }
+
+        if (zones == null)
+        {
+            zones = InnZoneManager.Instance;
         }
 
         InnShell[] shells = instance.GetComponentsInChildren<InnShell>(true);
         for (int i = 0; i < shells.Length; i++)
         {
-            shells[i].BindGrid(gridSystem);
+            shells[i].BindGrid(GridForZone(shells[i].ZoneIndex));
         }
 
         current = instance;
         currentId = entry.id;
+        ApplyZoneVisibility();
 
         if (OnEnvironmentShown != null)
         {
@@ -160,6 +220,18 @@ public class InnEnvironmentManager : MonoBehaviour
 
         current = null;
         currentId = string.Empty;
+    }
+
+    /// <summary>分区建筑壳用哪份网格：大堂用主网格，二楼/后院用 <see cref="InnZoneManager"/> 建的对应网格；没有管理器时退回主网格。</summary>
+    private GridSystem GridForZone(int zoneIndex)
+    {
+        if (zones == null)
+        {
+            return gridSystem;
+        }
+
+        GridSystem grid = zones.GetGrid(zoneIndex);
+        return grid != null ? grid : gridSystem;
     }
 
     private bool EnsureCatalog()

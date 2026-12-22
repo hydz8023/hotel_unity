@@ -30,6 +30,9 @@ public class InnShell : MonoBehaviour
     [SerializeField] private bool castShadows = true;
     [SerializeField] private bool lanternLights = true;
 
+    [Header("分区（0 大堂 / 1 二楼 / 2 后院，与 InnZoneId 同值）")]
+    [SerializeField] private int zoneIndex;
+
     [Header("预制体烘焙（由烘焙工具写入，不要手改）")]
     [Tooltip("预制体里已经摆好的建筑对应的栅格尺寸；与 GridSystem 一致时启动不重建。")]
     [SerializeField] private Vector2Int bakedSize;
@@ -69,11 +72,23 @@ public class InnShell : MonoBehaviour
         gridSystem = grid;
     }
 
+    /// <summary>本组件负责哪个分区（0 大堂 / 1 二楼 / 2 后院）。预制体内已烘好，运行时不需要再改。</summary>
+    public int ZoneIndex
+    {
+        get { return zoneIndex; }
+    }
+
+    /// <summary>烘焙 / 建分区壳时写入分区编号。</summary>
+    public void SetZone(int index)
+    {
+        zoneIndex = index;
+    }
+
     private void Start()
     {
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
         }
 
         // 预制体里已经烘好了同尺寸的建筑：什么都不用做
@@ -117,7 +132,7 @@ public class InnShell : MonoBehaviour
 
         if (gridSystem == null)
         {
-            gridSystem = FindObjectOfType<GridSystem>();
+            gridSystem = InnZoneManager.ResolveHallGrid();
         }
         if (gridSystem == null)
         {
@@ -129,7 +144,7 @@ public class InnShell : MonoBehaviour
         builtCell = gridSystem.cellSize;
         shellRoot = EnsureRoot();
 
-        List<ShellPart> parts = InnShellLayout.Build(builtSize.x, builtSize.y, builtCell);
+        List<ShellPart> parts = InnShellLayout.BuildFor(zoneIndex, builtSize.x, builtSize.y, builtCell);
         Material[] materials = ResolvePalette();
 
         for (int i = 0; i < parts.Count; i++)
@@ -282,7 +297,7 @@ public class InnShell : MonoBehaviour
         for (int i = 0; i < parts.Count; i++)
         {
             ShellPart part = parts[i];
-            if (part.name == null || !part.name.EndsWith("_body") || !part.name.StartsWith("lantern_"))
+            if (!InnShellLayout.IsLanternBody(part.name))
             {
                 continue;
             }
