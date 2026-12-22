@@ -109,6 +109,13 @@ public class ShopPanel : ShopPanelBase
         return director != null ? director.RankLevel : InnRank.MinLevel;
     }
 
+    /// <summary>当前正在看的区域（Phase 2：商店只列能摆在本区的家具；没有分区管理器时按大堂）。</summary>
+    private static int CurrentZoneIndex()
+    {
+        InnZoneManager zones = InnZoneManager.Instance;
+        return zones != null ? (int)zones.CurrentZoneId : (int)InnZoneId.Hall;
+    }
+
     private RectTransform ResolveContent()
     {
         if (viewScrollRect != null && viewScrollRect.content != null)
@@ -257,7 +264,9 @@ public class ShopPanel : ShopPanelBase
             ? InnFurnitureInfo.ShopTabs[activeTab]
             : InnFurnitureInfo.ShopTabs[0];
 
+        int zone = CurrentZoneIndex();
         int shown = 0;
+        int hiddenByZone = 0;
         for (int i = 0; i < database.allFurniture.Count; i++)
         {
             FurnitureData furniture = database.allFurniture[i];
@@ -266,11 +275,26 @@ public class ShopPanel : ShopPanelBase
                 continue;
             }
 
+            // Phase 2：按当前分区过滤（床/屏风只在二楼，灶台/橱柜只在后院，桌椅/柜台只在大堂）
+            if (!InnBuildRules.AllowedInZone(furniture, zone))
+            {
+                hiddenByZone++;
+                continue;
+            }
+
             CreateItem(furniture);
             shown++;
         }
 
-        SetMessage(shown == 0 ? "本页暂无家具" : null);
+        if (shown == 0)
+        {
+            SetMessage("本页暂无家具");
+        }
+        else
+        {
+            string hint = InnBuildRules.ZoneFilterHint(zone, hiddenByZone);
+            SetMessage(string.IsNullOrEmpty(hint) ? null : hint);
+        }
     }
 
     private void CreateItem(FurnitureData furniture)
@@ -375,8 +399,18 @@ public class ShopPanel : ShopPanelBase
         ResolveDependencies();
 
         int rank = CurrentRank();
+        int zone = CurrentZoneIndex();
         int silver = wallet != null ? wallet.Silver : 0;
-        InnBuildCheck check = InnBuildRules.Check(furniture, rank, silver);
+        InnBuildCheck check = InnBuildRules.Check(furniture, rank, silver, zone);
+
+        // 分区不对（Phase 2）：面板已过滤掉，这里兜底给原因，不让玩家以为是点了没反应
+        if (check.block == InnBuildBlock.WrongZone)
+        {
+            string reason = InnBuildRules.ZoneBlockText(furniture, zone);
+            SetMessage(reason);
+            UIToast.ShowWarning(reason);
+            return;
+        }
 
         // 等级不够（第 13 周）：先拦在这里，给一句「怎么才能买」，而不是让玩家点半天没反应
         if (check.block == InnBuildBlock.RankLocked)

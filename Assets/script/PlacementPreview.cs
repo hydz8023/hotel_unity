@@ -20,6 +20,13 @@ public class PlacementPreview : MonoBehaviour
 
     /// <summary>当前是否正在放置预览（委托板领奖前要检查，避免打断玩家手上的操作）。</summary>
     public bool IsPlacing => isPlacing;
+
+    /// <summary>当前操作的分区（Phase 2：落位前校验家具能不能摆在这里）。</summary>
+    private static int CurrentZoneIndex()
+    {
+        InnZoneManager zones = InnZoneManager.Instance;
+        return zones != null ? (int)zones.CurrentZoneId : (int)InnZoneId.Hall;
+    }
     
     void Start()
     {
@@ -66,6 +73,17 @@ public class PlacementPreview : MonoBehaviour
         GridSystem grid = ResolveGrid();
         if (grid == null)
         {
+            return;
+        }
+
+        // 放置中切到不允许摆这件家具的分区（按 1/2/3 或点页签）：取消预览，委托奖励会由
+        // Cancelled 回调塞回待领队列，不会丢
+        int zone = CurrentZoneIndex();
+        if (!InnBuildRules.AllowedInZone(pendingFurniture, zone))
+        {
+            FurnitureData blocked = pendingFurniture;
+            CancelPlacement();
+            UIToast.ShowWarning($"{blocked.furnitureName}不能摆在{InnZones.Label(zone)}，已放回");
             return;
         }
 
@@ -126,6 +144,26 @@ public class PlacementPreview : MonoBehaviour
         if (isPlacing)
         {
             CancelPlacement();
+        }
+
+        // Phase 2：区域不对时先自动切到允许摆的分区（委托奖励可能给床/灶台，玩家这时可能在大堂）；
+        // 没有分区管理器或切不过去就拒绝开始，不让玩家进入「怎么放都红」的预览
+        int zone = CurrentZoneIndex();
+        if (!InnBuildRules.AllowedInZone(furniture, zone))
+        {
+            int target = furniture.FirstAllowedZone();
+            InnZoneManager zones = InnZoneManager.Instance;
+            if (zones != null && target >= 0 && zones.Switch(target))
+            {
+                UIToast.Show($"「{furniture.furnitureName}」只能摆在{InnZones.Label(target)}，已切到{InnZones.Label(target)}", 3f);
+            }
+            else
+            {
+                string reason = $"「{furniture.furnitureName}」只能摆在 {furniture.AllowedZoneText()}";
+                Debug.LogWarning("[PlacementPreview] " + reason);
+                UIToast.ShowWarning(reason);
+                return;
+            }
         }
 
         pendingFurniture = furniture;

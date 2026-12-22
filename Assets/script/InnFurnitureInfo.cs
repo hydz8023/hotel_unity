@@ -138,6 +138,12 @@ public static class InnFurnitureInfo
             }
         }
 
+        // Phase 2：有分区限制的家具把「只能摆在哪」写在功能行末尾，玩家买之前就知道该切到哪个区
+        if (data.HasZoneRestriction)
+        {
+            parts.Add($"仅可摆：{data.AllowedZoneText()}");
+        }
+
         if (parts.Count == 0)
         {
             return "陈设 · 不参与需求判定";

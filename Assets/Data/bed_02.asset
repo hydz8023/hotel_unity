@@ -24,3 +24,4 @@ MonoBehaviour:
   roomFeeBonus: 8
   mealBonus: 0
   requiredRank: 2
+  allowedZoneMask: 2

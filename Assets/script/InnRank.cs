@@ -63,13 +63,13 @@ public static class InnRank
         {
             level = 3, name = "中级客栈", upgradeCost = 600, minExpand = 2, minRooms = 4,
             guestBonus = 2, roomFeeBonus = 2, loanLimit = 700,
-            unlockText = "大灶、刀枪架、灯笼"
+            unlockText = "大灶、灯笼"
         },
         new InnRankInfo
         {
             level = 4, name = "名号客栈", upgradeCost = 1500, minExpand = 3, minRooms = 6,
             guestBonus = 3, roomFeeBonus = 3, loanLimit = 1200,
-            unlockText = "柜台"
+            unlockText = "刀枪架"
         }
     };
 

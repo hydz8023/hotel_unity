@@ -214,6 +214,12 @@ public static class InnEconomySelfTest
         FurnitureData deluxe = Find(all, "bed_02");
         Check("雕花床是 2 级货（雅室的第一道门槛）", deluxe != null ? deluxe.requiredRank : -1, 2);
 
+        // Phase 2：柜台降为 1 级「掌柜工位」，4 级的新货位交给刀枪架（否则满级升级无新内容）
+        FurnitureData rack = Find(all, "weapon_rack_02");
+        Check("柜台是 1 级货（Phase 2 掌柜工位）", Find(all, "counter_01") != null ? Find(all, "counter_01").requiredRank : -1, 1);
+        Check("刀枪架是 4 级货（满级的新货）", rack != null ? rack.requiredRank : -1, 4);
+        Check("4 级解锁文案含刀枪架", InnRank.Of(4).unlockText.Contains("刀枪架"), true);
+
         // 1 级能买到的家具总价不能高到「首日买不起任何组合」
         int cheapestBed = int.MaxValue;
         for (int i = 0; i < all.Count; i++)

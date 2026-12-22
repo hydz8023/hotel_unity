@@ -140,6 +140,7 @@ public class InnDirector : MonoBehaviour
 
     // ── v1.1 方向九：客人进屋（走到座位 / 床边再演吃饭）──
     private const string ChairFurnitureId = "chair_01";
+    private const string StoolFurnitureId = "stool_01";
     private const string TableFurnitureId = "table_01";
     private readonly InnSeatLedger seatLedger = new InnSeatLedger();
     private readonly Dictionary<Guest, string> guestRoomKeys = new Dictionary<Guest, string>();   // 接待时分给这位客人的房
@@ -1832,6 +1833,13 @@ public class InnDirector : MonoBehaviour
         else
         {
             Debug.LogWarning("[InnDirector] 场景缺少 PlayerWallet，客人收入不会结算。");
+        }
+
+        // Phase 2：开局布置 —— 有布局存档就恢复，没有存档就在大堂摆开局家具（1 桌 4 凳 1 柜台）。
+        // 必须在 StartDay / GetSnapshot 之前完成，否则首日的餐位与房间判定会按空店算。
+        if (furniturePlacer != null)
+        {
+            furniturePlacer.EnsureInitialLayout();
         }
 
         yield return DayLoop(sessionId);
@@ -3953,11 +3961,14 @@ public class InnDirector : MonoBehaviour
                     footprint.y));
 
                 // v1.1 方向九：登记可坐的餐桌位（椅子优先、桌子兜底），客人进屋时按这个顺序挑
-                if (data.furnitureId == ChairFurnitureId || data.furnitureId == TableFurnitureId)
+                // Phase 2：板凳（stool_01）跟椅子一样算「坐人位」（优先于桌子兜底），
+                // 开局 4 张板凳 + 1 张木桌都能有客人落座；客人会朝最近的桌子坐
+                if (data.furnitureId == ChairFurnitureId || data.furnitureId == StoolFurnitureId
+                    || data.furnitureId == TableFurnitureId)
                 {
                     InnDiningSpot seat = new InnDiningSpot(
                         $"seat_{cellX}_{cellZ}", cellX, cellZ, footprint.x, footprint.y);
-                    if (data.furnitureId == ChairFurnitureId)
+                    if (data.furnitureId == ChairFurnitureId || data.furnitureId == StoolFurnitureId)
                     {
                         chairSpots.Add(seat);
                     }
@@ -4170,6 +4181,12 @@ public class InnDirector : MonoBehaviour
             gridSystem.ClearOccupancy();
         }
 
+        // Phase 2：F8 是新开一局 —— 清档后重新摆开局自带的 1 桌 4 凳 1 柜台（大堂）
+        if (furniturePlacer != null)
+        {
+            furniturePlacer.PlaceStarterLayout();
+        }
+
         UIManager ui = UIManager.Instance;
         if (ui != null)
         {
@@ -4328,7 +4345,7 @@ public class InnDirector : MonoBehaviour
         }
 
         StartCoroutine(DayLoop(sessionId));
-        ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);
+        ShowToast("已重开一局：开局家具复位、银两归位、回到第 1 天", 5f);
     }
 
     /// <summary>当前在场的客人（含正在吃饭/离场表现的）。性能浮层与自检读这个数。</summary>

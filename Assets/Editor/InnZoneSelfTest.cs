@@ -13,7 +13,8 @@ using UnityEngine.UI;
 /// 3) GridSystem.BaseY：抬高后的网格吸附、取格、入口、占用校验都得落在分区地面；
 /// 4) InnZoneManager.BuildZones：三区位置 / 尺寸 / 网格独立，Switch 的返回值与事件；
 /// 5) HUD 区域页签：三个按钮、点了能切区；
-/// 6) 环境预制体里 SecondFloor / Courtyard 子根的位置与 InnShell 分区号。
+/// 6) 环境预制体里 SecondFloor / Courtyard 子根的位置与 InnShell 分区号；
+/// 7) Phase 2：家具 allowedZoneMask（区域过滤）、开局配置 1 桌 4 凳 1 柜台 = 5 餐位、starter 不可拆。
 /// </summary>
 public static class InnZoneSelfTest
 {
@@ -34,6 +35,9 @@ public static class InnZoneSelfTest
         CheckGridBaseY();
         CheckZoneManager();
         CheckPrefabZoneRoots();
+        CheckAllowedZones();
+        CheckStarterLayout();
+        CheckStarterCannotBeRemoved();
 
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("=== 三区自检 ===");
@@ -267,6 +271,262 @@ public static class InnZoneSelfTest
             prefab.GetComponent<InnShell>().BakedSize == new Vector2Int(5, 5)
             && (secondShell == null || secondShell.BakedSize == new Vector2Int(5, 5))
             && (yardShell == null || yardShell.BakedSize == new Vector2Int(5, 5)));
+    }
+
+
+    // ── Phase 2：分区过滤（allowedZoneMask） ──────────
+    private static void CheckAllowedZones()
+    {
+        Check("分区标签：大堂 / 二楼 / 后院",
+            InnZones.Label(0) == "大堂" && InnZones.Label(1) == "二楼" && InnZones.Label(2) == "后院");
+        Check("分区数量 = 3", InnZones.Count == 3);
+
+        Dictionary<string, FurnitureData> assets = LoadFurnitureAssets();
+        Check("家具库有 18 件（17 + 板凳）", assets.Count == 18);
+
+        // 每个资产的掩码只能落在三区内（或不限 = 0）
+        bool maskValid = true;
+        foreach (KeyValuePair<string, FurnitureData> pair in assets)
+        {
+            if ((pair.Value.allowedZoneMask & ~FurnitureData.ZoneMaskAll) != 0)
+            {
+                maskValid = false;
+                failures.Add($"allowedZoneMask 有非法位：{pair.Key} = {pair.Value.allowedZoneMask}");
+            }
+        }
+        Check("所有家具 allowedZoneMask 只含 1/2/4 位", maskValid);
+
+        CheckZone(assets, "table_01", InnZoneId.Hall, true, "木桌只能在大堂");
+        CheckZone(assets, "stool_01", InnZoneId.Hall, true, "板凳只能在大堂");
+        CheckZone(assets, "chair_01", InnZoneId.Hall, true, "木椅只能在大堂");
+        CheckZone(assets, "table_02", InnZoneId.Hall, true, "方桌只能在大堂");
+        CheckZone(assets, "bench_01", InnZoneId.Hall, true, "长凳只能在大堂");
+        CheckZone(assets, "counter_01", InnZoneId.Hall, true, "柜台只能在大堂");
+        CheckZone(assets, "bed_01", InnZoneId.SecondFloor, true, "木床能在二楼");
+        CheckZone(assets, "bed_02", InnZoneId.SecondFloor, true, "雕花床能在二楼");
+        CheckZone(assets, "screen_01", InnZoneId.SecondFloor, true, "屏风能在二楼");
+        CheckZone(assets, "weapon_rack_01", InnZoneId.SecondFloor, true, "兵器架能在二楼");
+        CheckZone(assets, "weapon_rack_02", InnZoneId.SecondFloor, true, "刀枪架能在二楼");
+        CheckZone(assets, "stove_01", InnZoneId.Courtyard, true, "灶台能在后院");
+        CheckZone(assets, "stove_02", InnZoneId.Courtyard, true, "大灶能在后院");
+        CheckZone(assets, "cabinet_01", InnZoneId.Courtyard, true, "橱柜能在后院");
+        CheckZone(assets, "shelf_01", InnZoneId.Courtyard, true, "货架能在后院");
+        CheckZone(assets, "rug_01", InnZoneId.Hall, true, "地毯能在大堂");
+        CheckZone(assets, "rug_01", InnZoneId.SecondFloor, true, "地毯能在二楼");
+        CheckZone(assets, "lantern_01", InnZoneId.Courtyard, true, "灯笼通用");
+        CheckZone(assets, "vase_01", InnZoneId.Courtyard, true, "花瓶通用");
+
+        // 反向：住宿件不进大堂、厨房设备不进大堂与二楼、桌椅不进二楼
+        CheckZone(assets, "bed_01", InnZoneId.Hall, false, "木床不能摆大堂");
+        CheckZone(assets, "bed_02", InnZoneId.Courtyard, false, "雕花床不能摆后院");
+        CheckZone(assets, "stove_01", InnZoneId.Hall, false, "灶台不能摆大堂");
+        CheckZone(assets, "stove_02", InnZoneId.SecondFloor, false, "大灶不能摆二楼");
+        CheckZone(assets, "cabinet_01", InnZoneId.Hall, false, "橱柜不能摆大堂");
+        CheckZone(assets, "shelf_01", InnZoneId.SecondFloor, false, "货架不能摆二楼");
+        CheckZone(assets, "table_01", InnZoneId.SecondFloor, false, "木桌不能摆二楼");
+        CheckZone(assets, "counter_01", InnZoneId.Courtyard, false, "柜台不能摆后院");
+
+        // 文案与过滤：被限制的家具要写出「仅可摆：…」，BuildRules 按区过滤掉
+        FurnitureData bed = Get(assets, "bed_01");
+        if (bed != null)
+        {
+            string text = InnFurnitureInfo.FunctionText(bed);
+            Check("床的功能行写「仅可摆：二楼」", text.Contains("仅可摆：二楼"));
+            Check("床的 AllowedZoneText = 二楼", bed.AllowedZoneText() == "二楼");
+            Check("床的 FirstAllowedZone = 1", bed.FirstAllowedZone() == 1);
+            Check("床在大堂被 BuildRules 拦下",
+                InnBuildRules.Check(bed, 99, 999, (int)InnZoneId.Hall).block == InnBuildBlock.WrongZone);
+            Check("床在二楼通过区域校验",
+                InnBuildRules.Check(bed, 99, 999, (int)InnZoneId.SecondFloor).block != InnBuildBlock.WrongZone);
+            Check("区域提示带家具名与目标区",
+                InnBuildRules.ZoneBlockText(bed, (int)InnZoneId.Hall).Contains("二楼"));
+            Check("BuildRules 三参 Check 不限区（旧行为）",
+                InnBuildRules.Check(bed, 99, 999).block == InnBuildBlock.None);
+        }
+
+        List<FurnitureData> all = new List<FurnitureData>(assets.Values);
+        List<InnBuildCategory> hallCategories = InnBuildRules.CollectCategories(all, (int)InnZoneId.Hall);
+        bool hallHasBed = false, hallHasStove = false;
+        for (int i = 0; i < hallCategories.Count; i++)
+        {
+            if (hallCategories[i].category == FurnitureCategory.Bed) hallHasBed = true;
+            if (hallCategories[i].category == FurnitureCategory.Stove) hallHasStove = true;
+        }
+        Check("大堂的建造分类里没有床铺", !hallHasBed);
+        Check("大堂的建造分类里没有灶台", !hallHasStove);
+        Check("大堂的建造分类里仍有桌椅",
+            hallCategories.Exists(c => c.category == FurnitureCategory.TableAndChair));
+
+        List<FurnitureData> hallStoves = InnBuildRules.CollectItems(all, FurnitureCategory.Stove, (int)InnZoneId.Hall);
+        Check("大堂的灶台列表为空", hallStoves.Count == 0);
+        List<FurnitureData> yardStoves = InnBuildRules.CollectItems(all, FurnitureCategory.Stove, (int)InnZoneId.Courtyard);
+        Check("后院能列出台灶/大灶", yardStoves.Count == 2);
+        Check("大堂被过滤掉的家具件数 > 0",
+            InnBuildRules.CountHiddenInZone(all, (int)InnZoneId.Hall) > 0);
+        Check("提示文案写明切区", InnBuildRules.ZoneFilterHint((int)InnZoneId.Hall, 5).Contains("切区"));
+        Check("没有隐藏件时不提示", InnBuildRules.ZoneFilterHint((int)InnZoneId.Hall, 0) == string.Empty);
+    }
+
+    private static void CheckZone(Dictionary<string, FurnitureData> assets, string id, InnZoneId zone,
+        bool expected, string label)
+    {
+        FurnitureData data = Get(assets, id);
+        bool actual = data != null && data.AllowsZone((int)zone);
+        Check(label, actual == expected);
+    }
+
+    private static FurnitureData Get(Dictionary<string, FurnitureData> assets, string id)
+    {
+        assets.TryGetValue(id, out FurnitureData data);
+        return data;
+    }
+
+    private static Dictionary<string, FurnitureData> LoadFurnitureAssets()
+    {
+        Dictionary<string, FurnitureData> map = new Dictionary<string, FurnitureData>();
+        string[] guids = AssetDatabase.FindAssets("t:FurnitureData", new[] { "Assets/Data" });
+        for (int i = 0; i < guids.Length; i++)
+        {
+            FurnitureData data = AssetDatabase.LoadAssetAtPath<FurnitureData>(
+                AssetDatabase.GUIDToAssetPath(guids[i]));
+            if (data != null && !string.IsNullOrEmpty(data.furnitureId))
+            {
+                map[data.furnitureId] = data;
+            }
+        }
+
+        return map;
+    }
+
+    // ── Phase 2：开局配置（1 桌 4 凳 1 柜台，5 餐位） ──
+    private static void CheckStarterLayout()
+    {
+        Check("初始配置共 6 件", InnStarterLayout.Items.Length == 6);
+        Check("初始配置：木桌 ×1", InnStarterLayout.CountOf(InnStarterLayout.TableId) == 1);
+        Check("初始配置：板凳 ×4", InnStarterLayout.CountOf(InnStarterLayout.StoolId) == 4);
+        Check("初始配置：柜台 ×1", InnStarterLayout.CountOf(InnStarterLayout.CounterId) == 1);
+        Check("初始家具都在大堂", InnStarterLayout.Zone == (int)InnZoneId.Hall);
+
+        Check("木桌是 starter", InnStarterLayout.IsStarterFurniture("table_01"));
+        Check("板凳是 starter", InnStarterLayout.IsStarterFurniture("stool_01"));
+        Check("柜台是 starter", InnStarterLayout.IsStarterFurniture("counter_01"));
+        Check("床不是 starter", !InnStarterLayout.IsStarterFurniture("bed_01"));
+        Check("空 id 不是 starter", !InnStarterLayout.IsStarterFurniture(null));
+
+        Dictionary<string, FurnitureData> assets = LoadFurnitureAssets();
+
+        FurnitureData table = Get(assets, "table_01");
+        FurnitureData stool = Get(assets, "stool_01");
+        FurnitureData counter = Get(assets, "counter_01");
+        Check("木桌资产存在且餐位 = 1", table != null && table.diningSeats == 1);
+        Check("板凳资产存在且餐位 = 1", stool != null && stool.diningSeats == 1);
+        Check("板凳单价 8–10 两", stool != null && stool.price >= 8 && stool.price <= 10);
+        Check("凳子带 Dining 标签", stool != null && stool.providesTags.Contains(FurnitureTag.Dining));
+        Check("柜台降级为 1 级可买（掌柜工位）", counter != null && counter.requiredRank == 1);
+        Check("柜台价格降到 100 两以内", counter != null && counter.price > 0 && counter.price < 100);
+
+        // 餐位口径：木桌 1 + 4 张板凳 = 5 餐位（对齐 EconomyCheck 的 startSeats = 5）
+        int seats = 0;
+        bool allAllowedInHall = true;
+        for (int i = 0; i < InnStarterLayout.Items.Length; i++)
+        {
+            FurnitureData data = Get(assets, InnStarterLayout.Items[i].furnitureId);
+            if (data == null)
+            {
+                allAllowedInHall = false;
+                continue;
+            }
+
+            seats += data.diningSeats;
+            if (!data.AllowsZone(InnStarterLayout.Zone))
+            {
+                allAllowedInHall = false;
+            }
+        }
+        Check("开局餐位 = 木桌 1 + 板凳 4 = 5", seats == 5);
+        Check("初始家具都能摆在大堂", allAllowedInHall);
+
+        // 落位：5×5 大堂里互不重叠、不出界、都带 zone=0
+        GameObject go = new GameObject("StarterLayoutTest_Grid");
+        try
+        {
+            GridSystem hall = go.AddComponent<GridSystem>();
+            hall.cellSize = 1f;
+            hall.gridOrigin = Vector2.zero;
+            hall.gridSize = new Vector2Int(5, 5);
+            hall.entryCell = Vector2Int.zero;
+
+            List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall);
+            Check("BuildLayout 产出 6 件", layout.Count == 6);
+
+            List<GridOccupancy> occupancies = new List<GridOccupancy>();
+            bool inBounds = true;
+            bool zoneOk = true;
+            for (int i = 0; i < layout.Count; i++)
+            {
+                PlacedFurniture p = layout[i];
+                FurnitureData data = Get(assets, p.furnitureId);
+                if (data == null)
+                {
+                    inBounds = false;
+                    continue;
+                }
+
+                Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, p.rotationY);
+                Vector3 pos = p.GetPosition();
+                Check($"{p.furnitureId} #{i} 落在大堂地面", Mathf.Approximately(pos.y, 0f));
+                if (p.zone != (int)InnZoneId.Hall) zoneOk = false;
+
+                Vector2Int[] cells = hall.GetOccupiedCells(pos, footprint);
+                for (int c = 0; c < cells.Length; c++)
+                {
+                    if (cells[c].x < 0 || cells[c].x >= hall.gridSize.x
+                        || cells[c].y < 0 || cells[c].y >= hall.gridSize.y)
+                    {
+                        inBounds = false;
+                    }
+                }
+                occupancies.Add(new GridOccupancy(pos, footprint));
+            }
+
+            Check("初始家具全部带 zone = 大堂", zoneOk);
+            Check("初始家具全部落在 5×5 内", inBounds);
+            Check("初始家具互不重叠（占用表冲突 = 0）", hall.RebuildOccupancy(occupancies) == 0);
+        }
+        finally
+        {
+            Object.DestroyImmediate(go);
+        }
+    }
+
+    // ── Phase 2：starter 不可卖 / 不可拆 ────────────────
+    private static void CheckStarterCannotBeRemoved()
+    {
+        GameObject host = new GameObject("StarterRemoveTest_Placer");
+        GameObject itemGo = new GameObject("StarterRemoveTest_Item");
+        try
+        {
+            FurniturePlacer placer = host.AddComponent<FurniturePlacer>();
+            Dictionary<string, FurnitureData> assets = LoadFurnitureAssets();
+            FurnitureData table = Get(assets, "table_01");
+            Check("starter 移除测试能取到木桌资产", table != null);
+            if (table == null)
+            {
+                return;
+            }
+
+            FurnitureItem item = itemGo.AddComponent<FurnitureItem>();
+            item.Initialize(table);
+            item.zone = (int)InnZoneId.Hall;
+
+            placer.RemoveFurniture(itemGo);
+            Check("RemoveFurniture 拒绝删除开局自带家具", itemGo != null && itemGo.GetComponent<FurnitureItem>() != null);
+        }
+        finally
+        {
+            Object.DestroyImmediate(itemGo);
+            Object.DestroyImmediate(host);
+        }
     }
 
     private static void Check(string label, bool ok)

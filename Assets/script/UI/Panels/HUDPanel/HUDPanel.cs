@@ -458,6 +458,13 @@ public class HUDPanel : HUDPanelBase
             return;
         }
 
+        // 没有存档就别动眼前布置：读档会先清空已放置家具，这里不拦会把开局家具一起抹掉
+        if (!LayoutSaver.HasSaveFile("inn_01"))
+        {
+            UIToast.ShowWarning("还没有存档，摆好家具后先点保存");
+            return;
+        }
+
         manager.furniturePlacer.LoadAllFurniture(manager.furnitureDatabase);
         UIToast.Show("已读取上次布局");
     }

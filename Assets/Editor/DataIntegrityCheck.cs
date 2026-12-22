@@ -143,6 +143,12 @@ public class DataIntegrityWindow : EditorWindow
                 warnings.Add($"{f.furnitureId}：是餐饮家具但餐位为 0，买了不提升餐饮收入");
             }
 
+            // Phase 2：分区掩码只能取 0（不限）或 1/2/4 的组合
+            if ((f.allowedZoneMask & ~FurnitureData.ZoneMaskAll) != 0)
+            {
+                errors.Add($"{f.furnitureId}：allowedZoneMask 有非法位 {f.allowedZoneMask}（只能是 1 大堂 / 2 二楼 / 4 后院，或 0 不限）");
+            }
+
             if (f.price <= 0)
             {
                 warnings.Add($"{f.furnitureId}：价格为 {f.price}，商店会白送");

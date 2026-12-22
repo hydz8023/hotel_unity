@@ -135,6 +135,13 @@ public class BuildPanel : BuildPanelBase
         return director != null ? director.RankLevel : InnRank.MinLevel;
     }
 
+    /// <summary>当前区域（Phase 2：建造列表按区过滤，与商店同一规则）。</summary>
+    private static int CurrentZoneIndex()
+    {
+        InnZoneManager zones = InnZoneManager.Instance;
+        return zones != null ? (int)zones.CurrentZoneId : (int)InnZoneId.Hall;
+    }
+
     // ── 第一级：建筑类型 ────────────────────────────────
 
     private void OpenTypeStep()
@@ -167,12 +174,17 @@ public class BuildPanel : BuildPanelBase
             return;
         }
 
-        categories.AddRange(InnBuildRules.CollectCategories(database.allFurniture));
+        int zone = CurrentZoneIndex();
+        categories.AddRange(InnBuildRules.CollectCategories(database.allFurniture, zone));
         if (categories.Count == 0)
         {
-            SetMessage("暂无可建造的建筑");
+            SetMessage("当前区域暂无可建造的建筑");
             return;
         }
+
+        string typeHint = InnBuildRules.ZoneFilterHint(zone,
+            InnBuildRules.CountHiddenInZone(database.allFurniture, zone));
+        SetMessage(string.IsNullOrEmpty(typeHint) ? null : typeHint);
 
         for (int i = 0; i < categories.Count; i++)
         {
@@ -245,7 +257,8 @@ public class BuildPanel : BuildPanelBase
             return;
         }
 
-        List<FurnitureData> items = InnBuildRules.CollectItems(database.allFurniture, activeCategory);
+        int zone = CurrentZoneIndex();
+        List<FurnitureData> items = InnBuildRules.CollectItems(database.allFurniture, activeCategory, zone);
         for (int i = 0; i < items.Count; i++)
         {
             FurnitureData furniture = items[i];
@@ -268,7 +281,24 @@ public class BuildPanel : BuildPanelBase
 
         if (items.Count == 0)
         {
-            SetMessage("本类暂无建筑");
+            SetMessage("本类在当前区域暂无建筑");
+        }
+        else
+        {
+            int hiddenInCategory = 0;
+            List<FurnitureData> allInCategory = InnBuildRules.CollectItems(database.allFurniture, activeCategory);
+            for (int i = 0; i < allInCategory.Count; i++)
+            {
+                if (!InnBuildRules.AllowedInZone(allInCategory[i], zone))
+                {
+                    hiddenInCategory++;
+                }
+            }
+
+            string hint = hiddenInCategory > 0
+                ? $"本类另有 {hiddenInCategory} 件不能摆在{InnZones.Label(zone)}，请切区购买"
+                : null;
+            SetMessage(hint);
         }
 
         // 换类型后列表回到顶部，否则会停在上一类滚到的位置
@@ -341,11 +371,18 @@ public class BuildPanel : BuildPanelBase
         }
 
         int rank = CurrentRank();
-        InnBuildCheck check = InnBuildRules.Check(furniture, rank, wallet.Silver);
+        int zone = CurrentZoneIndex();
+        InnBuildCheck check = InnBuildRules.Check(furniture, rank, wallet.Silver, zone);
         switch (check.block)
         {
             case InnBuildBlock.None:
                 break;
+
+            case InnBuildBlock.WrongZone:
+                string wrongZone = InnBuildRules.ZoneBlockText(furniture, zone);
+                SetMessage(wrongZone);
+                UIToast.ShowWarning(wrongZone);
+                return;
 
             case InnBuildBlock.RankLocked:
                 string lockedMessage = $"{furniture.furnitureName} 需 {furniture.requiredRank} 级客栈（现在 {InnRank.Label(rank)}）";

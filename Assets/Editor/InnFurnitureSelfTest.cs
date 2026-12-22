@@ -162,6 +162,14 @@ public static class InnFurnitureSelfTest
         Check("空数据不抛异常", InnFurnitureInfo.FunctionText(null), string.Empty);
         Check("分类名不留枚举原文", InnFurnitureInfo.CategoryName(FurnitureCategory.Cabinet), "柜架");
 
+        // Phase 2：分区限制写进功能行
+        table.allowedZoneMask = FurnitureData.ZoneMaskHall;
+        Check("分区限制写进文案", InnFurnitureInfo.FunctionText(table).Contains("仅可摆：大堂"), true);
+        bed.allowedZoneMask = FurnitureData.ZoneMaskSecondFloor;
+        Check("二楼限制写成「仅可摆：二楼」", InnFurnitureInfo.FunctionText(bed).Contains("仅可摆：二楼"), true);
+        table.allowedZoneMask = 0;
+        Check("不限分区不写限制", InnFurnitureInfo.FunctionText(table).Contains("仅可摆"), false);
+
         Object.DestroyImmediate(table);
         Object.DestroyImmediate(bed);
         Object.DestroyImmediate(cabinet);
@@ -253,6 +261,46 @@ public static class InnFurnitureSelfTest
             Check("钱刚好够可以开始放置", InnBuildRules.Check(counter, 4, 260).Ok, true);
             Check("低价建筑不看银两门槛之外的东西", InnBuildRules.Check(bedLow, 1, 25).block, InnBuildBlock.None);
             Check("没解锁时即使缺预制体也先报等级", InnBuildRules.Check(noPrefab, 0, 999).block, InnBuildBlock.RankLocked);
+
+            // ── Phase 2：按分区过滤 ──
+            table.allowedZoneMask = FurnitureData.ZoneMaskHall;
+            bedLow.allowedZoneMask = FurnitureData.ZoneMaskSecondFloor;
+            bedHigh.allowedZoneMask = FurnitureData.ZoneMaskSecondFloor;
+            counter.allowedZoneMask = FurnitureData.ZoneMaskHall;
+
+            Check("分区不对先报 WrongZone",
+                InnBuildRules.Check(bedLow, 1, 999, (int)InnZoneId.Hall).block, InnBuildBlock.WrongZone);
+            Check("区域不对优先于等级/银两",
+                InnBuildRules.Check(bedHigh, 0, 0, (int)InnZoneId.Hall).block, InnBuildBlock.WrongZone);
+            Check("分区对了才继续看等级",
+                InnBuildRules.Check(bedHigh, 1, 999, (int)InnZoneId.SecondFloor).block, InnBuildBlock.RankLocked);
+            Check("钱够且在允许分区可以买",
+                InnBuildRules.Check(bedLow, 1, 25, (int)InnZoneId.SecondFloor).Ok, true);
+            Check("不限分区的三参 Check 旧行为不变",
+                InnBuildRules.Check(bedHigh, 1, 999).block, InnBuildBlock.RankLocked);
+
+            // 大堂：只有桌椅/柜台，没有床铺分类
+            List<InnBuildCategory> hallCats = InnBuildRules.CollectCategories(all, (int)InnZoneId.Hall);
+            Check("大堂分类数 2（桌椅 + 柜台）", hallCats.Count, 2);
+            Check("大堂没有床铺分类",
+                hallCats.Exists(c => c.category == FurnitureCategory.Bed), false);
+            Check("二楼分类数 1（只有床铺）",
+                InnBuildRules.CollectCategories(all, (int)InnZoneId.SecondFloor).Count, 1);
+            Check("二楼床铺列表 2 件",
+                InnBuildRules.CollectItems(all, FurnitureCategory.Bed, (int)InnZoneId.SecondFloor).Count, 2);
+            Check("大堂床铺列表为空",
+                InnBuildRules.CollectItems(all, FurnitureCategory.Bed, (int)InnZoneId.Hall).Count, 0);
+            Check("大堂被隐藏 2 件床",
+                InnBuildRules.CountHiddenInZone(all, (int)InnZoneId.Hall), 2);
+            Check("后院被隐藏 4 件（桌椅 + 柜台）",
+                InnBuildRules.CountHiddenInZone(all, (int)InnZoneId.Courtyard), 4);
+            Check("ZoneBlockText 带家具名与区域",
+                InnBuildRules.ZoneBlockText(bedLow, (int)InnZoneId.Hall).Contains("大堂"), true);
+            Check("ZoneFilterHint 写明隐藏件数",
+                InnBuildRules.ZoneFilterHint((int)InnZoneId.Hall, 2).Contains("2 件"), true);
+            Check("没有隐藏件不提示",
+                InnBuildRules.ZoneFilterHint((int)InnZoneId.Hall, 0), string.Empty);
+            Check("空库隐藏件数 = 0", InnBuildRules.CountHiddenInZone(null, 0), 0);
         }
         finally
         {
@@ -353,6 +401,40 @@ public static class InnFurnitureSelfTest
         Check("至少 3 种餐饮家具", dining >= 3, true);
         Check("至少 2 种备料家具", storage >= 2, true);
         Check("至少 1 种高档床", bedsWithBonus >= 1, true);
+
+        // Phase 2：开局配置的口径落在真实资产上
+        FurnitureData tableAsset = null;
+        FurnitureData stoolAsset = null;
+        FurnitureData counterAsset = null;
+        int starterSeats = 0;
+        for (int i = 0; i < InnStarterLayout.Items.Length; i++)
+        {
+            string id = InnStarterLayout.Items[i].furnitureId;
+            for (int j = 0; j < items.Count; j++)
+            {
+                if (items[j].furnitureId != id)
+                {
+                    continue;
+                }
+
+                starterSeats += items[j].diningSeats;
+                Check($"开局家具 {id} 能摆在{InnZones.Label(InnStarterLayout.Zone)}",
+                    items[j].AllowsZone(InnStarterLayout.Zone), true);
+                if (id == "table_01") tableAsset = items[j];
+                if (id == "stool_01") stoolAsset = items[j];
+                if (id == "counter_01") counterAsset = items[j];
+            }
+        }
+        Check("真实资产：开局餐位 = 5", starterSeats, 5);
+        Check("真实资产：木桌餐位 1", tableAsset != null ? tableAsset.diningSeats : -1, 1);
+        Check("真实资产：有板凳 stool_01", stoolAsset != null, true);
+        Check("真实资产：板凳餐位 1", stoolAsset != null ? stoolAsset.diningSeats : -1, 1);
+        Check("真实资产：板凳 8–10 两",
+            stoolAsset != null && stoolAsset.price >= 8 && stoolAsset.price <= 10, true);
+        Check("真实资产：柜台 1 级可买",
+            counterAsset != null ? counterAsset.requiredRank : -1, 1);
+        Check("真实资产：柜台不再是 260 两",
+            counterAsset != null && counterAsset.price > 0 && counterAsset.price < 100, true);
 
         // 外观：每件都要有拼件（桌板+腿、椅背、被褥……），不能退回单块方块。
         // 方块能跑通玩法，但玩家看到的是「一堆箱子」，这类退化必须被自检抓到。

@@ -23,4 +23,5 @@ MonoBehaviour:
   diningSeats: 0
   roomFeeBonus: 0
   mealBonus: 0
-  requiredRank: 3
+  requiredRank: 4
+  allowedZoneMask: 2

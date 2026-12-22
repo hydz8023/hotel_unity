@@ -16,11 +16,12 @@ MonoBehaviour:
   furnitureName: "\u67DC\u53F0"
   prefab: {fileID: 2572703739253784115, guid: 83365012cdebffd45a1fe574e4d2fc78, type: 3}
   gridSize: {x: 2, y: 1}
-  price: 260
+  price: 60
   category: 1
   icon: {fileID: 0}
   providesTags: 
   diningSeats: 0
   roomFeeBonus: 0
   mealBonus: 0
-  requiredRank: 4
+  requiredRank: 1
+  allowedZoneMask: 1

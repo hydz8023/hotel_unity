@@ -11,6 +11,27 @@ public enum InnZoneId
     Courtyard = 2,
 }
 
+/// <summary>分区的展示名与数量。UI、家具的区域说明、日志统一从这里取，不要在别处再写一份 switch。</summary>
+public static class InnZones
+{
+    public const int Count = 3;
+
+    public static string Label(int zoneIndex)
+    {
+        switch (zoneIndex)
+        {
+            case (int)InnZoneId.SecondFloor: return "二楼";
+            case (int)InnZoneId.Courtyard: return "后院";
+            default: return "大堂";
+        }
+    }
+
+    public static string Label(InnZoneId id)
+    {
+        return Label((int)id);
+    }
+}
+
 /// <summary>
 /// 一个分区的运行时描述：挂在分区根节点上，持有本区自己的 <see cref="GridSystem"/> 与相机机位。
 /// 网格坐标仍是世界 XZ（<see cref="GridSystem.gridOrigin"/> 是世界中心），高度由根节点 Y 决定

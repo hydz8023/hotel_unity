@@ -31,6 +31,77 @@ public class FurnitureData : ScriptableObject
     [Tooltip("需要几级客栈才买得到。1 = 开局即可买；商店里未达等级的家具会灰掉并写明要求")]
     public int requiredRank = 1;
 
+    // ── 分区限制（Phase 2）──
+    // 位掩码，与 InnZoneId 的整数值一一对应：1 大堂 / 2 二楼 / 4 后院。
+    // **0 = 不限分区（旧行为）**：所有老资产不加这个字段都能放在任意区，兼容旧数据。
+    public const int ZoneMaskHall = 1 << 0;
+    public const int ZoneMaskSecondFloor = 1 << 1;
+    public const int ZoneMaskCourtyard = 1 << 2;
+    public const int ZoneMaskAll = ZoneMaskHall | ZoneMaskSecondFloor | ZoneMaskCourtyard;
+
+    [Header("摆放分区（Phase 2）")]
+    [Tooltip("允许摆放的分区位掩码：1 大堂 / 2 二楼 / 4 后院。0 = 不限（兼容老资产）")]
+    public int allowedZoneMask;
+
+    /// <summary>这件家具能否摆在指定分区（InnZoneId 整数值）。掩码为 0 或覆盖全部三区时任何区都能摆。</summary>
+    public bool AllowsZone(int zoneIndex)
+    {
+        if (allowedZoneMask == 0 || (allowedZoneMask & ZoneMaskAll) == ZoneMaskAll)
+        {
+            return true;
+        }
+
+        if (zoneIndex < 0 || zoneIndex > (int)InnZoneId.Courtyard)
+        {
+            return false;
+        }
+
+        return (allowedZoneMask & (1 << zoneIndex)) != 0;
+    }
+
+    /// <summary>是否有分区限制（true 时商店/建造文案会写「仅可摆：XX」）。</summary>
+    public bool HasZoneRestriction =>
+        allowedZoneMask != 0 && (allowedZoneMask & ZoneMaskAll) != ZoneMaskAll;
+
+    /// <summary>第一个允许摆的分区（用于委托奖励等自动切区）；不受限或非法返回 -1。</summary>
+    public int FirstAllowedZone()
+    {
+        if (!HasZoneRestriction)
+        {
+            return -1;
+        }
+
+        for (int zone = 0; zone <= (int)InnZoneId.Courtyard; zone++)
+        {
+            if ((allowedZoneMask & (1 << zone)) != 0)
+            {
+                return zone;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>允许摆的分区名（「大堂 / 二楼」）；不限分区返回空串。</summary>
+    public string AllowedZoneText()
+    {
+        if (!HasZoneRestriction)
+        {
+            return string.Empty;
+        }
+
+        List<string> names = new List<string>(3);
+        for (int zone = 0; zone <= (int)InnZoneId.Courtyard; zone++)
+        {
+            if ((allowedZoneMask & (1 << zone)) != 0)
+            {
+                names.Add(InnZones.Label(zone));
+            }
+        }
+
+        return string.Join(" / ", names.ToArray());
+    }
+
     /// <summary>
     /// gridSize 的整数格版本。footprint 一律从这里取，避免各处自己 (int) 强转。
     /// </summary>

@@ -374,7 +374,9 @@ public class InnWaiter : MonoBehaviour
             }
 
             FurnitureItem item = go.GetComponent<FurnitureItem>();
-            if (item == null || item.furnitureData == null || item.furnitureData.furnitureId != InnWaiterChairId)
+            if (item == null || item.furnitureData == null
+                || (item.furnitureData.furnitureId != InnWaiterChairId
+                    && item.furnitureData.furnitureId != InnWaiterStoolId))
             {
                 continue;
             }
@@ -391,6 +393,7 @@ public class InnWaiter : MonoBehaviour
 
     /// <summary>椅子 id。写死在这里而不是查标签：椅子是「餐饮」需求件，用标签会跨语义复用。</summary>
     private const string InnWaiterChairId = "chair_01";
+    private const string InnWaiterStoolId = "stool_01";
 
     // ── 决策 ─────────────────────────────────────────────
 

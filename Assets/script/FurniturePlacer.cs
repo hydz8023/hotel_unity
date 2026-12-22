@@ -492,6 +492,14 @@ public class FurniturePlacer : MonoBehaviour
             return;
         }
 
+        // Phase 2：开局自带家具不能卖/不能拆，只允许移动旋转（按 Esc 回原位）
+        if (currentFurnitureData != null && InnStarterLayout.IsStarterFurniture(currentFurnitureData.furnitureId))
+        {
+            UIToast.ShowWarning($"{currentFurnitureData.furnitureName}是开店自带家具，只能移动或旋转，不能卖掉");
+            CancelDragging();
+            return;
+        }
+
         // RemoveFurniture 会把它移出已放置列表、销毁对象、整表重建占用并保存布局。
         // 拖动期间占用表没被改动过，所以这里不需要再补一次释放。
         RemoveFurniture(target);
@@ -519,6 +527,12 @@ public class FurniturePlacer : MonoBehaviour
         }
 
         int zone = NormalizeZone(CurrentZoneIndex);
+        if (!furniture.AllowsZone(zone))
+        {
+            Debug.LogWarning($"[FurniturePlacer] {furniture.furnitureName} 不能摆在{InnZones.Label(zone)}（仅可摆：{furniture.AllowedZoneText()}）");
+            return false;
+        }
+
         Vector3 snappedPos = grid.SnapToGrid(position);
         Vector2Int gridSize = GridSystem.GetFootprint(furniture.GridSizeInt, rotationY);
         
@@ -556,6 +570,89 @@ public class FurniturePlacer : MonoBehaviour
         }
     }
     
+    /// <summary>
+    /// 开局布置（Phase 2）：有布局存档就恢复，没有存档就摆开局自带的 1 桌 4 凳 1 柜台。
+    /// 由 <see cref="InnDirector"/> 在 HUD 打开、进入第 1 天之前调一次；只认大堂。
+    /// </summary>
+    public void EnsureInitialLayout(FurnitureDatabase explicitDatabase = null)
+    {
+        FurnitureDatabase db = explicitDatabase != null ? explicitDatabase : ResolveDatabase();
+
+        if (LayoutSaver.HasSaveFile("inn_01"))
+        {
+            if (db != null)
+            {
+                LoadAllFurniture(db);
+                return;
+            }
+
+            Debug.LogWarning("[FurniturePlacer] 有存档但找不到家具数据库，改为按新局摆放初始家具。");
+        }
+
+        PlaceStarterLayout(db);
+    }
+
+    /// <summary>
+    /// 在大堂摆出开局自带的家具（1 木桌 + 4 板凳 + 1 柜台，见 <see cref="InnStarterLayout"/>）。
+    /// 免费、不进撤销栈、不响购买音；可移动旋转，不可卖/不可拆（见 <see cref="RemoveFurniture"/>）。
+    /// 返回实际落位数（家具数据库缺件、网格放不下时少于 6）。
+    /// </summary>
+    public int PlaceStarterLayout(FurnitureDatabase explicitDatabase = null)
+    {
+        FurnitureDatabase db = explicitDatabase != null ? explicitDatabase : ResolveDatabase();
+        if (db == null)
+        {
+            Debug.LogWarning("[FurniturePlacer] 找不到家具数据库，无法摆放初始家具；请检查 UIManager.furnitureDatabase。");
+            return 0;
+        }
+
+        GridSystem hall = GridForZone(InnStarterLayout.Zone);
+        if (hall == null)
+        {
+            Debug.LogWarning("[FurniturePlacer] 找不到大堂网格，无法摆放初始家具。");
+            return 0;
+        }
+
+        List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall);
+        int placed = 0;
+        for (int i = 0; i < layout.Count; i++)
+        {
+            PlacedFurniture entry = layout[i];
+            FurnitureData data = db.GetFurnitureById(entry.furnitureId);
+            if (data == null || data.prefab == null)
+            {
+                Debug.LogWarning($"[FurniturePlacer] 初始家具 {entry.furnitureId} 缺少数据或预制体，已跳过。");
+                continue;
+            }
+
+            Vector3 snapped = hall.SnapToGrid(entry.GetPosition());
+            Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, entry.rotationY);
+            if (!hall.IsPositionAvailable(snapped, footprint))
+            {
+                Debug.LogWarning($"[FurniturePlacer] 初始家具 {entry.furnitureId} 在 {snapped} 放不下（越界或与其他家具重叠），已跳过。");
+                continue;
+            }
+
+            GameObject instance = Instantiate(data.prefab, snapped, Quaternion.Euler(0f, entry.rotationY, 0f));
+            FurnitureItem item = instance.AddComponent<FurnitureItem>();
+            item.Initialize(data);
+            item.zone = InnStarterLayout.Zone;
+            AttachObstacle(instance, data);
+
+            placedFurnitures.Add(instance);
+            RebuildGridOccupancy();
+            placed++;
+        }
+
+        if (placed > 0)
+        {
+            RefreshZoneVisibility();
+            MarkLayoutDirty();
+        }
+
+        return placed;
+    }
+
     /// <summary>
     /// 清空全部已放置家具、释放网格占用并删除布局存档。
     /// 供 playtest 重开一局使用；不退还银两（重开由调用方整体重置钱包）。
@@ -611,6 +708,14 @@ public class FurniturePlacer : MonoBehaviour
         FurnitureItem item = furniture.GetComponent<FurnitureItem>();
         if (item != null)
         {
+            // Phase 2：开局自带的家具不可卖/不可拆（只能移动或旋转）。
+            // 放在这里兜底：Delete 键与任何未来的「出售」入口都绕不过去。
+            if (item.furnitureData != null && InnStarterLayout.IsStarterFurniture(item.furnitureData.furnitureId))
+            {
+                Debug.LogWarning($"[FurniturePlacer] {item.furnitureData.furnitureName}是开局自带家具，不能删除。");
+                return;
+            }
+
             // 删除不退款，所以 delta 为 0；撤销会把家具原样放回来，同样不涉及银两
             List<PlacedFurniture> before = CaptureLayout();
 
@@ -892,6 +997,13 @@ public class FurniturePlacer : MonoBehaviour
     /// </summary>
     public void LoadAllFurniture(FurnitureDatabase database)
     {
+        // 先读档再清场：没有存档时不能把眼前布置清空（否则点一次「读取」就把开局家具抹了）
+        InnLayoutData layout = LayoutSaver.LoadLayout("inn_01");
+        if (layout == null)
+        {
+            return;
+        }
+
         // 读档过程本身不应触发写盘
         layoutDirty = false;
 
@@ -904,10 +1016,6 @@ public class FurniturePlacer : MonoBehaviour
 
         // 先清占用：旧存档可能为空/损坏，提前返回时网格也必须是干净的
         RebuildGridOccupancy();
-
-        // 加载布局
-        InnLayoutData layout = LayoutSaver.LoadLayout("inn_01");
-        if (layout == null) return;
 
         // 先按存档恢复网格尺寸（旧存档没有该字段，保持场景当前尺寸），再逐件放家具
         if (gridSystem != null && layout.gridWidth > 0 && layout.gridHeight > 0)

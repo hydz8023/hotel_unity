@@ -177,6 +177,14 @@ Prep（准备） ──点「开门营业」──▶ Open（营业） ──客
 - 存档 v12 + 迁移；自检：`InnZoneSelfTest`（区域过滤、餐位 5、starter 不可卖）。
 - 验收：新局进大堂就是一家能开张的店，二楼/后院靠买。
 
+> **实现状态：已完成（2026-12-22）**。落地口径：
+> 1) 分区字段落在 `FurnitureData.allowedZoneMask`（1 大堂 / 2 二楼 / 4 后院，0 = 不限兼容老资产），分区归属：桌椅/板凳/柜台 = 大堂，床/屏风/兵器架 = 二楼，灶台/大灶/橱柜/货架 = 后院，地毯 = 大堂+二楼，灯笼/花瓶不限；功能行追加「仅可摆：XX」。
+> 2) 新家具 `stool_01` 板凳（1×1、Dining、餐位 1、9 两、大堂）；`table_01` 餐位 4→1（开局 1 桌 4 板凳 = 5 餐位，对齐 `EconomyCheck.startSeats`）；`counter_01` 60 两 / 1 级「掌柜工位」，原 4 级新货位交给 `weapon_rack_02` 刀枪架（每级都有新家具解锁）。
+> 3) 开局配置在 `InnStarterLayout`（纯数据：桌 (2,2)、凳 (1,2)(3,2)(2,1)(2,3)、柜台 (3,4)），`InnDirector.Start` 经 `FurniturePlacer.EnsureInitialLayout()` 决定读档/摆 starter，`F8` 清档后重摆；starter **不落盘**（按 id 识别），免费、可移动旋转、不可卖/拆（`RemoveFurniture` 与 Delete 键拦截）。
+> 4) 商店 / `BuildPanel` 按当前区过滤并提示「另有 N 件要切区买」；`InnBuildBlock.WrongZone` 在 `NotEnoughSilver` 之前判定（`Check(furniture, rank, silver, zone)` 分区 → 等级 → 预制体 → 银两）；`PlacementPreview` 落位校验 + 非本区家具自动 `Switch` 到允许区，放置中切到不允许区自动取消。
+> 5) 大堂仍 **5×5**（7×7 与按区扩建曲线并入 Phase 6 数值重平衡）；存档仍 **version 12**（无新字段）。
+> 6) 自检：`InnZoneSelfTest` 追加区域过滤 / starter / 不可拆 / 餐位 5 / 等级口径断言（133 条全过），`InnFurnitureSelfTest` / `InnEconomySelfTest` 同步口径；全量自检 32/32 PASS。
+
 ### Phase 3 — 日循环：准备 / 开门 / 打烊
 - `InnDirector`：`DayPhase`、`BeginPrep`、`OpenDay`、`RequestCloseEarly`；`StartDay` 拆分（计数器重置/应聘/时令/情报留 Prep；工钱/备料/抽事件/分客/放客挪 OpenDay）。
 - 纯函数 `InnDayForecast`：预估客流范围、对手份额、预计工钱+备料（供 HUD 与自检共用）。
