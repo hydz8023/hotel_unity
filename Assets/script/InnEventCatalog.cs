@@ -21,7 +21,7 @@ public enum InnEventEffect
 /// 一条经营事件。展示层复用 <see cref="FactionEvent"/>（同一套弹窗、同一套选项按钮），
 /// 但**和势力事件是两张表、两套冷却**：第 14 周那八条永远只改四本好感账，
 /// 这里这十条改的是银两 / 正邪 / 声誉 / 客源，偶尔还动好感。
-/// 一天最多弹一类（见 InnDirector.StartDay 的互斥抽签），不让玩家一开门连点三个弹窗。
+/// 一天最多弹一类（见 InnDirector.OpenDay 的互斥抽签），不让玩家一开门连点三个弹窗。
 /// </summary>
 public sealed class InnEvent
 {

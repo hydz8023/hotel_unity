@@ -20,6 +20,7 @@ public class HUDPanel : HUDPanelBase
     private Text toastText;
     private Text gridText;
     private Text expandLabel;
+    private InnBusinessBar businessBar;
     private RectTransform patienceFill;
     private Image patienceFillImage;
     private float patienceBarWidth = 440f;
@@ -35,6 +36,7 @@ public class HUDPanel : HUDPanelBase
     private int shownSilver = int.MinValue;
     private int shownSatisfaction = int.MinValue;
     private int shownDay = int.MinValue;
+    private int shownDayPhase = -1;
     private bool guestLineValid;
     private bool guestLineHasGuest;
     private string guestLineName;
@@ -93,6 +95,9 @@ public class HUDPanel : HUDPanelBase
             : FindObjectOfType<InnZoneManager>();
         if (zoneManager != null)
             InnZoneTabBar.Attach(transform, zoneManager);
+
+        // Phase 3：底部经营条（准备行 + 开门营业/打烊大按钮 + 打烊确认弹窗），同样代码搭、后挂保证盖在上面
+        businessBar = InnBusinessBar.Attach(transform);
     }
 
     private void OnEnable()
@@ -189,10 +194,12 @@ public class HUDPanel : HUDPanelBase
             satisfactionText.text = $"满意度：{satisfactionShown}";
         }
 
-        if (dayText != null && state.day != shownDay)
+        if (dayText != null && (state.day != shownDay || state.phase != shownDayPhase))
         {
             shownDay = state.day;
-            dayText.text = $"第 {state.day} 日";
+            shownDayPhase = state.phase;
+            string phaseLabel = string.IsNullOrEmpty(state.phaseLabel) ? string.Empty : $" · {state.phaseLabel}";
+            dayText.text = $"第 {state.day} 日{phaseLabel}";
         }
 
         if (guestText != null)
@@ -238,6 +245,11 @@ public class HUDPanel : HUDPanelBase
         {
             // 只记录导演的提示，实际显示交给 UpdateToastVisual（外部提示优先）
             directorToast = state.toast;
+        }
+
+        if (businessBar != null)
+        {
+            businessBar.Apply(state);
         }
     }
 

@@ -267,7 +267,7 @@ public sealed class InnRecipeMastery
 
 /// <summary>
 /// 菜品排行 → 客流加成（第 20 周第 3 步的唯一真源）。
-/// 分数只由「在售菜是什么」和「练到几级」决定，不读随机、不读钱包 —— 面板与 StartDay 同一口径。
+/// 分数只由「在售菜是什么」和「练到几级」决定，不读随机、不读钱包 —— 面板与 OpenDay 同一口径。
 /// </summary>
 public static class InnDishRanking
 {

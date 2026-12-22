@@ -99,6 +99,7 @@ public static class SelfTestRunner
             "InnPerfSelfTest",
             "InnShellSelfTest",
             "InnZoneSelfTest",
+            "InnPrepSelfTest",
         };
 
         List<KeyValuePair<LogType, string>> curLogs = new List<KeyValuePair<LogType, string>>();

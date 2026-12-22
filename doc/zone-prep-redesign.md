@@ -192,6 +192,14 @@ Prep（准备） ──点「开门营业」──▶ Open（营业） ──客
 - 自检：新增 `InnPrepSelfTest`（Prep 不放客/不抽事件、开门顺序、打烊结算不罚声誉、F8 回首日 Prep）；修依赖「StartDay 即开客」的旧自检。
 - 验收：完整跑 3 天「布置→开门→打烊→夜→次日」，事件只在开门后弹。
 
+> **实现状态：已完成（2026-12-22，自检 33/33 PASS；人工 3 天实机流程尚未走）**。落地口径：
+> 1) `InnDayPhase { Prep, Open, Settle, Night }`（不落盘，读档 / `F8` 回 Prep）+ `InnDayFlow` 纯规则（放客/抽事件/开门/打烊/按钮/确认文案唯一判定口，`EarlyCloseRepPenalty = 0`）。
+> 2) `DayLoop`：`BeginPrep → WaitForOpen → OpenDay → WaitForDayEnd → EndDay`；`BeginPrep` 只做计数器归位 / 刷新候选 / 换时令菜 + `dishFlowBonus` / 同步今日单价与库存容量；`OpenDay` 顺序：付工钱 → 备料 → 摇客流 + 对街分流 → `PushMorningIntel` → 说书人增量 → 放客 → 抽事件（事件没答完不放客）；没摆床只 toast 提示不拦开门（Prep 不强制配置）。
+> 3) 主动打烊：`ToggleBusiness()` / `RequestCloseEarly()` 先弹确认（`InnBusinessBar` 蒙层，Esc = 再等等；开着 Popup 时拒绝并 toast），确认后 `CloseDayEarly()`：停放客、在店客人 `ForceDismiss` 无惩罚离场、厨房剩余单交 `FlushKitchenBeforeReport`（不等厨房自然压完）；`EndDayNow` 与 `CloseDayEarly` 同一路径；`F3` 从「立刻打烊」改为 `ToggleBusiness` 同一入口。
+> 4) HUD：`InnBusinessBar`（代码搭，仿 `InnZoneTabBar`）底部预估行 + 大按钮（准备「开门营业」/ 营业「打烊」）+ 确认蒙层；`InnHudState` 加 `phase / phaseLabel / forecastText / businessLabel / canToggleBusiness`；`DayText` 显示「第 N 日 · 阶段名」。
+> 5) `InnDayForecast` 纯函数：`Compute(input)` 算来客区间（本镇 = 基准 + 扩建 + 等级 + 排行 + 今日变数；对街 `EstimateRivalsTake` 只读预估、不改 carry）、工钱（`InnPayroll.TotalWage`）、备料（`InnInventory.RestockCost`），`Describe` / `DescribeOpen` 出文案；包打听在岗时准备行第二行带昨夜动向。
+> 6) 自检：新增 `InnPrepSelfTest`（113 条：阶段规则、Prep 不放客/不抽事件、打烊不罚声誉、确认文案、预估公式/只读/文案），全量 33/33 PASS；人工验收（新局→准备→开门→打烊→夜→次日至 3 天）待在编辑器里实跑一次。
+
 ### Phase 4 — 二楼住宿
 - `InnRoomLayout`/`InnRoomBook`/`InnRoomLedger` 加 zone；只认二楼床。
 - 客人入住在二楼时的上楼动线（楼梯传送 + 二楼走位/躺姿），跑堂只送到楼梯口；跨区时气泡显隐。

@@ -38,6 +38,13 @@ public struct InnHudState
     // ── 第 13 周：等级与钱庄 ──
     public int innRank;       // 客栈等级 1–4（HUD 左上角显示「小店 Lv2」，名字走 InnRank.Label）
     public int loanPrincipal;// 当前欠款（>0 时 HUD 显示「欠 N」）
+
+    // ── Phase 3：准备 / 开门 / 打烊 ──
+    public int phase;              // (int)InnDayPhase（HUD 只读枚举值，不引用导演内部字段）
+    public string phaseLabel;      // 准备中 / 营业中 / 打烊结算 / 夜间
+    public string forecastText;    // 准备态：预估行（+ 昨夜情报）；营业态：已到/在店进度行
+    public string businessLabel;   // 大按钮文字：开门营业 / 打烊 / 空串
+    public bool canToggleBusiness; // 大按钮可不可点
 }
 
 /// <summary>
@@ -156,7 +163,7 @@ public class InnDirector : MonoBehaviour
     private int dishesSoldToday;
     private int outOfStockToday;
     private int kitchenFlushedToday;
-    private int satisfactionRepToday;     // v1.1：当日日结按满意度加/扣的声誉（StartDay 清零）
+    private int satisfactionRepToday;     // v1.1：当日日结按满意度加/扣的声誉（BeginPrep 清零）
     private int tasteMatchesToday;        // v1.1 方向七：当日合口味端上桌的菜数（出菜结算才加）
     private int tasteTipToday;            // v1.1 方向七：当日合口味赏钱合计（两）
     private float tasteGainToday;         // v1.1 方向七：当日合口味实际加上的满意度（已扣封顶）
@@ -279,6 +286,9 @@ public class InnDirector : MonoBehaviour
     private float snapshotValidUntil;
     private bool dayRunning;
     private bool waitingForReport;
+    // Phase 3：一天四段（准备 → 营业 → 日结 → 夜间），判定规则全在 InnDayFlow；这里只存状态
+    private InnDayPhase phase = InnDayFlow.InitialPhase;
+    private bool closeRequested;   // 营业中确认打烊：让 WaitForDayEnd 立刻收口，不等厨房自然压完
     private int lastSilver;
     private string toast;
     private float toastUntil;
@@ -355,6 +365,18 @@ public class InnDirector : MonoBehaviour
     }
 
     public bool IsDayRunning => dayRunning;
+
+    /// <summary>当前日流程阶段（Phase 3）。</summary>
+    public InnDayPhase Phase => phase;
+
+    /// <summary>准备阶段：时间不流、不放客、不抽事件，可自由布置。</summary>
+    public bool IsPrep => phase == InnDayPhase.Prep;
+
+    /// <summary>营业阶段：HUD 的「开门营业」已变成「打烊」。</summary>
+    public bool IsBusinessOpen => phase == InnDayPhase.Open;
+
+    /// <summary>HUD 的经营大按钮此刻可不可点（准备 / 营业两态可点）。</summary>
+    public bool CanToggleBusiness => InnDayFlow.CanToggleBusiness(phase);
 
     /// <summary>网格系统。跑堂用来取入口位置，取不到就退回原地待命。</summary>
     public GridSystem Grid => gridSystem;
@@ -743,6 +765,7 @@ public class InnDirector : MonoBehaviour
         nightPlan.BeginNight(day, innRank, storytellerOnDuty);
         nightBook.BeginNight();
         nightActive = true;
+        phase = InnDayPhase.Night;   // Phase 3：日结面板关掉后进入夜间阶段（HUD 不再显示经营按钮）
         InnAudio.SetZone(InnBgmZone.Night);   // 第 22 周：夜曲在夜间面板打开时切，不需要新场景
         raidGuardedTonight = false;
         raidSettled = false;
@@ -1258,7 +1281,7 @@ public class InnDirector : MonoBehaviour
         layout.recipeMastery = recipeMastery.Export();
     }
 
-    /// <summary>旧档空串 = 没研发过、没攒火候；时令菜由 StartDay 按天注册。</summary>
+    /// <summary>旧档空串 = 没研发过、没攒火候；时令菜由 BeginPrep 按天注册。</summary>
     public void SetKitchenLabFromSave(InnLayoutData layout)
     {
         if (layout == null)
@@ -1267,7 +1290,7 @@ public class InnDirector : MonoBehaviour
         }
         dynamicRecipes.ImportIds(layout.researchedRecipes, InnSignatureRecipes.Rebuild);
         recipeMastery.Import(layout.recipeMastery);
-        currentSeasonalId = string.Empty;   // StartDay 会按新的 day 重新挂应季菜
+        currentSeasonalId = string.Empty;   // BeginPrep 会按新的 day 重新挂应季菜
         dishFlowBonus = 0;
     }
 
@@ -1836,7 +1859,7 @@ public class InnDirector : MonoBehaviour
         }
 
         // Phase 2：开局布置 —— 有布局存档就恢复，没有存档就在大堂摆开局家具（1 桌 4 凳 1 柜台）。
-        // 必须在 StartDay / GetSnapshot 之前完成，否则首日的餐位与房间判定会按空店算。
+        // 必须在 BeginPrep / OpenDay / GetSnapshot 之前完成，否则首日的餐位与房间判定会按空店算。
         if (furniturePlacer != null)
         {
             furniturePlacer.EnsureInitialLayout();
@@ -1873,7 +1896,15 @@ public class InnDirector : MonoBehaviour
     {
         while (sid == sessionId)
         {
-            StartDay();
+            // Phase 3：准备 → 等玩家点「开门营业」→ 营业 → 等自然打烊或主动打烊 → 日结 / 夜间
+            BeginPrep();
+            yield return WaitForOpen(sid);
+            if (sid != sessionId)
+            {
+                yield break;
+            }
+
+            OpenDay();
             yield return WaitForDayEnd(sid);
             if (sid != sessionId)
             {
@@ -1882,6 +1913,96 @@ public class InnDirector : MonoBehaviour
 
             yield return EndDay(sid);
         }
+    }
+
+    /// <summary>准备阶段挂起：时间不走，等玩家点「开门营业」（或 F3 同一入口）把 phase 翻到 Open。</summary>
+    private IEnumerator WaitForOpen(int sid)
+    {
+        while (sid == sessionId && phase != InnDayPhase.Open)
+        {
+            yield return null;
+        }
+    }
+
+    /// <summary>
+    /// HUD 大按钮 / F3 的同一入口：准备态开门，营业态弹确认打烊；日结与夜间不响应。
+    /// </summary>
+    public void ToggleBusiness()
+    {
+        // 有弹窗盖在 HUD 上面时不处理：确认框挂在 HUD 层，开了也会被弹窗压住
+        UIManager ui = UIManager.Instance;
+        if (ui != null && ui.HasOpenPopup())
+        {
+            ShowToast(InnDayFlow.CanCloseEarly(phase)
+                ? "先把当前面板关掉再打烊（Esc）"
+                : "先把当前面板关掉再开门（Esc）", 2f);
+            return;
+        }
+
+        if (InnDayFlow.CanOpen(phase))
+        {
+            OpenDay();
+        }
+        else if (InnDayFlow.CanCloseEarly(phase))
+        {
+            RequestCloseEarly();
+        }
+    }
+
+    /// <summary>营业中主动打烊前的确认文案：还有几位客人在店 / 厨房压着几单。</summary>
+    public string DescribeEarlyClose()
+    {
+        return InnDayFlow.CloseConfirmText(ActiveGuestCount, kitchen.PendingCount);
+    }
+
+    /// <summary>
+    /// 营业中主动打烊（HUD 按钮 / F3）：先弹确认，确认后走 <see cref="CloseDayEarly"/>。
+    /// 没有 UI（自检 / 批处理）时直接打烊，不卡死。返回是否真的发出了打烊动作。
+    /// </summary>
+    public bool RequestCloseEarly()
+    {
+        if (!InnDayFlow.CanCloseEarly(phase))
+        {
+            return false;
+        }
+
+        string message = DescribeEarlyClose();
+        if (UIManager.Instance == null)
+        {
+            CloseDayEarly();
+            return true;
+        }
+
+        if (!InnBusinessBar.ShowCloseConfirm(message, CloseDayEarly))
+        {
+            CloseDayEarly();   // 没有 HUD 条（极端情况）时不把玩家卡在营业态
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 立刻收口：停止放客、在店客人无惩罚离场（不额外扣声誉，少赚就是代价），
+    /// 厨房剩余订单交给 <see cref="FlushKitchenBeforeReport"/> 按清算规则处理（不等自然压完）。
+    /// </summary>
+    public void CloseDayEarly()
+    {
+        if (!InnDayFlow.CanCloseEarly(phase))
+        {
+            return;
+        }
+
+        closeRequested = true;
+        spawnedToday = targetGuestsToday;
+        for (int i = activeGuests.Count - 1; i >= 0; i--)
+        {
+            if (activeGuests[i] != null)
+            {
+                activeGuests[i].ForceDismiss();
+            }
+        }
+
+        Debug.Log($"[InnDirector] 第 {day} 日营业中主动打烊：在店 {ActiveGuestCount} 位按规则离场，厨房 {kitchen.PendingCount} 单交打烊清算");
     }
 
     // ── 第 15 周：雇工成本 ─────────────────────────────
@@ -2212,8 +2333,16 @@ public class InnDirector : MonoBehaviour
         return left;
     }
 
-    private void StartDay()
+    /// <summary>
+    /// 准备阶段（Phase 3）：把一天里「不依赖玩家点开门」的部分先做完 ——
+    /// 计数器归位、刷新应聘候选、换时令菜、同步今日食材单价与库存容量。
+    /// **不放客、不扣工钱、不备料、不抽事件、不摇客流**：那些都挪到 <see cref="OpenDay"/>。
+    /// </summary>
+    private void BeginPrep()
     {
+        phase = InnDayPhase.Prep;
+        dayRunning = false;
+        closeRequested = false;
         InnAudio.SetZone(InnBgmZone.Hall);   // 兜底：异常退出夜间也不能把夜曲带到白天
         // v1.1：满意度是「当日的服务口碑」，每天开盘回基准 —— 否则它会变成第二条单调冲顶的声誉
         satisfaction = initialSatisfaction;
@@ -2232,7 +2361,6 @@ public class InnDirector : MonoBehaviour
         mealsServedToday = 0;
         waiterServedToday = 0;
         lostToday = 0;
-        dayStartedAt = Time.time;
         lostByReason.Clear();
         roomLedger.ResetUsage();   // 新的一天：所有客房空出来（一间房每天只接一位客人）
         favor.BeginDay();          // 新的一天：各势力的接待额度（+3）重新算
@@ -2240,6 +2368,59 @@ public class InnDirector : MonoBehaviour
         // 第 15 周第 5 步：天亮换一批应聘的。用「天 + 等级 + 声望」当种子，
         // 同一天反复开面板看到的是同一批人（不落盘，重开自动回第一批）。
         RefreshCandidates();
+
+        // 第 20 周：换季菜每天更新（昨天的那道从动态层摘掉，菜单里的旧项由 EnsureValid 清），
+        // 菜品排行给当日客流一个可归因的小加成 —— 排行只由「在售菜 + 火候」算，不掷骰。
+        if (!string.IsNullOrEmpty(currentSeasonalId) && currentSeasonalId != InnSignatureRecipes.SeasonalForDay(day).id)
+        {
+            dynamicRecipes.Remove(currentSeasonalId);
+        }
+
+        Recipe seasonal = InnSignatureRecipes.SeasonalForDay(day);
+        dynamicRecipes.Add(seasonal);
+        currentSeasonalId = seasonal.id;
+        menu.EnsureValid();
+        dishFlowBonus = InnDishRanking.FlowBonus(menu.ServedIds, recipeMastery);
+
+        // 今日食材单价（涨价日 2 倍）：准备阶段的备料预估与开门后的自动进货必须同一个价
+        inventory.PriceMultiplier = InnForecast.IngredientMultiplier(day);
+        SyncInventoryCapacity();
+    }
+
+    /// <summary>扩建带来的客流加成（与等级加成并列相加、不乘倍率）。</summary>
+    private int ExpandGuestBonus()
+    {
+        InnExpansion expansion = InnExpansion.Instance;
+        if (expansion != null && config != null && config.expandGuestBonus > 0)
+        {
+            return Mathf.Max(0, expansion.ExpandCount) * config.expandGuestBonus;
+        }
+
+        return 0;
+    }
+
+    /// <summary>说书人今日能招来的增量文人（正派被打成敌对时招不来）。</summary>
+    private int StorytellerRecruitToday()
+    {
+        return StorytellerPerforming && !favor.IsHostile(GuestFaction.Orthodox)
+            ? InnStoryteller.ScholarGuests(true)
+            : 0;
+    }
+
+    /// <summary>
+    /// 开门营业（Phase 3）：只有玩家点了「开门营业」才走到这里。
+    /// 顺序固定：付工钱 → 备料 → 摇客流 + 对街分流 → 晨报情报 → 说书人增量 → 进入营业态 → 抽今日事件。
+    /// 事件面板没答完之前 <see cref="WaitForDayEnd"/> 不放客进门。
+    /// </summary>
+    public bool OpenDay()
+    {
+        if (!InnDayFlow.CanOpen(phase))
+        {
+            return false;
+        }
+
+        phase = InnDayPhase.Open;
+        dayStartedAt = Time.time;
 
         // ── 第 15 周：先付人，再备料 ──
         // 顺序有意：人是今天能不能开门的前提，菜钱排在后面。
@@ -2252,27 +2433,13 @@ public class InnDirector : MonoBehaviour
 
         // 客流随扩建次数上涨：扩建只给格子时对玩家是纯支出（实测 3 天内是负收益），
         // 加上客流加成后「扩地 = 更多客人 = 更高收入」，才构成可权衡的投入。
-        int expandBonus = 0;
-        InnExpansion expansion = InnExpansion.Instance;
-        if (expansion != null && config != null && config.expandGuestBonus > 0)
-        {
-            expandBonus = Mathf.Max(0, expansion.ExpandCount) * config.expandGuestBonus;
-        }
+        int expandBonus = ExpandGuestBonus();
 
         // 第 13 周：客栈等级也给客流（升级的第一层回报）。
         // 刻意和扩建加成并列相加、不乘倍率 —— 乘起来会让「先升级再扩建」变成唯一正解。
         int rankBonus = Rank.guestBonus;
 
-        // 第 20 周：换季菜每天更新（昨天的那道从动态层摘掉，菜单里的旧项由 EnsureValid 清），
-        // 菜品排行给当日客流一个可归因的小加成 —— 排行只由「在售菜 + 火候」算，不掷骰。
-        if (!string.IsNullOrEmpty(currentSeasonalId) && currentSeasonalId != InnSignatureRecipes.SeasonalForDay(day).id)
-        {
-            dynamicRecipes.Remove(currentSeasonalId);
-        }
-        Recipe seasonal = InnSignatureRecipes.SeasonalForDay(day);
-        dynamicRecipes.Add(seasonal);
-        currentSeasonalId = seasonal.id;
-        menu.EnsureValid();
+        // 准备阶段玩家可能改过菜单：排行加成按此刻在售菜重算（与准备行预估同一口径）
         dishFlowBonus = InnDishRanking.FlowBonus(menu.ServedIds, recipeMastery);
 
         int guestMin = config.guestsPerDayMin + expandBonus + rankBonus + dishFlowBonus;
@@ -2294,10 +2461,10 @@ public class InnDirector : MonoBehaviour
         // 他招来的是**增量客流**（镇上本来不来的人，听说了才来），所以接在声誉分账之后加，
         // 不去动 townFlowToday / stolenToday 这两个数 —— 那两个是「本镇有多少人、对街抢走多少」的口径。
         // 但正派被打成敌对（≤ −35）时招不来：说书人再会说，也没人敢进一家的门。
-        // 这条不能省 —— 否则一个岗位就能绕过「敌对客人不来」这条硬规则。
-        if (StorytellerPerforming && !favor.IsHostile(GuestFaction.Orthodox))
+        int scholars = StorytellerRecruitToday();
+        if (scholars > 0)
         {
-            storytellerScholarsToday = InnStoryteller.ScholarGuests(true);
+            storytellerScholarsToday = scholars;
             targetGuestsToday += storytellerScholarsToday;
         }
 
@@ -2318,11 +2485,15 @@ public class InnDirector : MonoBehaviour
             : $" · {InnForecast.ResolveText(day)}";
         // 第 1 天顺手把几个最该按的键写进提示：换摆法（B）、看委托（L）、配菜单（J）、账房（Y）
         string tips = day == 1 ? " · B 买家具 · L 看委托 · J 配菜单 · Y 账房" : string.Empty;
+        // 没床不拦开门，但要告诉玩家今天只做得了吃饭生意（准备阶段不强制布置）
+        string bedHint = BedsTotal <= 0
+            ? " · 还没摆床：今天客人只能吃饭不能住店（按 2 切二楼摆床）"
+            : string.Empty;
         ShowToast(
-            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}{forecastHint}；你要接 {targetGuestsToday} 位{tips}{kitchenHint}{wageHint}",
+            $"第 {day} 日 · 本镇来客 {townFlowToday} 位{expandHint}{rankHint}{rivalHint}{forecastHint}；你要接 {targetGuestsToday} 位{tips}{bedHint}{kitchenHint}{wageHint}",
             7f);
         Debug.Log(
-            $"[InnDirector] 第 {day} 日开始：本镇客流 {townFlowToday}{expandHint}{rankHint}，" +
+            $"[InnDirector] 第 {day} 日开门：本镇客流 {townFlowToday}{expandHint}{rankHint}，" +
             $"对街分走 {stolenToday}（玩家声誉 {reputation.Rounded}，{rivals.DescribeAll(townFlowToday, reputation.Value)}），" +
             $"实际到店 {targetGuestsToday}，等级 {InnRank.Label(innRank)}，欠款 {bank.Principal}，工钱 {wagePaidTodayTotal}");
 
@@ -2334,6 +2505,8 @@ public class InnDirector : MonoBehaviour
         {
             TryRaiseInnEvent();
         }
+
+        return true;
     }
 
     /// <summary>
@@ -2627,7 +2800,9 @@ public class InnDirector : MonoBehaviour
         {
             // 正等玩家回话时不放客人进来：弹窗只是挡住输入，时间照常在走，
             // 这时候放人进来玩家根本来不及接待，等于事件额外罚了一笔流失。
-            if (!factionEventPending && spawnedToday < targetGuestsToday && Time.time >= nextSpawnTime)
+            // Phase 3：准备阶段不进这里；营业态一旦确认主动打烊（closeRequested）也不再放新客。
+            if (InnDayFlow.CanSpawnGuests(phase) && !closeRequested && !factionEventPending
+                && spawnedToday < targetGuestsToday && Time.time >= nextSpawnTime)
             {
                 SpawnGuest();
                 spawnedToday++;
@@ -2642,7 +2817,8 @@ public class InnDirector : MonoBehaviour
                 // 客人走完 ≠ 一天结束：厨房可能还有没端出去的菜（第 11 周）。
                 // 等它做完，玩家才能看到「上桌 +N」；有厨子等 20 秒、没厨子等 6 秒（给玩家按 K 的机会），
                 // 超时就走打烊清算 —— 不然「没雇厨子」会把这局卡死在这里。
-                if (kitchen.IsEmpty)
+                // Phase 3：主动打烊（closeRequested）不陪厨房等——剩余订单直接交给 EndDay 的清算规则。
+                if (kitchen.IsEmpty || closeRequested)
                 {
                     yield break;
                 }
@@ -2671,6 +2847,7 @@ public class InnDirector : MonoBehaviour
 
     private IEnumerator EndDay(int sid)
     {
+        phase = InnDayPhase.Settle;
         dayRunning = false;
 
         // 打烊前把厨房清空：剩下的单强制出菜并入账，否则日结会少一截餐饮收入
@@ -4021,6 +4198,61 @@ public class InnDirector : MonoBehaviour
     private string hudGuestNeedKeyNeed;
     private string hudGuestNeedKeyMissing;
 
+    /// <summary>
+    /// HUD 准备行 / 营业进度行（Phase 3）。
+    /// 准备态用纯函数 <see cref="InnDayForecast"/> 预估今天（来客区间 / 工钱 + 备料 / 时令菜 / 昨夜情报）；
+    /// 营业态报「已到 N / 目标 · 在店 · 厨房压单」；日结与夜间不带这一行（返回空串）。
+    /// </summary>
+    private string BuildPhaseHintText()
+    {
+        if (phase == InnDayPhase.Prep)
+        {
+            // 准备阶段随时可能拆/摆橱柜：先同步一次库存上限，预估的备料额才和开门时扣的钱对得上
+            SyncInventoryCapacity();
+            int restock = inventory.RestockCost();
+            InnDayForecastInput input = new InnDayForecastInput
+            {
+                day = day,
+                guestsPerDayMin = config != null ? config.guestsPerDayMin : 0,
+                guestsPerDayMax = config != null ? config.guestsPerDayMax : 0,
+                expandBonus = ExpandGuestBonus(),
+                rankBonus = Rank.guestBonus,
+                dishFlowBonus = InnDishRanking.FlowBonus(menu.ServedIds, recipeMastery),
+                forecastGuestDelta = InnForecast.GuestDelta(day),
+                storytellerScholars = StorytellerRecruitToday(),
+                playerReputation = reputation.Value,
+                rivals = rivals != null ? rivals.All : null,
+                waiter = IsStaffOnDuty(InnStaffRole.Waiter),
+                cook = IsStaffOnDuty(InnStaffRole.Cook),
+                steward = IsStaffOnDuty(InnStaffRole.Steward),
+                storyteller = IsStaffOnDuty(InnStaffRole.Storyteller),
+                guard = IsStaffOnDuty(InnStaffRole.Guard),
+                payrollRates = PayrollRates,
+                restockCost = restock
+            };
+            InnDayForecastResult result = InnDayForecast.Compute(input);
+            Recipe seasonal = InnSignatureRecipes.SeasonalForDay(day);
+            string line = InnDayForecast.Describe(result, seasonal != null ? seasonal.name : string.Empty);
+
+            // 包打听入职后，准备行第二行补上昨夜动向（判定真源仍是夜间结算，不在这里重做）
+            if (analyst.Hired)
+            {
+                line += "\n" + InnIntelRules.DescribeNightReport(nightBook.LastNightReport);
+            }
+
+            return line;
+        }
+
+        if (phase == InnDayPhase.Open)
+        {
+            return closeRequested
+                ? "正在打烊：厨房剩余订单按清算规则处理"
+                : InnDayForecast.DescribeOpen(spawnedToday, targetGuestsToday, ActiveGuestCount, kitchen.PendingCount);
+        }
+
+        return string.Empty;
+    }
+
     /// <summary>HUD 每帧（限频）拉取的当日状态。字符串部分全部走缓存，稳态下不产生垃圾。</summary>
     public InnHudState GetHudState()
     {
@@ -4045,7 +4277,13 @@ public class InnDirector : MonoBehaviour
             menuText = menu.DescribeToday(),
             kitchenText = kitchen.Describe(),
             hasCook = InnCook.HasCook,
-            outOfStock = outOfStockToday > 0
+            outOfStock = outOfStockToday > 0,
+            // ── Phase 3：阶段与经营按钮 ──
+            phase = (int)phase,
+            phaseLabel = InnDayFlow.Label(phase),
+            businessLabel = InnDayFlow.ActionLabel(phase),
+            canToggleBusiness = InnDayFlow.CanToggleBusiness(phase),
+            forecastText = BuildPhaseHintText()
         };
 
         Guest focus = GetFocusGuest();
@@ -4090,7 +4328,11 @@ public class InnDirector : MonoBehaviour
         {
             state.hasGuest = false;
             state.guestName = string.Empty;
-            state.guestNeed = dayRunning ? "等待客人上门…" : "打烊结算中";
+            state.guestNeed = phase == InnDayPhase.Prep
+                ? "准备中：先布置 / 雇人 / 配菜单，准备好点下方「开门营业」"
+                : phase == InnDayPhase.Open
+                    ? (closeRequested ? "正在打烊…" : "等待客人上门…")
+                    : (phase == InnDayPhase.Night ? "夜深了，回房歇息" : "打烊结算中");
             state.patience01 = 0f;
             state.patienceSeconds = 0f;
         }
@@ -4151,6 +4393,9 @@ public class InnDirector : MonoBehaviour
 
         waitingForReport = false;
         dayRunning = false;
+        // Phase 3：F8 是新开一局 —— 直接回到第 1 天准备阶段（StartCoroutine(DayLoop) 会同步跑 BeginPrep）
+        phase = InnDayFlow.InitialPhase;
+        closeRequested = false;
 
         for (int i = activeGuests.Count - 1; i >= 0; i--)
         {
@@ -4317,7 +4562,7 @@ public class InnDirector : MonoBehaviour
         guardCurbedToday = 0;
         guardSavedRepToday = 0f;
 
-        // 候选池不落盘：清掉旧局那批，DayLoop 第一次 StartDay 会按新局重刷
+        // 候选池不落盘：清掉旧局那批，DayLoop 第一次 BeginPrep 会按新局重刷
         candidatesToday.Clear();
 
         // 夜间状态属于这一局：点数、警觉、副本菜全清（图鉴/成就跨局保留，不在这里）
@@ -4400,22 +4645,18 @@ public class InnDirector : MonoBehaviour
         return added;
     }
 
-    /// <summary>立刻打烊出报表（调试用）：剩余客人无惩罚离场。</summary>
+    /// <summary>
+    /// 立刻打烊（调试 / 自检用，跳过确认）：在店客人无惩罚离场、不再放新客，
+    /// 厨房剩余订单交给 EndDay 的清算规则。Phase 3 起与 HUD 确认后的 <see cref="CloseDayEarly"/> 同一路径。
+    /// </summary>
     public void EndDayNow()
     {
-        if (!dayRunning)
+        if (!InnDayFlow.CanCloseEarly(phase))
         {
             return;
         }
 
-        spawnedToday = targetGuestsToday;
-        for (int i = activeGuests.Count - 1; i >= 0; i--)
-        {
-            if (activeGuests[i] != null)
-            {
-                activeGuests[i].ForceDismiss();
-            }
-        }
+        CloseDayEarly();
     }
 
     /// <summary>没有生成客人资产时的兜底配置，数值取自 doc/demo_tuning.csv。</summary>

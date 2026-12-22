@@ -65,10 +65,10 @@ public class UIDemoController : MonoBehaviour
             UIManager.ShowPanel<ShopPanel>();
         }
 
-        // F3：立刻打烊出日结（调试）
+        // F3：开门 / 打烊（与 HUD 底部经营大按钮同一入口；营业态会先弹确认）
         if (Input.GetKeyDown(KeyCode.F3) && InnDirector.Instance != null)
         {
-            InnDirector.Instance.EndDayNow();
+            InnDirector.Instance.ToggleBusiness();
         }
 
         // F4：立刻来一位客人（调试）
