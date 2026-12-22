@@ -1,45 +1,5 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
---- !u!1 &803775426166769951
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 100000000000000003}
-  m_Layer: 0
-  m_Name: cabinet_01
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &100000000000000003
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 803775426166769951}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: 
-  - {fileID: 100000000000000004}
-  - {fileID: 100000000000000007}
-  - {fileID: 100000000000000011}
-  - {fileID: 100000000000000015}
-  - {fileID: 100000000000000019}
-  - {fileID: 100000000000000023}
-  - {fileID: 100000000000000027}
-  - {fileID: 100000000000000031}
-  - {fileID: 100000000000000035}
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &100000000000000002
 GameObject:
   m_ObjectHideFlags: 0
@@ -69,7 +29,7 @@ Transform:
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!65 &100000000000000005
@@ -92,7 +52,7 @@ BoxCollider:
   m_Enabled: 1
   serializedVersion: 3
   m_Size: {x: 1.025, y: 1.85, z: 1.98}
-  m_Center: {x: 0.0125, y: 0.925, z: 0}
+  m_Center: {x: 0.012499988, y: 0.925, z: 0}
 --- !u!1 &100000000000000006
 GameObject:
   m_ObjectHideFlags: 0
@@ -123,7 +83,7 @@ Transform:
   m_LocalPosition: {x: 0, y: 0.78, z: 0}
   m_LocalScale: {x: 0.94, y: 1.5, z: 1.9}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000008
@@ -206,7 +166,7 @@ Transform:
   m_LocalPosition: {x: 0, y: 1.57, z: 0}
   m_LocalScale: {x: 1, y: 0.08, z: 1.98}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000012
@@ -289,7 +249,7 @@ Transform:
   m_LocalPosition: {x: 0.48, y: 0.78, z: 0.5}
   m_LocalScale: {x: 0.04, y: 1.36, z: 0.86}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000016
@@ -372,7 +332,7 @@ Transform:
   m_LocalPosition: {x: 0.48, y: 0.78, z: -0.5}
   m_LocalScale: {x: 0.04, y: 1.36, z: 0.86}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000020
@@ -455,7 +415,7 @@ Transform:
   m_LocalPosition: {x: 0.51, y: 0.78, z: 0.12}
   m_LocalScale: {x: 0.03, y: 0.14, z: 0.03}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000024
@@ -538,7 +498,7 @@ Transform:
   m_LocalPosition: {x: 0.51, y: 0.78, z: -0.12}
   m_LocalScale: {x: 0.03, y: 0.14, z: 0.03}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000028
@@ -621,7 +581,7 @@ Transform:
   m_LocalPosition: {x: -0.15, y: 1.73, z: -0.55}
   m_LocalScale: {x: 0.26, y: 0.24, z: 0.26}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000032
@@ -704,7 +664,7 @@ Transform:
   m_LocalPosition: {x: 0.18, y: 1.7, z: -0.15}
   m_LocalScale: {x: 0.2, y: 0.18, z: 0.2}
   m_ConstrainProportionsScale: 0
-  m_Children:  []
+  m_Children: []
   m_Father: {fileID: 100000000000000003}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!33 &100000000000000036
@@ -757,3 +717,43 @@ MeshRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 0
   m_AdditionalVertexStreams: {fileID: 0}
+--- !u!1 &803775426166769951
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 100000000000000003}
+  m_Layer: 0
+  m_Name: cabinet_01
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &100000000000000003
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 803775426166769951}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children:
+  - {fileID: 100000000000000004}
+  - {fileID: 100000000000000007}
+  - {fileID: 100000000000000011}
+  - {fileID: 100000000000000015}
+  - {fileID: 100000000000000019}
+  - {fileID: 100000000000000023}
+  - {fileID: 100000000000000027}
+  - {fileID: 100000000000000031}
+  - {fileID: 100000000000000035}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
