@@ -230,26 +230,79 @@ public class InnMenu
 
     private static readonly Random SharedRandom = new Random();
 
+    // HUD 每 0.05s 拉一次菜单文案：记录上次生成文案时的在售清单，没变就复用字符串。
+    private readonly List<string> describedServed = new List<string>();
+    private string describedServedCache;
+    private string describedTodayCache;
+
+    private bool ServedUnchanged()
+    {
+        if (describedServedCache == null || describedServed.Count != served.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < served.Count; i++)
+        {
+            if (!string.Equals(describedServed[i], served[i], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void RefreshDescription()
+    {
+        if (ServedUnchanged())
+        {
+            return;
+        }
+
+        describedServed.Clear();
+        for (int i = 0; i < served.Count; i++)
+        {
+            describedServed.Add(served[i]);
+        }
+
+        string servedText;
+        if (served.Count == 0)
+        {
+            servedText = "（无）";
+        }
+        else
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < served.Count; i++)
+            {
+                Recipe recipe = RecipeCatalog.ById(served[i]);
+                if (i > 0)
+                {
+                    sb.Append('、');
+                }
+
+                sb.Append(recipe != null ? recipe.name : served[i]);
+            }
+
+            servedText = sb.ToString();
+        }
+
+        describedServedCache = servedText;
+        describedTodayCache = $"今日 {served.Count} 道：{servedText}";
+    }
+
     /// <summary>「白粥、清炒时蔬、阳春面」。</summary>
     public string DescribeServed()
     {
-        if (served.Count == 0)
-        {
-            return "（无）";
-        }
+        RefreshDescription();
+        return describedServedCache;
+    }
 
-        string text = string.Empty;
-        for (int i = 0; i < served.Count; i++)
-        {
-            Recipe recipe = RecipeCatalog.ById(served[i]);
-            if (i > 0)
-            {
-                text += "、";
-            }
-
-            text += recipe != null ? recipe.name : served[i];
-        }
-
-        return text;
+    /// <summary>「今日 3 道：白粥、清炒时蔬、阳春面」——HUD 一行用，只拼接一次。</summary>
+    public string DescribeToday()
+    {
+        RefreshDescription();
+        return describedTodayCache;
     }
 }

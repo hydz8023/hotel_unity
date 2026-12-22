@@ -193,19 +193,44 @@ public class InnKitchen
         queue.Clear();
     }
 
+    // HUD 每 0.05s 拉一次厨房文案：按「单数 / 队首菜 / 整数秒 / 是否排满」做缓存。
+    // 秒数取整与显示共用同一个值，避免缓存键和实际显示用了两套舍入规则。
+    private int describedCount = -1;
+    private string describedFrontName;
+    private int describedSeconds = -1;
+    private bool describedFull;
+    private string describedCache;
+
     /// <summary>「厨房 2 单（红烧肉 8s）」，HUD 一行用。排满时补一个「·满」—— 玩家才知道下一位客人吃不上。</summary>
     public string Describe()
     {
-        if (queue.Count == 0)
+        int count = queue.Count;
+        if (count == 0)
         {
             return "厨房空闲";
         }
 
         KitchenOrder front = queue[0];
-        string full = IsFull ? "·满" : string.Empty;
-        return queue.Count == 1
-            ? $"厨房 {front.recipeName} {front.remaining:F0}s{full}"
-            : $"厨房 {queue.Count} 单（{front.recipeName} {front.remaining:F0}s）{full}";
+        int seconds = (int)System.Math.Round(front.remaining, System.MidpointRounding.AwayFromZero);
+        bool full = IsFull;
+        if (describedCache != null
+            && describedCount == count
+            && describedSeconds == seconds
+            && describedFull == full
+            && string.Equals(describedFrontName, front.recipeName, System.StringComparison.Ordinal))
+        {
+            return describedCache;
+        }
+
+        describedCount = count;
+        describedFrontName = front.recipeName;
+        describedSeconds = seconds;
+        describedFull = full;
+        string fullSuffix = full ? "·满" : string.Empty;
+        describedCache = count == 1
+            ? $"厨房 {front.recipeName} {seconds}s{fullSuffix}"
+            : $"厨房 {count} 单（{front.recipeName} {seconds}s）{fullSuffix}";
+        return describedCache;
     }
 
     /// <summary>完整队列，菜单面板/日结用。</summary>

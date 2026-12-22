@@ -1038,7 +1038,10 @@ public class InnDirector : MonoBehaviour
         {
             SettleCounterRaid();                  // 点用完了也照常结算反击，不能跳过
             nightActive = false;
-            UIManager.Instance?.Close("Night");
+            if (UIManager.Instance != null)
+            {
+                UIManager.Instance.Close("Night");
+            }
         }
         return true;
     }
@@ -3999,7 +4002,15 @@ public class InnDirector : MonoBehaviour
 
     // ── HUD ─────────────────────────────────────────────
 
-    /// <summary>HUD 每帧（限频）拉取的当日状态。</summary>
+    // HUD 每 0.05s 拉一次：客人名/需求文案只有来源变了才重新拼（字符串内部不变时复用引用）。
+    private string hudGuestNameText = string.Empty;
+    private string hudGuestNameKeySource;
+    private GuestFaction hudGuestNameKeyFaction;
+    private string hudGuestNeedText = string.Empty;
+    private string hudGuestNeedKeyNeed;
+    private string hudGuestNeedKeyMissing;
+
+    /// <summary>HUD 每帧（限频）拉取的当日状态。字符串部分全部走缓存，稳态下不产生垃圾。</summary>
     public InnHudState GetHudState()
     {
         PlayerWallet wallet = PlayerWallet.Instance;
@@ -4020,7 +4031,7 @@ public class InnDirector : MonoBehaviour
             stolenToday = stolenToday,
             townFlow = townFlowToday,
             stockText = inventory.Describe(),
-            menuText = $"今日 {menu.ServedCount} 道：{menu.DescribeServed()}",
+            menuText = menu.DescribeToday(),
             kitchenText = kitchen.Describe(),
             hasCook = InnCook.HasCook,
             outOfStock = outOfStockToday > 0
@@ -4033,11 +4044,34 @@ public class InnDirector : MonoBehaviour
             string need = string.IsNullOrEmpty(focus.Data.requirementHint) ? missing : focus.Data.requirementHint;
             bool satisfied = missing == NeedMatcher.SatisfiedText;
 
+            if (!ReferenceEquals(hudGuestNameKeySource, focus.Data.displayName)
+                || hudGuestNameKeyFaction != focus.Data.faction)
+            {
+                hudGuestNameKeySource = focus.Data.displayName;
+                hudGuestNameKeyFaction = focus.Data.faction;
+                hudGuestNameText = GuestFactionInfo.HasFaction(focus.Data.faction)
+                    ? $"{focus.Data.displayName}·{GuestFactionInfo.DisplayName(focus.Data.faction)}"
+                    : focus.Data.displayName;
+            }
+
             state.hasGuest = true;
-            state.guestName = GuestFactionInfo.HasFaction(focus.Data.faction)
-                ? $"{focus.Data.displayName}·{GuestFactionInfo.DisplayName(focus.Data.faction)}"
-                : focus.Data.displayName;
-            state.guestNeed = satisfied || string.IsNullOrEmpty(missing) ? need : $"{need}｜{missing}";
+            state.guestName = hudGuestNameText;
+            if (satisfied || string.IsNullOrEmpty(missing))
+            {
+                state.guestNeed = need;
+            }
+            else
+            {
+                if (!ReferenceEquals(hudGuestNeedKeyNeed, need)
+                    || !ReferenceEquals(hudGuestNeedKeyMissing, missing))
+                {
+                    hudGuestNeedKeyNeed = need;
+                    hudGuestNeedKeyMissing = missing;
+                    hudGuestNeedText = $"{need}｜{missing}";
+                }
+
+                state.guestNeed = hudGuestNeedText;
+            }
             state.patience01 = focus.PatienceNormalized;
             state.patienceSeconds = focus.RemainingPatience;
         }
@@ -4288,7 +4322,10 @@ public class InnDirector : MonoBehaviour
         recipeMastery.Reset();
         currentSeasonalId = string.Empty;
         dishFlowBonus = 0;
-        UIManager.Instance?.Close("Night");
+        if (UIManager.Instance != null)
+        {
+            UIManager.Instance.Close("Night");
+        }
 
         StartCoroutine(DayLoop(sessionId));
         ShowToast("已重开一局：家具清空、银两归位、回到第 1 天", 5f);

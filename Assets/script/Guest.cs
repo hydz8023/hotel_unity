@@ -571,7 +571,7 @@ public class Guest : MonoBehaviour
 
         Ray ray = cam.ScreenPointToRay(Input.mousePosition);
         // 客人放在 Ignore Raycast 层，必须显式指定 mask，否则这条射线什么也打不中
-        if (!Physics.Raycast(ray, out RaycastHit hit, 200f, GuestClickMask))
+        if (!Physics.Raycast(ray, out RaycastHit hit, 200f, GuestClickMask, QueryTriggerInteraction.Ignore))
         {
             return;
         }

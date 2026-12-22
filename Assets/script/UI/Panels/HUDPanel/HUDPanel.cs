@@ -31,6 +31,18 @@ public class HUDPanel : HUDPanelBase
     private bool subscribedToast;
     private string directorToast;
 
+    // 每 0.05s 轮询一次的显示缓存：内容没变就不重建字符串、不重赋 .text。
+    private int shownSilver = int.MinValue;
+    private int shownSatisfaction = int.MinValue;
+    private int shownDay = int.MinValue;
+    private bool guestLineValid;
+    private bool guestLineHasGuest;
+    private string guestLineName;
+    private string guestLineNeed;
+    private int guestLinePatience = int.MinValue;
+    private bool gridLineValid;
+    private long gridLineKey;
+
     private void Awake()
     {
         // Prefab 模式下自动从子对象查找绑定
@@ -113,9 +125,19 @@ public class HUDPanel : HUDPanelBase
         if (param is object[] args && args.Length > 0)
         {
             if (silverText != null)
-                silverText.text = $"银两：{Arg<int>(args, 0)}";
+            {
+                int silver = Arg<int>(args, 0);
+                shownSilver = silver;
+                silverText.text = $"银两：{silver}";
+            }
+
             if (args.Length > 1 && satisfactionText != null)
+            {
+                // 这里保留 F1 格式；置无效让下一次 Apply 用 F0 重写一次，避免沿用旧缓存跳过刷新
+                shownSatisfaction = int.MinValue;
                 satisfactionText.text = $"满意度：{Arg<float>(args, 1):F1}";
+            }
+
             return;
         }
 
@@ -140,21 +162,48 @@ public class HUDPanel : HUDPanelBase
         UpdateToastVisual();
     }
 
-    /// <summary>把当日状态铺到各文本/进度条上（每 0.05s 一次，字符串开销可忽略）。</summary>
+    /// <summary>把当日状态铺到各文本/进度条上（每 0.05s 一次，内容没变就不重建字符串）。</summary>
     private void Apply(InnHudState state)
     {
-        if (silverText != null)
+        if (silverText != null && state.silver != shownSilver)
+        {
+            shownSilver = state.silver;
             silverText.text = $"银两：{state.silver}";
-        if (satisfactionText != null)
-            satisfactionText.text = $"满意度：{state.satisfaction:F0}";
-        if (dayText != null)
+        }
+
+        int satisfactionShown = (int)System.Math.Round(state.satisfaction, System.MidpointRounding.AwayFromZero);
+        if (satisfactionText != null && satisfactionShown != shownSatisfaction)
+        {
+            shownSatisfaction = satisfactionShown;
+            satisfactionText.text = $"满意度：{satisfactionShown}";
+        }
+
+        if (dayText != null && state.day != shownDay)
+        {
+            shownDay = state.day;
             dayText.text = $"第 {state.day} 日";
+        }
 
         if (guestText != null)
         {
-            guestText.text = state.hasGuest
-                ? $"{state.guestName}｜{state.guestNeed}｜耐心 {Mathf.CeilToInt(state.patienceSeconds)}s"
-                : state.guestNeed;
+            int patienceShown = Mathf.CeilToInt(state.patienceSeconds);
+            bool sameGuestLine = guestLineValid
+                && guestLineHasGuest == state.hasGuest
+                && guestLinePatience == patienceShown
+                && ReferenceEquals(guestLineName, state.guestName)
+                && ReferenceEquals(guestLineNeed, state.guestNeed);
+            if (!sameGuestLine)
+            {
+                guestLineValid = true;
+                guestLineHasGuest = state.hasGuest;
+                guestLinePatience = patienceShown;
+                guestLineName = state.guestName;
+                guestLineNeed = state.guestNeed;
+                guestText.text = state.hasGuest
+                    ? $"{state.guestName}｜{state.guestNeed}｜耐心 {patienceShown}s"
+                    : state.guestNeed;
+            }
+
             guestText.color = state.hasGuest
                 ? new Color(1f, 0.93f, 0.75f)
                 : new Color(0.72f, 0.76f, 0.8f);
@@ -181,12 +230,13 @@ public class HUDPanel : HUDPanelBase
         }
     }
 
-    /// <summary>网格尺寸与扩建按钮可用性（每 0.05s 一次，不依赖 InnDirector）。</summary>
+    /// <summary>网格尺寸与扩建按钮可用性（每 0.05s 一次，不依赖 InnDirector；输入没变就整块跳过）。</summary>
     private void RefreshGridText()
     {
         InnExpansion expansion = InnExpansion.Instance;
         if (expansion == null)
         {
+            gridLineValid = false;
             if (gridText != null)
             {
                 gridText.text = string.Empty;
@@ -205,11 +255,20 @@ public class HUDPanel : HUDPanelBase
             return;
         }
 
+        InnDirector director = InnDirector.Instance;
+        long key = GridTextKey(expansion, director);
+        if (gridLineValid && gridLineKey == key)
+        {
+            return;
+        }
+
+        gridLineValid = true;
+        gridLineKey = key;
+
         Vector2Int size = expansion.CurrentSize;
         if (gridText != null)
         {
             // 第 13 周：等级放到最前面。玩家点「扩建」前应该先知道自己是几级店
-            InnDirector director = InnDirector.Instance;
             string rank = director != null ? InnRank.Label(director.RankLevel) + "｜" : string.Empty;
             string sizeText = expansion.IsMaxed
                 ? $"{rank}{size.x}×{size.y}｜已满级"
@@ -226,6 +285,38 @@ public class HUDPanel : HUDPanelBase
         {
             expandLabel.text = expansion.IsMaxed ? "已满级" : $"扩建 {expansion.NextCost} 两";
         }
+    }
+
+    /// <summary>
+    /// 网格行文案的输入签名：全是不分配的整数/布尔，和 RefreshGridText 拼出的文案一一对应。
+    /// 漏一个输入就会让那一项在 HUD 上卡住不刷新，加显示项时记得同步加进来。
+    /// </summary>
+    private static long GridTextKey(InnExpansion expansion, InnDirector director)
+    {
+        Vector2Int size = expansion.CurrentSize;
+        long key = size.x;
+        key = key * 53 + size.y;
+        key = key * 53 + (expansion.IsMaxed ? 1 : 0);
+        key = key * 53 + (expansion.CanExpand ? 1 : 0);
+        key = key * 53 + expansion.NextCost;
+
+        key = key * 53 + (director != null ? 1 : 0);
+        if (director != null)
+        {
+            key = key * 53 + director.RankLevel;
+            key = key * 53 + director.BedsUsed;
+            key = key * 53 + director.BedsTotal;
+            key = key * 53 + director.TaggedRooms;
+            key = key * 53 + director.ReputationRounded;
+            key = key * 53 + director.LoanPrincipal;
+            key = key * 53 + (director.CookOnDuty ? 1 : 0);
+            key = key * 53 + director.Kitchen.PendingCount;
+            key = key * 53 + (director.OutOfStockToday > 0 ? 1 : 0);
+        }
+
+        key = key * 53 + (InnSteward.HasSteward ? 1 : 0);
+        key = key * 53 + InnWaiter.StatusKey;
+        return key;
     }
 
     /// <summary>
@@ -330,6 +421,7 @@ public class HUDPanel : HUDPanelBase
         int shown = value >= 0
             ? value
             : (PlayerWallet.Instance != null ? PlayerWallet.Instance.Silver : 0);
+        shownSilver = shown;
         silverText.text = $"银两：{shown}";
     }
 

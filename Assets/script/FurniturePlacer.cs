@@ -157,7 +157,7 @@ public class FurniturePlacer : MonoBehaviour
         Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
         RaycastHit hit;
         
-        if (Physics.Raycast(ray, out hit, 100, furnitureLayer))
+        if (Physics.Raycast(ray, out hit, 100, furnitureLayer, QueryTriggerInteraction.Ignore))
         {
             // Collider 位于子物体（如 Mesh）上，而 FurnitureItem 由运行时 AddComponent 挂在根物体上。
             // 用 GetComponentInParent 从命中点向上找到根物体上的家具组件。

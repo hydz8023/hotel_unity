@@ -210,8 +210,39 @@ public class InnInventory
         return null;
     }
 
+    // HUD 每 0.05s 拉一次库存文案：快照没变就复用上次字符串，避免每次 Describe 都拼 4 段。
+    // 不存哈希而是存值快照 —— 食材上限随橱柜可到上百，哈希基数会撞。
+    private readonly int[] describedStock = new int[IngredientInfo.Count];
+    private int describedCapacity = -1;
+    private string describedCache;
+
     public string Describe()
     {
-        return $"{IngredientInfo.DescribeStock(Get)}　/ 每种上限 {Capacity}";
+        if (describedCache != null && describedCapacity == Capacity)
+        {
+            bool same = true;
+            for (int i = 0; i < stock.Length; i++)
+            {
+                if (describedStock[i] != stock[i])
+                {
+                    same = false;
+                    break;
+                }
+            }
+
+            if (same)
+            {
+                return describedCache;
+            }
+        }
+
+        describedCapacity = Capacity;
+        for (int i = 0; i < stock.Length; i++)
+        {
+            describedStock[i] = stock[i];
+        }
+
+        describedCache = $"{IngredientInfo.DescribeStock(Get)}　/ 每种上限 {Capacity}";
+        return describedCache;
     }
 }

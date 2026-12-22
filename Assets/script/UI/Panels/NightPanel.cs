@@ -193,7 +193,10 @@ public class NightPanel : UIPanelBase
         {
             director.EndNight();
         }
-        UIManager.Instance?.Close("Night");
+        if (UIManager.Instance != null)
+        {
+            UIManager.Instance.Close("Night");
+        }
     }
 
     // ── 代码搭 UI 的小工具，与 CodexPanel / StaffPanel 同一套路 ──

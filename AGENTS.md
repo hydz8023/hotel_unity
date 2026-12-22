@@ -15,6 +15,7 @@
 - `ProjectSettings/`：Unity 工程级配置资源。
 - `.vscode/`：本地编辑器与调试配置。
 - `doc/`：参考文档，职责见「文档索引」。
+- `doc/unity-skills/`：Unity skills 参考副本（9 个 skill + 适配表，**写 Unity 相关代码前先看 `doc/unity-skills/README.md`**；面向 Unity 6.x，本工程为 2022.3，按适配表取舍）。
 - `hotel_unity.slnx`：C# 工具链使用的解决方案文件（自动生成）。
 
 ## 速查
@@ -346,6 +347,7 @@
 | `doc/idear.md` | 策划案：玩法与系统设计 |
 | `doc/TimeLine.md` | 版本排期与周计划（**版本清单唯一出处**） |
 | `doc/ui-system.md` | UI 架构与分阶段规划（**UI 阶段表唯一出处**） |
+| `doc/unity-skills/` | **Unity skills 参考副本**（来源 `awesome-gamedev-agent-skills/skills/unity`）：9 个 skill 原样保留，`README.md` 是对照本工程的适配表（哪些适用、哪些 6.x API 不能用、已落地的 6 条修复、留给以后的事）。**写 Unity 相关代码前先读 `README.md`**；`.meta`/GUID 与构建体积检查脚本可直接跑 |
 | `doc/architecture-analysis.md` | 架构审计历史快照（问题清单 + 状态更新） |
 | `doc/demo_scope.md` | demo 验证范围与程序实施方案 |
 | `doc/playtest.md` | Playtest 操作手册：快捷键、CSV 列含义、三轮跑法、失败信号判定表 |

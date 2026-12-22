@@ -41,23 +41,58 @@ public class InnWaiter : MonoBehaviour
         ? Instance.stamina.Normalized
         : 0f;
 
-    public static string StatusText
+    private static int statusTextKey = int.MinValue;
+    private static string statusTextCache;
+
+    /// <summary>
+    /// StatusText 的变更签名。HUD 每 0.05s 拿它做脏判定的输入，**不能分配字符串** ——
+    /// 所以数值先取整成 int，而不是去拼 StatusText 再比。
+    /// </summary>
+    public static int StatusKey
     {
         get
         {
             if (Instance == null || !Instance.onDuty)
             {
-                return "未雇";
+                return -1;
             }
 
             if (Instance.stamina == null)
             {
-                return "在岗";
+                return -2;
             }
 
-            return Instance.IsResting
-                ? $"歇脚 {Mathf.RoundToInt(Instance.stamina.Normalized * 100f)}%"
-                : $"在岗 {Mathf.RoundToInt(Instance.stamina.Normalized * 100f)}%";
+            int percent = Mathf.RoundToInt(Instance.stamina.Normalized * 100f);
+            return (Instance.IsResting ? 1000 : 0) + percent;
+        }
+    }
+
+    public static string StatusText
+    {
+        get
+        {
+            int key = StatusKey;
+            if (statusTextCache != null && statusTextKey == key)
+            {
+                return statusTextCache;
+            }
+
+            statusTextKey = key;
+            if (key == -1)
+            {
+                statusTextCache = "未雇";
+            }
+            else if (key == -2)
+            {
+                statusTextCache = "在岗";
+            }
+            else
+            {
+                int percent = key % 1000;
+                statusTextCache = Instance.IsResting ? $"歇脚 {percent}%" : $"在岗 {percent}%";
+            }
+
+            return statusTextCache;
         }
     }
 

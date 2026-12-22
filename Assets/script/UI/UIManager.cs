@@ -46,6 +46,9 @@ public class UIManager : MonoBehaviour
 
     private readonly Dictionary<string, UIPanelHandle> activePanels = new Dictionary<string, UIPanelHandle>();
     private readonly Stack<string> popupStack = new Stack<string>();
+    // panelRegistry 没配时兜底用的运行时配置：按 panelId 缓存，避免每开一次面板
+    // CreateInstance 一个新的 SO（原生对象不会被 GC，会泄漏）。
+    private readonly Dictionary<string, UIPanelConfig> builtinConfigs = new Dictionary<string, UIPanelConfig>();
 
     private void Awake()
     {
@@ -119,6 +122,16 @@ public class UIManager : MonoBehaviour
         {
             Instance = null;
         }
+
+        foreach (UIPanelConfig config in builtinConfigs.Values)
+        {
+            if (config != null)
+            {
+                Destroy(config);
+            }
+        }
+
+        builtinConfigs.Clear();
     }
 
     public bool IsOpen(string panelId)
@@ -134,7 +147,10 @@ public class UIManager : MonoBehaviour
 
     public static void ShowPanel(string panelId, params object[] args)
     {
-        Instance?.Show(panelId, args);
+        if (Instance != null)
+        {
+            Instance.Show(panelId, args);
+        }
     }
 
     /// <summary>
@@ -169,7 +185,7 @@ public class UIManager : MonoBehaviour
             return null;
         }
 
-        return Instance?.Show(ResolvePanelId(panelType), args);
+        return Instance != null ? Instance.Show(ResolvePanelId(panelType), args) : null;
     }
 
     private static string ResolvePanelId(Type panelType)
@@ -422,10 +438,21 @@ public class UIManager : MonoBehaviour
             return config;
         }
 
-        return CreateBuiltinConfig(panelId);
+        if (builtinConfigs.TryGetValue(panelId, out UIPanelConfig cached))
+        {
+            return cached;
+        }
+
+        UIPanelConfig created = CreateBuiltinConfig(panelId);
+        if (created != null)
+        {
+            builtinConfigs.Add(panelId, created);
+        }
+
+        return created;
     }
 
-    private static UIPanelConfig CreateBuiltinConfig(string panelId)
+    private UIPanelConfig CreateBuiltinConfig(string panelId)
     {
         UIPanelConfig config = ScriptableObject.CreateInstance<UIPanelConfig>();
         config.panelId = panelId;
@@ -437,7 +464,7 @@ public class UIManager : MonoBehaviour
             config.blockInputBelow = true;
             config.pauseGameplay = true;
             config.closeOnEscape = false;
-            config.prefab = Instance?.mainScreenPrefab;
+            config.prefab = mainScreenPrefab;
             return config;
         }
 
@@ -447,7 +474,7 @@ public class UIManager : MonoBehaviour
             config.cacheOnClose = true;
             config.blockInputBelow = false;
             config.pauseGameplay = false;
-            config.prefab = Instance?.hudPrefab;
+            config.prefab = hudPrefab;
             return config;
         }
 
@@ -457,7 +484,7 @@ public class UIManager : MonoBehaviour
             config.cacheOnClose = true;
             config.blockInputBelow = true;
             config.pauseGameplay = true;
-            config.prefab = Instance?.dailyReportPrefab;
+            config.prefab = dailyReportPrefab;
             return config;
         }
 
@@ -467,7 +494,7 @@ public class UIManager : MonoBehaviour
             config.cacheOnClose = true;
             config.blockInputBelow = true;
             config.pauseGameplay = true;
-            config.prefab = Instance?.shopPrefab;
+            config.prefab = shopPrefab;
             return config;
         }
 
@@ -480,7 +507,7 @@ public class UIManager : MonoBehaviour
             config.cacheOnClose = true;
             config.blockInputBelow = true;
             config.pauseGameplay = true;
-            config.prefab = Instance?.rumorBookPrefab;
+            config.prefab = rumorBookPrefab;
             return config;
         }
 
@@ -490,7 +517,7 @@ public class UIManager : MonoBehaviour
             config.cacheOnClose = true;
             config.blockInputBelow = true;
             config.pauseGameplay = true;
-            config.prefab = Instance?.questPrefab;
+            config.prefab = questPrefab;
             return config;
         }
 
