@@ -34,13 +34,19 @@ public readonly struct PlacedFurnitureInfo
     /// <summary>是否带占地格信息。false 时只参与数值计算，不参与分房。</summary>
     public bool hasCells { get; }
 
+    /// <summary>
+    /// 所属分区（<see cref="InnZoneId"/> 的数值；旧构造缺省 0 = 大堂）。
+    /// 分房只认二楼床、且同区家具才归进房间 —— 大堂地毯不能算到正上方的二楼床头上。
+    /// </summary>
+    public int zone { get; }
+
     public PlacedFurnitureInfo(FurnitureTag[] tags, int distanceToEntry)
         : this(tags, distanceToEntry, 0, 0, 0)
     {
     }
 
     public PlacedFurnitureInfo(FurnitureTag[] tags, int distanceToEntry, int diningSeats, int roomFeeBonus, int mealBonus)
-        : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus, 0, 0, 0, 0, false)
+        : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus, 0, 0, 0, 0, false, 0)
     {
     }
 
@@ -55,7 +61,24 @@ public readonly struct PlacedFurnitureInfo
         int sizeX,
         int sizeZ)
         : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus,
-            gridX, gridZ, sizeX, sizeZ, true)
+            gridX, gridZ, sizeX, sizeZ, true, 0)
+    {
+    }
+
+    /// <summary>带分区的完整构造（Phase 4）：zone 缺省 0 的老构造仍按大堂算。</summary>
+    public PlacedFurnitureInfo(
+        FurnitureTag[] tags,
+        int distanceToEntry,
+        int diningSeats,
+        int roomFeeBonus,
+        int mealBonus,
+        int gridX,
+        int gridZ,
+        int sizeX,
+        int sizeZ,
+        int zone)
+        : this(tags, distanceToEntry, diningSeats, roomFeeBonus, mealBonus,
+            gridX, gridZ, sizeX, sizeZ, true, zone)
     {
     }
 
@@ -69,7 +92,8 @@ public readonly struct PlacedFurnitureInfo
         int gridZ,
         int sizeX,
         int sizeZ,
-        bool hasCells)
+        bool hasCells,
+        int zone)
     {
         this.tags = tags;
         this.distanceToEntry = distanceToEntry;
@@ -81,6 +105,7 @@ public readonly struct PlacedFurnitureInfo
         this.sizeX = sizeX < 1 ? 1 : sizeX;
         this.sizeZ = sizeZ < 1 ? 1 : sizeZ;
         this.hasCells = hasCells;
+        this.zone = zone;
     }
 
     public bool HasTag(FurnitureTag tag)

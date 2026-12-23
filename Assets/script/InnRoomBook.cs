@@ -119,6 +119,7 @@ public static class InnRoomBook
             {
                 gridX = room.gridX,
                 gridZ = room.gridZ,
+                zone = room.zone,
                 tag = tag
             });
         }
@@ -152,7 +153,13 @@ public static class InnRoomBook
                 continue;
             }
 
-            entries[InnRoomLayout.RoomKey(record.gridX, record.gridZ)] = record.tag;
+            // 分区越界（手改存档）直接忽略；旧档缺省 0 = 大堂，由读档迁移改成二楼
+            if (record.zone < 0 || record.zone >= InnZones.Count)
+            {
+                continue;
+            }
+
+            entries[InnRoomLayout.RoomKey(record.zone, record.gridX, record.gridZ)] = record.tag;
         }
     }
 

@@ -205,6 +205,14 @@ Prep（准备） ──点「开门营业」──▶ Open（营业） ──客
 - 客人入住在二楼时的上楼动线（楼梯传送 + 二楼走位/躺姿），跑堂只送到楼梯口；跨区时气泡显隐。
 - 验收：文人/侠客住上二楼，日结归因与挂牌照旧；无二楼床时退回空旷床位提示。
 
+> **实现状态：已完成**（2026-12-23）。
+> 1) `PlacedFurnitureInfo` / `InnIndoorSpot` / `RoomInfo` / `RoomRecord` 加 `zone`；`InnDirector.GetSnapshot` 每件家具按自己分区网格算格坐标与入口距离（餐位仍只认大堂）；`InnRoomLayout.Build(…, requiredBedZone)` 只认二楼床、归房家具必须与床同区；`RoomKey(zone,x,z)` 大堂沿用 `x_z`、二楼写 `1_x_z`。
+> 2) 存档升 **v13**（`RoomRecord.zone`）；读 v13 之前旧档时 `FurniturePlacer.LoadAllFurniture` 把大堂里的旧床与旧挂牌一并迁到二楼（同格坐标、y 换二楼地面）。
+> 3) 楼梯格固定 `InnStairs.Cell = (4, 0)`（两区同格 XZ、只差 BaseY）；`InnNavMeshBaker.Bake` 同时烘 `Resources/InnNavMesh.asset` 与 `Resources/InnNavMesh_SecondFloor.asset`（顶面 y=3.2，互不相连），`InnNavMesh.IsSecondFloorReady` 判二楼；没烘二楼时退化为直接落到床边。
+> 4) `Guest`：二楼床边先到大堂楼梯口 → `ClimbStairsToSecondFloor` 换 y 传送到二楼到达点 → 二楼 NavMesh 走到床边 → `Lie`；**在大堂座位吃完也起身去二楼客房躺下再离店**（`TryHeadToRoomAfterMeal`，先 `ReleaseSeatOnly`）；离场反向下楼（`DescendStairsToHall`）。跑堂送到楼梯口（`Guest.IsUpstairs` 后停跟）；跨区按 `InnZoneManager.CurrentZoneId` 切 renderer/collider，`GuestBubble.SetZoneHidden` 同步藏气泡。
+> 5) 没做：真正「二楼过夜、次日下楼」仍没做 —— 当前日循环要等 `activeGuests.Count == 0` 才进日结，躺下后仍按 `EatSeconds` 起身下楼离店；过夜需把住宿跨天分离（另起改动）。大堂仍 5×5。
+> 6) 自检：新增 `InnSecondFloorSelfTest`（分区过滤、同区归房、带区挂牌往返、楼梯格、二楼 NavMesh 采样），全量 **34/34 PASS**；v12→v13 版本断言同步（`InnIntelSelfTest` / `InnRecipeLabSelfTest` / `InnZoneSelfTest`）。
+
 ### Phase 5 — 后院厨房与设备菜谱
 - `Recipe.requiredStation` + `KitchenStation` 枚举；`stove_01`→土灶、`stove_02`→大灶；新增 `steamer_01`、`grill_01`（+可选 2 道蒸菜，静态表 10→12）。
 - `InnMenu.EnsureValid/PickFor`、`MenuPanel` 压暗行与「需 XX」原因、`InnKitchen` 出菜系数沿用。

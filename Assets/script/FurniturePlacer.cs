@@ -111,6 +111,25 @@ public class FurniturePlacer : MonoBehaviour
     {
         return zone >= 0 && zone <= (int)InnZoneId.Courtyard ? zone : 0;
     }
+
+    /// <summary>这件家具是不是住宿类（床）。v13 读档迁移用它挑出要搬上二楼的旧床。</summary>
+    private static bool IsLodging(FurnitureData data)
+    {
+        if (data == null || data.providesTags == null)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < data.providesTags.Count; i++)
+        {
+            if (data.providesTags[i] == FurnitureTag.Lodging)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     
     void Start()
     {
@@ -1045,6 +1064,13 @@ public class FurniturePlacer : MonoBehaviour
             if (furnitureData != null)
             {
                 int zone = NormalizeZone(data.zone);
+                // v13 迁移（Phase 4）：旧档的床摆在一楼大堂，现在房间只认二楼床 ——
+                // 把老档里的床搬上二楼（同格坐标，y 换成二楼地面），挂牌随后一起迁
+                if (layout.version < 13 && zone == (int)InnZoneId.Hall && IsLodging(furnitureData))
+                {
+                    zone = (int)InnZoneId.SecondFloor;
+                }
+
                 Vector3 pos = data.GetPosition();
                 GridSystem grid = GridForZone(zone);
                 if (grid != null && data.y == 0f && zone != 0)
@@ -1065,6 +1091,19 @@ public class FurniturePlacer : MonoBehaviour
         // 全部放完再一次性重建，避免逐件 OccupyCells 与列表不同步
         RebuildGridOccupancy();
         RefreshZoneVisibility();
+
+        // 旧档（version < 13）的挂牌没有分区字段：旧版房间都来自大堂里的床，随床一起迁到二楼
+        if (layout.version < 13 && layout.rooms != null)
+        {
+            for (int i = 0; i < layout.rooms.Count; i++)
+            {
+                RoomRecord record = layout.rooms[i];
+                if (record != null && record.zone == (int)InnZoneId.Hall)
+                {
+                    record.zone = (int)InnZoneId.SecondFloor;
+                }
+            }
+        }
 
         // 客房挂牌（第 12 周）：旧存档没有 rooms 字段 → 空表，等于没挂牌
         InnRoomBook.Import(layout.rooms);

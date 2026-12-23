@@ -113,6 +113,17 @@ public class Guest : MonoBehaviour
     private const int GuestLayer = 2;
     private static readonly int GuestClickMask = 1 << GuestLayer;
 
+    // ── Phase 4：上下楼与跨区显隐 ──
+    /// <summary>当前所在分区（InnZoneId；0 大堂 / 1 二楼）。上楼传送后改，跨区显隐按它判。</summary>
+    private int zone;
+    /// <summary>进屋分段：0 = 当前区（大堂）走向座位/楼梯口；1 = 二楼走向床边。</summary>
+    private int enterPhase;
+    /// <summary>这次进屋要不要先走到大堂楼梯口再传送到二楼（落脚点在二楼时为 true）。</summary>
+    private bool enterViaStairs;
+    private int shownZone = -1;
+    private int shownViewedZone = -1;
+    private Collider[] colliders;
+
     /// <summary>该客人的类型配置（纯数据）。</summary>
     public GuestData Data { get; private set; }
 
@@ -134,6 +145,9 @@ public class Guest : MonoBehaviour
 
     /// <summary>正往座位 / 床边走（跑堂领进屋时跟着同路用）。</summary>
     public bool IsEntering => state == State.Entering;
+
+    /// <summary>已经上到二楼（Phase 4）：跑堂只送到大堂楼梯口，到这儿就不再跟了。</summary>
+    public bool IsUpstairs => zone == (int)InnZoneId.SecondFloor;
 
     public float RemainingPatience => Mathf.Max(0f, remainingPatience);
 
@@ -184,6 +198,9 @@ public class Guest : MonoBehaviour
         settleElapsed = 0f;
         eatPose = InnGuestPose.Eat;
         leavePhase = 0;
+        zone = (int)InnZoneId.Hall;
+        enterPhase = 0;
+        enterViaStairs = false;
         leaveElapsed = 0f;
         leaveNoMoveSeconds = 0f;
         leaveCheckTimer = 0f;
@@ -205,6 +222,7 @@ public class Guest : MonoBehaviour
         }
 
         BuildBubble();
+        RefreshZoneVisibility(true);
         state = State.Walking;
         stateElapsed = 0f;
         lastStepCount = 0;
@@ -224,6 +242,9 @@ public class Guest : MonoBehaviour
         {
             return;
         }
+
+        // Phase 4：切到别的分区时把不在当前层的客人（连同气泡）藏起来，切回来原样恢复
+        RefreshZoneVisibility();
 
         switch (state)
         {
@@ -661,6 +682,22 @@ public class Guest : MonoBehaviour
             return false;
         }
 
+        // Phase 4：落脚点在二楼（客房床边）→ 先去大堂楼梯口；先确认楼梯点在再去动 agent
+        bool viaStairs = spot.IsUpstairs;
+        Vector3 destination;
+        if (viaStairs)
+        {
+            if (director == null
+                || !director.TryGetStairWorldPosition(InnZoneId.Hall, out destination))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            destination = new Vector3(spot.x, transform.position.y, spot.z);
+        }
+
         // 等待位带 ±0.45 格抖动，可能落在 NavMesh 边上：先吸到最近的可走点再启用 agent，
         // 否则 Unity 会刷 "Failed to create agent because it is not close enough to the NavMesh"
         if (!EnsureAgentAt(transform.position))
@@ -669,9 +706,11 @@ public class Guest : MonoBehaviour
         }
 
         agent.isStopped = false;
-        agent.SetDestination(new Vector3(spot.x, transform.position.y, spot.z));
+        agent.SetDestination(destination);
 
         indoorSpot = spot;
+        enterViaStairs = viaStairs;
+        enterPhase = 0;
         enterElapsed = 0f;
         enterNoMoveSeconds = 0f;
         enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
@@ -680,6 +719,48 @@ public class Guest : MonoBehaviour
         stateElapsed = 0f;
         lastStepCount = 0;
         seated = false;
+        return true;
+    }
+
+    /// <summary>
+    /// 楼梯口上二楼（Phase 4）：关掉 agent，把位置挪到二楼到达点，换区并重设到床边的目标。
+    /// 返回 false 表示二楼走不了（没烘二楼 NavMesh / 采样失败），调用方退化处理。
+    /// </summary>
+    private bool ClimbStairsToSecondFloor()
+    {
+        if (director == null
+            || !director.TryGetStairWorldPosition(InnZoneId.SecondFloor, out Vector3 arrival))
+        {
+            return false;
+        }
+
+        StopAgent();
+        transform.position = arrival;
+        zone = (int)InnZoneId.SecondFloor;
+        RefreshZoneVisibility(true);
+
+        if (!InnNavMesh.IsSecondFloorReady || !indoorSpot.IsValid || !EnsureAgentAt(arrival))
+        {
+            return false;
+        }
+
+        agent.isStopped = false;
+        agent.SetDestination(new Vector3(indoorSpot.x, arrival.y, indoorSpot.z));
+        return true;
+    }
+
+    /// <summary>
+    /// 二楼没烘 NavMesh 时的退化：直接落到床边落脚点（随后 settle 从落脚点挪上床）。
+    /// 只允许已经换到二楼时调用，否则会把客人拽到一楼同格坐标上。
+    /// </summary>
+    private bool WarpToBedspotDirect()
+    {
+        if (!indoorSpot.IsValid || zone != (int)InnZoneId.SecondFloor)
+        {
+            return false;
+        }
+
+        transform.position = new Vector3(indoorSpot.x, transform.position.y, indoorSpot.z);
         return true;
     }
 
@@ -747,7 +828,45 @@ public class Guest : MonoBehaviour
             }
         }
 
-        if (AgentArrived(enterElapsed))
+        if (!enterViaStairs)
+        {
+            if (AgentArrived(enterElapsed))
+            {
+                BeginEating(true);
+                return;
+            }
+        }
+        else if (enterPhase == 0)
+        {
+            // Phase 4：大堂这一段走的是「到楼梯口」；到了就传送到二楼接着走向床边
+            if (AgentArrived(enterElapsed))
+            {
+                if (ClimbStairsToSecondFloor())
+                {
+                    enterPhase = 1;
+                    enterElapsed = 0f;
+                    enterNoMoveSeconds = 0f;
+                    enterCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
+                    enterLastPos = transform.position;
+                    lastStepCount = 0;
+                    return;
+                }
+
+                // 二楼走不了：退化为直接落到床边开演；落不了就按「走不到」原地开吃
+                if (WarpToBedspotDirect())
+                {
+                    BeginEating(true);
+                }
+                else
+                {
+                    GiveUpIndoorWalk();
+                    BeginEating(false);
+                }
+
+                return;
+            }
+        }
+        else if (AgentArrived(enterElapsed))
         {
             BeginEating(true);
             return;
@@ -870,6 +989,13 @@ public class Guest : MonoBehaviour
         {
             if (insideHouse)
             {
+                // Phase 4：在座位吃完 → 起身走楼梯上二楼回房躺下，再下楼离店；
+                // 已经在床边躺完的、没分到房的不再转场
+                if (TryHeadToRoomAfterMeal())
+                {
+                    return;
+                }
+
                 BeginLeaving();
             }
             else
@@ -877,6 +1003,29 @@ public class Guest : MonoBehaviour
                 BeginFinish(new Color(0.42f, 0.92f, 0.48f), 1.2f, 1.4f);
             }
         }
+    }
+
+    /// <summary>
+    /// 吃完饭从大堂座位起身去二楼客房（Phase 4）。只有「这次是坐在大堂座位上吃」才转场；
+    /// 已经在床边躺完的不再回房；没分到房 / 找不到床边 → false，调用方照旧走回门口。
+    /// </summary>
+    private bool TryHeadToRoomAfterMeal()
+    {
+        if (director == null || indoorSpot.kind != InnIndoorSpotKind.DiningSeat)
+        {
+            return false;
+        }
+
+        // 先把座位还回去：人都起身了，后来的客人该能坐
+        director.ReleaseSeatOnly(this);
+
+        if (!director.TryPickIndoorSpot(this, false, out InnIndoorSpot bedSpot)
+            || bedSpot.kind != InnIndoorSpotKind.Bedside)
+        {
+            return false;
+        }
+
+        return TryStartEntering(bedSpot);
     }
 
     // ── v1.1 方向九第二段：离场走回门口 ──────────────────
@@ -943,6 +1092,22 @@ public class Guest : MonoBehaviour
             }
         }
 
+        if (leavePhase == 1)
+        {
+            // Phase 4：在二楼走到楼梯口 → 传送到大堂楼梯口 → 接着走回门口
+            if (AgentArrived(leaveElapsed)
+                || AgentUnavailable()
+                || InnGuestIndoorRules.ShouldGiveUp(leaveElapsed, leaveNoMoveSeconds))
+            {
+                if (!DescendStairsToHall())
+                {
+                    BeginFinish(new Color(0.42f, 0.92f, 0.48f), 0.1f, 0.6f);
+                }
+            }
+
+            return;
+        }
+
         if (AgentArrived(leaveElapsed)
             || AgentUnavailable()
             || InnGuestIndoorRules.ShouldGiveUp(leaveElapsed, leaveNoMoveSeconds))
@@ -951,10 +1116,46 @@ public class Guest : MonoBehaviour
         }
     }
 
-    /// <summary>从落脚点起步走向门口走回点。返回 false 表示走不了（退回原地收尾）。</summary>
+    /// <summary>从落脚点起步走向门口（在二楼则先走向二楼楼梯口）。返回 false 表示走不了（退回原地收尾）。</summary>
     private bool StartExitWalk()
     {
         GridSystem grid = director != null ? director.Grid : null;
+        if (grid == null || !InnNavMesh.IsReady)
+        {
+            return false;
+        }
+
+        if (zone == (int)InnZoneId.SecondFloor)
+        {
+            if (InnNavMesh.IsSecondFloorReady
+                && director.TryGetStairWorldPosition(InnZoneId.SecondFloor, out Vector3 upstairsStair)
+                && EnsureAgentAt(transform.position))
+            {
+                agent.isStopped = false;
+                agent.SetDestination(upstairsStair);
+                enterExitTimerReset();
+                leavePhase = 1;
+                return true;
+            }
+
+            // 二楼没烘 NavMesh / 采样失败：直接落到大堂楼梯口再走回门口
+            if (!director.TryGetStairWorldPosition(InnZoneId.Hall, out Vector3 hallStair))
+            {
+                return false;
+            }
+
+            StopAgent();
+            transform.position = hallStair;
+            zone = (int)InnZoneId.Hall;
+            RefreshZoneVisibility(true);
+        }
+
+        return StartExitWalkInHall(grid);
+    }
+
+    /// <summary>大堂里从当前位置走回门口。成功返回 true 并进入 leavePhase = 2。</summary>
+    private bool StartExitWalkInHall(GridSystem grid)
+    {
         if (grid == null || !InnNavMesh.IsReady)
         {
             return false;
@@ -977,14 +1178,64 @@ public class Guest : MonoBehaviour
         agent.isStopped = false;
         agent.SetDestination(hit.position);
 
+        enterExitTimerReset();
+        leavePhase = 2;
+        return true;
+    }
+
+    /// <summary>
+    /// 从二楼楼梯口传送到大堂楼梯口，接上走回门口的寻路（Phase 4）。
+    /// 返回 false 表示传送后走不了（调用方直接收尾）。
+    /// </summary>
+    private bool DescendStairsToHall()
+    {
+        if (director == null || !director.TryGetStairWorldPosition(InnZoneId.Hall, out Vector3 hallStair))
+        {
+            return false;
+        }
+
+        StopAgent();
+        transform.position = hallStair;
+        zone = (int)InnZoneId.Hall;
+        RefreshZoneVisibility(true);
+
+        GridSystem grid = director.Grid;
+        if (grid == null || !InnNavMesh.IsReady)
+        {
+            return false;
+        }
+
+        Vector3 entry = grid.EntryWorldPosition;
+        InnGuestIndoorRules.DoorPoint(entry.x, entry.z, grid.cellSize, out float doorX, out float doorZ);
+        if (!NavMesh.SamplePosition(
+                new Vector3(doorX, hallStair.y, doorZ),
+                out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
+        {
+            return false;
+        }
+
+        if (!EnsureAgentAt(hallStair))
+        {
+            return false;
+        }
+
+        agent.isStopped = false;
+        agent.SetDestination(hit.position);
+
+        enterExitTimerReset();
+        leavePhase = 2;
+        return true;
+    }
+
+    /// <summary>离场/进屋走路的进度检测计时器归零（每换一段路都重新算，别被上一段的卡住计时拖累）。</summary>
+    private void enterExitTimerReset()
+    {
         leaveElapsed = 0f;
         leaveNoMoveSeconds = 0f;
         leaveCheckTimer = InnGuestIndoorRules.ProgressCheckSeconds;
         leaveLastPos = transform.position;
         lastStepCount = 0;
-        leavePhase = 1;
         stateElapsed = 0f;
-        return true;
     }
 
     /// <summary>关掉寻路组件：停住、清路径、禁用。等待 / 吃饭 / 离场 / 回收都靠它让出手动站位。</summary>
@@ -1231,6 +1482,53 @@ public class Guest : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 跨区显隐（Phase 4）：只显示「当前查看分区」里的客人，连带气泡一起藏；
+    /// 客人上了二楼而玩家还在一楼时，不能让他悬在楼板上方。两帧之间状态没变就直接返回。
+    /// </summary>
+    private void RefreshZoneVisibility(bool force = false)
+    {
+        int viewed = InnZoneManager.Instance != null
+            ? (int)InnZoneManager.Instance.CurrentZoneId
+            : (int)InnZoneId.Hall;
+
+        if (!force && viewed == shownViewedZone && zone == shownZone)
+        {
+            return;
+        }
+
+        shownViewedZone = viewed;
+        shownZone = zone;
+        bool visible = zone == viewed;
+
+        if (renderers != null)
+        {
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] != null)
+                {
+                    renderers[i].enabled = visible;
+                }
+            }
+        }
+
+        if (colliders != null)
+        {
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] != null)
+                {
+                    colliders[i].enabled = visible;
+                }
+            }
+        }
+
+        if (bubble != null)
+        {
+            bubble.SetZoneHidden(!visible);
+        }
+    }
+
     /// <summary>运行时拼一个占位小人（胶囊身体 + 球形头），颜色按需求标签区分。</summary>
     private void BuildVisual()
     {
@@ -1268,6 +1566,10 @@ public class Guest : MonoBehaviour
             legLeft.GetComponent<Renderer>(), legRight.GetComponent<Renderer>()
         };
         propertyBlock = new MaterialPropertyBlock();
+        colliders = new Collider[]
+        {
+            body.GetComponent<Collider>(), head.GetComponent<Collider>()
+        };
         SetBodyColor(StateColor(Data));
     }
 

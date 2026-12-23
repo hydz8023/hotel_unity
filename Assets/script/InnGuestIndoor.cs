@@ -46,14 +46,20 @@ public readonly struct InnIndoorSpot
     public readonly float faceX;
     public readonly float faceZ;
 
+    /// <summary>
+    /// 落脚点所在分区（<see cref="InnZoneId"/>；缺省 0 = 大堂）。
+    /// Phase 4：Bedside 是分到二楼的房间，客人要先走到楼梯口再传送到二楼；座位仍在大堂。
+    /// </summary>
+    public readonly int zone;
+
     public InnIndoorSpot(InnIndoorSpotKind kind, string key, float x, float z)
-        : this(kind, key, x, z, false, x, z, 0f, 0f)
+        : this(kind, key, x, z, false, x, z, 0f, 0f, 0)
     {
     }
 
     public InnIndoorSpot(
         InnIndoorSpotKind kind, string key, float x, float z,
-        bool isChair, float anchorX, float anchorZ, float faceX, float faceZ)
+        bool isChair, float anchorX, float anchorZ, float faceX, float faceZ, int zone = 0)
     {
         this.kind = kind;
         this.key = key;
@@ -64,9 +70,12 @@ public readonly struct InnIndoorSpot
         this.anchorZ = anchorZ;
         this.faceX = faceX;
         this.faceZ = faceZ;
+        this.zone = zone;
     }
 
     public bool IsValid => kind != InnIndoorSpotKind.None;
+
+    public bool IsUpstairs => zone == (int)InnZoneId.SecondFloor;
 
     public bool HasFacing => faceX * faceX + faceZ * faceZ > 0.0001f;
 }

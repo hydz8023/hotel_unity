@@ -422,8 +422,9 @@ public class InnWaiter : MonoBehaviour
         // 客人到位（开始吃 / 躺下）或超时就收工，再回门口待命
         if (escortGuest != null)
         {
-            if (!escortGuest.IsEntering || Time.time >= escortUntil)
+            if (!escortGuest.IsEntering || escortGuest.IsUpstairs || Time.time >= escortUntil)
             {
+                // Phase 4：客人已经从楼梯口上二楼了，跑堂只送到大堂楼梯口为止，不跟着上楼
                 escortGuest = null;
             }
             else

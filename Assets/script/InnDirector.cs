@@ -381,6 +381,46 @@ public class InnDirector : MonoBehaviour
     /// <summary>网格系统。跑堂用来取入口位置，取不到就退回原地待命。</summary>
     public GridSystem Grid => gridSystem;
 
+    /// <summary>
+    /// 某分区的网格（Phase 4）：二楼客房与床边落点都按分区网格换算。
+    /// 没有分区管理器时退回主网格（老场景 / 自检）。
+    /// </summary>
+    public GridSystem ResolveZoneGrid(int zoneIndex)
+    {
+        return ResolveZoneGrid((InnZoneId)zoneIndex);
+    }
+
+    public GridSystem ResolveZoneGrid(InnZoneId id)
+    {
+        if (InnZoneManager.Instance != null)
+        {
+            GridSystem grid = InnZoneManager.Instance.GetGrid(id);
+            if (grid != null)
+            {
+                return grid;
+            }
+        }
+
+        return gridSystem;
+    }
+
+    /// <summary>
+    /// 楼梯口在某区的世界坐标（Phase 4）：大堂是上楼点、二楼是到达点（同格坐标、不同 BaseY）。
+    /// 取不到分区网格返回 false（调用方退回原地表现）。
+    /// </summary>
+    public bool TryGetStairWorldPosition(InnZoneId id, out Vector3 position)
+    {
+        GridSystem grid = ResolveZoneGrid(id);
+        if (grid == null || !InnStairs.InBounds(grid.gridSize.x, grid.gridSize.y))
+        {
+            position = default;
+            return false;
+        }
+
+        position = grid.CellToWorld(InnStairs.Cell);
+        return true;
+    }
+
     /// <summary>今日已占用房间数。读之前先保证房间是最新的（面板/存档都可能随时来问）。</summary>
     public int BedsUsed
     {
@@ -3793,8 +3833,11 @@ public class InnDirector : MonoBehaviour
                 if (room.bedIndex >= 0 && room.bedIndex < snapshot.Count)
                 {
                     PlacedFurnitureInfo bed = snapshot[room.bedIndex];
-                    if (TryResolveSideSpot(InnIndoorSpotKind.Bedside, "bed_" + room.key, false,
-                            room.gridX, room.gridZ, bed.sizeX, bed.sizeZ, out spot))
+                    // Phase 4：床边落点按房间所在分区的网格换算（房间只认二楼，所以这里就是二楼网格）
+                    GridSystem bedGrid = ResolveZoneGrid(room.zone);
+                    if (bedGrid != null
+                        && TryResolveSideSpot(bedGrid, room.zone, InnIndoorSpotKind.Bedside, "bed_" + room.key,
+                            false, room.gridX, room.gridZ, bed.sizeX, bed.sizeZ, out spot))
                     {
                         return true;
                     }
@@ -3819,7 +3862,7 @@ public class InnDirector : MonoBehaviour
                 continue;   // 已经被别的客人占着（正在走过去或坐着吃）
             }
 
-            if (TryResolveSideSpot(InnIndoorSpotKind.DiningSeat, seat.key, isChair,
+            if (TryResolveSideSpot(gridSystem, (int)InnZoneId.Hall, InnIndoorSpotKind.DiningSeat, seat.key, isChair,
                     seat.gridX, seat.gridZ, seat.sizeX, seat.sizeZ, out spot))
             {
                 guestSeatKeys[guest] = seat.key;
@@ -3838,28 +3881,33 @@ public class InnDirector : MonoBehaviour
     /// v1.1 方向九第二段：顺手带上家具中心（坐/躺的锚点）与朝向（椅子朝最近的桌子、床顺长边）。
     /// </summary>
     private bool TryResolveSideSpot(
+        GridSystem grid, int zone,
         InnIndoorSpotKind kind, string key, bool isChair,
         int gridX, int gridZ, int sizeX, int sizeZ,
         out InnIndoorSpot spot)
     {
         spot = default;
+        if (grid == null)
+        {
+            return false;
+        }
 
-        Vector3 center = gridSystem.CellRectCenter(gridX, gridZ, sizeX, sizeZ);
-        ComputeIndoorFacing(kind, isChair, sizeX, sizeZ, center.x, center.z,
+        Vector3 center = grid.CellRectCenter(gridX, gridZ, sizeX, sizeZ);
+        ComputeIndoorFacing(grid, kind, isChair, sizeX, sizeZ, center.x, center.z,
             out float faceX, out float faceZ);
 
         List<InnCell> cells = InnGuestIndoorRules.SideCells(
             gridX, gridZ, sizeX, sizeZ,
-            gridSystem.gridSize.x, gridSystem.gridSize.y,
-            gridSystem.entryCell.x, gridSystem.entryCell.y);
+            grid.gridSize.x, grid.gridSize.y,
+            grid.entryCell.x, grid.entryCell.y);
 
         for (int i = 0; i < cells.Count; i++)
         {
-            Vector3 world = gridSystem.CellToWorld(new Vector2Int(cells[i].x, cells[i].z));
+            Vector3 world = grid.CellToWorld(new Vector2Int(cells[i].x, cells[i].z));
             if (NavMesh.SamplePosition(world, out NavMeshHit hit, 0.25f, NavMesh.AllAreas))
             {
                 spot = new InnIndoorSpot(kind, key, hit.position.x, hit.position.z,
-                    isChair, center.x, center.z, faceX, faceZ);
+                    isChair, center.x, center.z, faceX, faceZ, zone);
                 return true;
             }
         }
@@ -3867,7 +3915,7 @@ public class InnDirector : MonoBehaviour
         if (NavMesh.SamplePosition(center, out NavMeshHit fallback, 2.5f, NavMesh.AllAreas))
         {
             spot = new InnIndoorSpot(kind, key, fallback.position.x, fallback.position.z,
-                isChair, center.x, center.z, faceX, faceZ);
+                isChair, center.x, center.z, faceX, faceZ, zone);
             return true;
         }
 
@@ -3879,7 +3927,7 @@ public class InnDirector : MonoBehaviour
     /// 椅子朝最近的桌子（没桌子朝门口）；桌子朝门口；床顺着长边（sizeX ≥ sizeZ 朝 X，否则朝 Z）。
     /// </summary>
     private void ComputeIndoorFacing(
-        InnIndoorSpotKind kind, bool isChair, int sizeX, int sizeZ,
+        GridSystem grid, InnIndoorSpotKind kind, bool isChair, int sizeX, int sizeZ,
         float anchorX, float anchorZ, out float faceX, out float faceZ)
     {
         faceX = 0f;
@@ -3913,7 +3961,9 @@ public class InnDirector : MonoBehaviour
             for (int i = 0; i < tableSpots.Count; i++)
             {
                 InnDiningSpot table = tableSpots[i];
-                Vector3 tc = gridSystem.CellRectCenter(table.gridX, table.gridZ, table.sizeX, table.sizeZ);
+                Vector3 tc = grid != null
+                    ? grid.CellRectCenter(table.gridX, table.gridZ, table.sizeX, table.sizeZ)
+                    : Vector3.zero;
                 float dx = tc.x - anchorX;
                 float dz = tc.z - anchorZ;
                 float sqr = dx * dx + dz * dz;
@@ -3933,7 +3983,7 @@ public class InnDirector : MonoBehaviour
             }
         }
 
-        Vector3 entry = gridSystem.EntryWorldPosition;
+        Vector3 entry = grid != null ? grid.EntryWorldPosition : Vector3.zero;
         if (!InnGuestIndoorRules.FaceDirection(anchorX, anchorZ, entry.x, entry.z, out faceX, out faceZ))
         {
             faceX = 0f;
@@ -3950,6 +4000,24 @@ public class InnDirector : MonoBehaviour
         }
 
         guestRoomKeys.Remove(guest);
+        if (guestSeatKeys.TryGetValue(guest, out string seatKey))
+        {
+            guestSeatKeys.Remove(guest);
+            seatLedger.Release(seatKey);
+        }
+    }
+
+    /// <summary>
+    /// 只归还堂食座位（Phase 4）：客人吃完从大堂座位起身去二楼客房时调，
+    /// 房号（guestRoomKeys）要留着给他找床。座位账本放掉，后来者才能坐。
+    /// </summary>
+    public void ReleaseSeatOnly(Guest guest)
+    {
+        if (guest == null)
+        {
+            return;
+        }
+
         if (guestSeatKeys.TryGetValue(guest, out string seatKey))
         {
             guestSeatKeys.Remove(guest);
@@ -4122,9 +4190,18 @@ public class InnDirector : MonoBehaviour
                 }
 
                 FurnitureData data = item.furnitureData;
-                int distance = gridSystem.GetDistanceToEntry(go.transform.position);
+                // Phase 4：每件家具按它自己所在分区的网格算格坐标与到入口距离 ——
+                // 二楼与后院是独立网格，不能再拿大堂网格量（否则同格坐标的上下层家具会互相串房）
+                int zone = item.zone;
+                GridSystem zoneGrid = ResolveZoneGrid(zone);
+                if (zoneGrid == null)
+                {
+                    zoneGrid = gridSystem;
+                }
+
+                int distance = zoneGrid.GetDistanceToEntry(go.transform.position);
                 Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, go.transform.eulerAngles.y);
-                GetCellRect(go.transform.position, footprint, out int cellX, out int cellZ);
+                GetCellRect(zoneGrid, go.transform.position, footprint, out int cellX, out int cellZ);
 
                 snapshot.Add(new PlacedFurnitureInfo(
                     tags,
@@ -4135,13 +4212,16 @@ public class InnDirector : MonoBehaviour
                     cellX,
                     cellZ,
                     footprint.x,
-                    footprint.y));
+                    footprint.y,
+                    zone));
 
                 // v1.1 方向九：登记可坐的餐桌位（椅子优先、桌子兜底），客人进屋时按这个顺序挑
                 // Phase 2：板凳（stool_01）跟椅子一样算「坐人位」（优先于桌子兜底），
                 // 开局 4 张板凳 + 1 张木桌都能有客人落座；客人会朝最近的桌子坐
-                if (data.furnitureId == ChairFurnitureId || data.furnitureId == StoolFurnitureId
-                    || data.furnitureId == TableFurnitureId)
+                // Phase 4：餐位只认大堂里的家具（二/后院的桌椅不算大厅座位）
+                if (zone == (int)InnZoneId.Hall
+                    && (data.furnitureId == ChairFurnitureId || data.furnitureId == StoolFurnitureId
+                        || data.furnitureId == TableFurnitureId))
                 {
                     InnDiningSpot seat = new InnDiningSpot(
                         $"seat_{cellX}_{cellZ}", cellX, cellZ, footprint.x, footprint.y);
@@ -4158,9 +4238,11 @@ public class InnDirector : MonoBehaviour
         }
 
         // 房间跟着布置走：一张床 = 一间房（一间房每天只接一位客人）
+        // Phase 4：房间只认二楼里的床（一楼大堂/后院的床不算房，也不会抢房）
         int quietDistance = config != null ? Mathf.Max(1, config.quietDistance) : 4;
         rooms.Clear();
-        rooms.AddRange(InnRoomLayout.Build(snapshot, quietDistance, InnRoomBook.Entries));
+        rooms.AddRange(InnRoomLayout.Build(snapshot, quietDistance, InnRoomBook.Entries,
+            (int)InnZoneId.SecondFloor));
         roomLedger.Configure(rooms);   // 顺手清掉已拆掉的房间占用
 
         snapshotValidUntil = Time.time + SnapshotLifetime;
@@ -4168,9 +4250,16 @@ public class InnDirector : MonoBehaviour
     }
 
     /// <summary>世界坐标 → 占地格左下角（与 GridSystem.GetOccupiedCells 同一套换算）。</summary>
-    private void GetCellRect(Vector3 worldPos, Vector2Int footprint, out int cellX, out int cellZ)
+    private static void GetCellRect(GridSystem grid, Vector3 worldPos, Vector2Int footprint, out int cellX, out int cellZ)
     {
-        Vector2Int[] cells = gridSystem.GetOccupiedCells(worldPos, footprint);
+        cellX = 0;
+        cellZ = 0;
+        if (grid == null)
+        {
+            return;
+        }
+
+        Vector2Int[] cells = grid.GetOccupiedCells(worldPos, footprint);
         int minX = int.MaxValue;
         int minZ = int.MaxValue;
         for (int i = 0; i < cells.Length; i++)

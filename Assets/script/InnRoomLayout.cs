@@ -38,6 +38,9 @@ public readonly struct RoomInfo
     /// <summary>归到这间房的非床家具件数。</summary>
     public int furnitureCount { get; }
 
+    /// <summary>房间所在分区（<see cref="InnZoneId"/>；旧构造缺省 0 = 大堂）。Phase 4 起房间只认二楼。</summary>
+    public int zone { get; }
+
     public RoomInfo(
         int bedIndex,
         string key,
@@ -49,7 +52,8 @@ public readonly struct RoomInfo
         RoomTag effective,
         bool hangInvalid,
         int bedDistanceToEntry,
-        int furnitureCount)
+        int furnitureCount,
+        int zone = 0)
     {
         this.bedIndex = bedIndex;
         this.key = key;
@@ -62,6 +66,7 @@ public readonly struct RoomInfo
         this.hangInvalid = hangInvalid;
         this.bedDistanceToEntry = bedDistanceToEntry;
         this.furnitureCount = furnitureCount;
+        this.zone = zone;
     }
 }
 
@@ -115,6 +120,21 @@ public static class InnRoomLayout
         int quietDistance,
         IReadOnlyDictionary<string, RoomTag> hangs)
     {
+        return Build(placed, quietDistance, hangs, -1);
+    }
+
+    /// <summary>
+    /// 把布置聚成房间（Phase 4：按分区过滤）。
+    /// <paramref name="requiredBedZone"/> ≥ 0 时只认该区的床当房间来源（运行时传二楼：只认二楼床）；
+    /// 传 -1 保持旧口径（所有床都算，自检与迁移用）。
+    /// 归房家具必须和床同区：大堂的地毯不能算到正上方的二楼床头上。
+    /// </summary>
+    public static List<RoomInfo> Build(
+        IReadOnlyList<PlacedFurnitureInfo> placed,
+        int quietDistance,
+        IReadOnlyDictionary<string, RoomTag> hangs,
+        int requiredBedZone)
+    {
         List<RoomInfo> rooms = new List<RoomInfo>();
         if (placed == null || placed.Count == 0)
         {
@@ -125,10 +145,17 @@ public static class InnRoomLayout
         List<int> bedIndices = new List<int>();
         for (int i = 0; i < placed.Count; i++)
         {
-            if (placed[i].HasTag(FurnitureTag.Lodging))
+            if (!placed[i].HasTag(FurnitureTag.Lodging))
             {
-                bedIndices.Add(i);
+                continue;
             }
+
+            if (requiredBedZone >= 0 && placed[i].zone != requiredBedZone)
+            {
+                continue;   // 分错区的床不算房间（只能摆在二楼，漏网的按摆设处理）
+            }
+
+            bedIndices.Add(i);
         }
 
         bedIndices.Sort((a, b) =>
@@ -163,6 +190,12 @@ public static class InnRoomLayout
             int bestGap = int.MaxValue;
             for (int r = 0; r < bedIndices.Count; r++)
             {
+                // 只有和床同区的家具才算「这间房的」：上下两层的同格坐标隔着 3.2 米
+                if (item.zone != placed[bedIndices[r]].zone)
+                {
+                    continue;
+                }
+
                 int gap = item.CellGapTo(placed[bedIndices[r]]);
                 if (gap < bestGap)
                 {
@@ -218,7 +251,7 @@ public static class InnRoomLayout
                 detected |= RoomTag.Elegant;
             }
 
-            string key = RoomKey(bed.gridX, bed.gridZ);
+            string key = RoomKey(bed.zone, bed.gridX, bed.gridZ);
             RoomTag hanged = RoomTag.None;
             if (hangs != null && hangs.TryGetValue(key, out RoomTag stored) && IsSingle(stored))
             {
@@ -250,16 +283,29 @@ public static class InnRoomLayout
                 effective,
                 hangInvalid,
                 bed.distanceToEntry,
-                items.Count));
+                items.Count,
+                bed.zone));
         }
 
         return rooms;
     }
 
-    /// <summary>床的稳定标识。用格坐标而不是世界坐标：浮点数不该参与存档对齐。</summary>
+    /// <summary>床的稳定标识（大堂旧口径，等价于 <c>RoomKey(0, gridX, gridZ)</c>）。</summary>
     public static string RoomKey(int gridX, int gridZ)
     {
-        return $"{gridX}_{gridZ}";
+        return RoomKey((int)InnZoneId.Hall, gridX, gridZ);
+    }
+
+    /// <summary>
+    /// 床的稳定标识。用格坐标而不是世界坐标：浮点数不该参与存档对齐。
+    /// Phase 4 起带分区：大堂沿用 "x_z"（兼容旧档记录），二/后院写成 "zone_x_z"，
+    /// 免得上下两层的床同格坐标撞成同一间房。
+    /// </summary>
+    public static string RoomKey(int zone, int gridX, int gridZ)
+    {
+        return zone == (int)InnZoneId.Hall
+            ? $"{gridX}_{gridZ}"
+            : $"{zone}_{gridX}_{gridZ}";
     }
 
     /// <summary>检测结果是否只有一个标签（位运算判断 2 的幂）。</summary>

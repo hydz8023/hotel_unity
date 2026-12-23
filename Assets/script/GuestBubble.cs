@@ -38,6 +38,7 @@ public class GuestBubble : MonoBehaviour
     private Text nameText;
     private Text needText;
     private bool visible;
+    private bool zoneHidden;   // Phase 4：客人不在当前查看的分区时，把气泡也藏掉（避免悬浮在别层）
     private bool built;
 
     /// <summary>
@@ -117,15 +118,37 @@ public class GuestBubble : MonoBehaviour
     {
         EnsureBuilt();
         visible = value;
+        ApplyActive();
+    }
+
+    /// <summary>
+    /// 按分区显隐（Phase 4）：客人被切到别的分区时，逻辑上的 visible 不能丢
+    /// （切回来还要接着显示「入住 +N」或抱怨），只叠一层「当前不该画」。
+    /// </summary>
+    public void SetZoneHidden(bool hidden)
+    {
+        if (zoneHidden == hidden)
+        {
+            return;
+        }
+
+        EnsureBuilt();
+        zoneHidden = hidden;
+        ApplyActive();
+    }
+
+    private void ApplyActive()
+    {
+        bool active = visible && !zoneHidden;
 
         // 没有自己的 Canvas 了，隐藏靠 SetActive：Graphic 仍会渲染 inactive 的父节点下？
         // 不会 —— 未激活的 GameObject 整棵子树都不参与 UGUI 重建与绘制
-        if (gameObject.activeSelf != value)
+        if (gameObject.activeSelf != active)
         {
-            gameObject.SetActive(value);
+            gameObject.SetActive(active);
         }
 
-        if (value)
+        if (active)
         {
             GuestBubbleCanvas.Register(this);
         }
@@ -160,7 +183,7 @@ public class GuestBubble : MonoBehaviour
     /// </summary>
     public void Tick(Camera cam)
     {
-        if (!visible || owner == null)
+        if (!visible || zoneHidden || owner == null)
         {
             return;
         }

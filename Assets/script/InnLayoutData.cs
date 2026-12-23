@@ -6,7 +6,7 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 12;
+    public const int CurrentVersion = 13;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
@@ -105,6 +105,12 @@ public class RoomRecord
 {
     public int gridX;
     public int gridZ;
+
+    /// <summary>
+    /// 房间所在分区（<see cref="InnZoneId"/>，version 13 起）。旧档缺省 0 = 大堂；
+    /// 读 v13 之前的档时由 FurniturePlacer 把旧挂牌迁到二楼（旧版的床都在大堂）。
+    /// </summary>
+    public int zone;
 
     /// <summary>挂牌标签（<see cref="RoomTag"/> 的位值）。</summary>
     public RoomTag tag;

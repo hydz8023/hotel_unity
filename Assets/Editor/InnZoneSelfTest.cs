@@ -68,7 +68,7 @@ public static class InnZoneSelfTest
     // ── 存档 v12：zone / y 往返 ───────────────────
     private static void CheckSaveRoundTrip()
     {
-        Check("存档版本 = 12", InnLayoutData.CurrentVersion == 12);
+        Check("存档版本 = 13（Phase 4 房间记录带分区）", InnLayoutData.CurrentVersion == 13);
 
         InnLayoutData data = new InnLayoutData();
         data.furnitures.Add(new PlacedFurniture("bed_single", new Vector3(1.5f, 3.2f, -0.5f), 90f, 1));
