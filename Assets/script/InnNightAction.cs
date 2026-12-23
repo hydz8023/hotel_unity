@@ -243,6 +243,30 @@ public static class InnNightActionRules
         return Clamp(chance, info.minChance, info.maxChance);
     }
 
+    /// <summary>
+    /// 院子夜防封顶（Phase 5）：灯笼 +10%、狗窝 +15%，再多也不超过 25 个百分点。
+    /// 加成是「压对手夜里摸店的成功率」，不是改对手性格表 —— 对手面板仍读 EffectiveCounterChance。
+    /// </summary>
+    public const float YardGuardMaxBonus = 0.25f;
+
+    /// <summary>
+    /// 对手夜里来摸店的最终概率（Phase 5 唯一判定口）：对手反击率减去院子夜防加成，
+    /// 夹在硬下限 5% 与硬上限 75%；对手本来就不来（≤0）时给多少加成都还是 0。
+    /// 院子空着时 <paramref name="yardGuardBonus"/> = 0，结果与原值完全一致（不影响现状数值）。
+    /// </summary>
+    public static float RaidChance(float counterChance, float yardGuardBonus)
+    {
+        float chance = counterChance <= 0f ? 0f : (counterChance >= 1f ? 1f : counterChance);
+        if (chance <= 0f)
+        {
+            return 0f;
+        }
+
+        float bonus = yardGuardBonus < 0f ? 0f
+            : (yardGuardBonus > YardGuardMaxBonus ? YardGuardMaxBonus : yardGuardBonus);
+        return Clamp(chance - bonus, InnNightActionCatalog.HardMinChance, InnNightActionCatalog.HardMaxChance);
+    }
+
     /// <summary>失败时自己掉的声誉量（正数）。roll ∈ [0,1]，线性映射到表里的 min~max。</summary>
     public static int SelfReputationLoss(InnNightActionType type, float roll)
     {

@@ -365,7 +365,7 @@ public static class InnFurnitureSelfTest
         }
 
         Check("家具种类 ≥ 15（第 10 周目标 15–20）", items.Count >= 15, true);
-        Check("家具种类 ≤ 20", items.Count <= 20, true);
+        Check("家具种类 ≤ 24（第 10 周 17 → Phase 2 板凳 18 → Phase 5 蒸笼/烤炉/狗窝 21）", items.Count <= 24, true);
 
         int dining = 0;
         int storage = 0;
@@ -417,9 +417,13 @@ public static class InnFurnitureSelfTest
                     continue;
                 }
 
-                starterSeats += items[j].diningSeats;
-                Check($"开局家具 {id} 能摆在{InnZones.Label(InnStarterLayout.Zone)}",
-                    items[j].AllowsZone(InnStarterLayout.Zone), true);
+                int starterZone = InnStarterLayout.Items[i].zone;
+                if (starterZone == (int)InnZoneId.Hall)
+                {
+                    starterSeats += items[j].diningSeats;
+                }
+                Check($"开局家具 {id} 能摆在{InnZones.Label(starterZone)}",
+                    items[j].AllowsZone(starterZone), true);
                 if (id == "table_01") tableAsset = items[j];
                 if (id == "stool_01") stoolAsset = items[j];
                 if (id == "counter_01") counterAsset = items[j];

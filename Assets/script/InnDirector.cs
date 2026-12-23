@@ -824,7 +824,7 @@ public class InnDirector : MonoBehaviour
                 }
 
                 float roll = UnityEngine.Random.value;
-                if (roll < InnCounterRaid.ChanceFor(rivals.All[i].EffectiveCounterChance))
+                if (roll < RaidChanceFor(rivals.All[i]))
                 {
                     pendingRaidIndex = i;
                     pendingRaidRoll = roll;
@@ -887,8 +887,12 @@ public class InnDirector : MonoBehaviour
             return $"{rival.Name}｜已关门（声誉见底，不再分客、夜里也不来）";
         }
         string grudge = rival.Grudge > 1f ? $"记仇 ×{rival.Grudge:0.0}" : "寻常脾气";
+        float yardBonus = YardGuardBonus();
+        float raidChance = RaidChanceFor(rival);
         string raid = rival.EffectiveCounterChance > 0f
-            ? $"夜里 {InnCounterRaid.PercentText(rival.EffectiveCounterChance)} 摸店" : "不来夜里";
+            ? $"夜里 {InnCounterRaid.PercentText(raidChance)} 摸店"
+              + (yardBonus > 0f ? $"（院子夜防 −{Mathf.RoundToInt(yardBonus * 100f)}%）" : string.Empty)
+            : "不来夜里";
         return $"{rival.Name}｜声誉 {Mathf.RoundToInt(rival.Reputation)}｜{grudge}｜{raid}｜{rival.MoodName}";
     }
 
@@ -1142,7 +1146,7 @@ public class InnDirector : MonoBehaviour
             return;   // 夜里被打到关门的对手，来不及出手
         }
         InnCounterRaidResult result = InnCounterRaid.Resolve(
-            pendingRaidIndex, attacker.EffectiveCounterChance, raidGuardedTonight,
+            pendingRaidIndex, RaidChanceFor(attacker), raidGuardedTonight,
             pendingRaidRoll, pendingRaidRepRoll);
 
         if (result.outcome == InnRaidOutcome.None)
@@ -1748,6 +1752,10 @@ public class InnDirector : MonoBehaviour
         // 判定写在一处，上架 / 补菜 / 点菜三条路径就都跑同一个口径，不会出现「面板能上架、客人点不到」。
         menu.SetUnlockCheck(recipe => recipe.UnlockMet(favor.Get(recipe.requiredFaction)));
 
+        // Phase 5：后厨设备门槛 —— 只认后院里的灶/蒸笼/烤炉，由导演按当前布置拼工位掩码；
+        // 判定仍在 KitchenStationRules 一处，菜单自己不碰场景（仍是纯 C#）。为 null 的自检不受影响。
+        menu.SetStationCheck(recipe => KitchenStationRules.Satisfied(recipe, YardStationMask()));
+
         // 夜间副本菜（第 19 周）：接到 RecipeCatalog.ById 的动态层，走完整上架/做菜链路
         RecipeCatalog.SetStolenBook(stolenRecipes);
 
@@ -1898,10 +1906,13 @@ public class InnDirector : MonoBehaviour
             Debug.LogWarning("[InnDirector] 场景缺少 PlayerWallet，客人收入不会结算。");
         }
 
-        // Phase 2：开局布置 —— 有布局存档就恢复，没有存档就在大堂摆开局家具（1 桌 4 凳 1 柜台）。
-        // 必须在 BeginPrep / OpenDay / GetSnapshot 之前完成，否则首日的餐位与房间判定会按空店算。
+        // Phase 2：开局布置 —— 有布局存档就恢复，没有存档就在大堂摆开局家具（1 桌 4 凳 1 柜台）+ 后院土灶。
+        // 必须在 BeginPrep / OpenDay / GetSnapshot 之前完成，否则首日的餐位、房间与后厨设备判定会按空店算。
         if (furniturePlacer != null)
         {
+            // Phase 5：布置一变（买了大灶/蒸笼、拆了灶、撤销重做）就刷新菜单里的设备门槛
+            furniturePlacer.OnFurniturePlaced -= HandleFurnitureChanged;
+            furniturePlacer.OnFurniturePlaced += HandleFurnitureChanged;
             furniturePlacer.EnsureInitialLayout();
         }
 
@@ -2675,10 +2686,96 @@ public class InnDirector : MonoBehaviour
         kitchen.Capacity = config != null ? Mathf.Max(1, config.kitchenQueueLimit) : 3;
     }
 
+    // ── Phase 5：后院设备与院子夜防 ─────────────────────────
+
+    /// <summary>
+    /// 后院现有后厨工位掩码：只认摆在后院的家具（大堂/二楼的灶不算，分区限制也禁摆）。
+    /// 蒸笼/烤炉没有 Kitchen 标签，不参与「有没有灶」与出菜提速，只在这里给菜谱开门。
+    /// </summary>
+    private int YardStationMask()
+    {
+        int mask = 0;
+        if (furniturePlacer == null)
+        {
+            return mask;
+        }
+
+        IReadOnlyList<GameObject> placed = furniturePlacer.PlacedObjects;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            GameObject go = placed[i];
+            if (go == null)
+            {
+                continue;
+            }
+
+            FurnitureItem item = go.GetComponent<FurnitureItem>();
+            if (item == null || item.furnitureData == null)
+            {
+                continue;
+            }
+
+            if (item.zone != (int)InnZoneId.Courtyard)
+            {
+                continue;
+            }
+
+            mask |= KitchenStationRules.MaskOf(item.furnitureData.kitchenStation);
+        }
+
+        return mask;
+    }
+
+    /// <summary>院子夜防加成（0–1）：灯笼/狗窝等只认后院的家具，按百分点累加（封顶在 InnNightActionRules.RaidChance）。</summary>
+    private float YardGuardBonus()
+    {
+        int points = 0;
+        if (furniturePlacer != null)
+        {
+            IReadOnlyList<GameObject> placed = furniturePlacer.PlacedObjects;
+            for (int i = 0; i < placed.Count; i++)
+            {
+                GameObject go = placed[i];
+                if (go == null)
+                {
+                    continue;
+                }
+
+                FurnitureItem item = go.GetComponent<FurnitureItem>();
+                if (item == null || item.furnitureData == null || item.zone != (int)InnZoneId.Courtyard)
+                {
+                    continue;
+                }
+
+                points += Mathf.Max(0, item.furnitureData.nightGuardBonus);
+            }
+        }
+
+        return points / 100f;
+    }
+
+    /// <summary>某家对手今夜摸店的最终概率：对手反击率 − 院子夜防；唯一判定口 InnNightActionRules.RaidChance。</summary>
+    private float RaidChanceFor(InnRival rival)
+    {
+        return rival == null ? 0f : InnNightActionRules.RaidChance(rival.EffectiveCounterChance, YardGuardBonus());
+    }
+
+    /// <summary>布置一变（加/拆/移动/撤销家具）：做不了的菜立刻从菜单摘掉并补足下限（Phase 5）。</summary>
+    private void HandleFurnitureChanged()
+    {
+        if (menu != null)
+        {
+            menu.EnsureValid();
+        }
+
+        SyncInventoryCapacity();
+    }
+
     /// <summary>
     /// 出菜速度：一个厨子 1.6 倍，每多一口灶 +0.15，**再加刀法加成**（第 15 周）；
     /// 没厨子返回 0（厨房不会自己转，只能玩家按 K 手动做）。
     /// 上限从 3 提到 4：刀法是花银子买来的，不该被「满灶台」的天花板吃掉。
+    /// Phase 5 的蒸笼/烤炉不挂 Kitchen 标签，所以不计入「每多一口灶」。
     /// </summary>
     private float KitchenSpeed(IReadOnlyList<PlacedFurnitureInfo> placed)
     {

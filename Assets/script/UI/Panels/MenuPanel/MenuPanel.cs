@@ -95,13 +95,13 @@ public class MenuPanel : UIPanelBase
             new Vector2(28f, -96f), new Vector2(-28f, -64f));
 
         hintText = CreateText(window, "Hint",
-            "点一行上架 / 下架（3–5 道）· ★ 独家菜要好感敬重 · 客人只点有料上架的菜 · 合口味上桌有赏",
+            "点一行上架 / 下架（3–5 道）· ★ 独家菜要好感敬重 · 后厨设备决定能上哪些菜 · 客人只点有料上架的菜 · 合口味上桌有赏",
             TextAnchor.MiddleLeft, 15);
         hintText.color = new Color(0.6f, 0.63f, 0.68f);
         Place(hintText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(28f, -122f), new Vector2(-28f, -96f));
 
-        // 菜谱区：10 道菜塞不进一屏（620 高的窗口里只有 408 可用），改成可滚动的列表。
+        // 菜谱区：12 道菜塞不进一屏（620 高的窗口里只有 408 可用），改成可滚动的列表。
         // ScrollRect 挂在 RecipeList 上，真正裁剪的是 Viewport 的 RectMask2D。
         GameObject listObj = new GameObject("RecipeList", typeof(RectTransform), typeof(ScrollRect));
         listObj.layer = LayerMask.NameToLayer("UI");
@@ -157,7 +157,7 @@ public class MenuPanel : UIPanelBase
 
     /// <summary>
     /// 按当前已知菜谱重建列表。第 19 周的副本菜、第 20 周的招牌/时令菜都是运行时才出现的，
-    /// 静态表只有 10 道 —— 不重建的话玩家偷到、研出了菜也点不到「上架」。
+    /// 静态表 12 道 —— 不重建的话玩家偷到、研出了菜也点不到「上架」。
     /// </summary>
     private void RebuildRows(InnDirector director)
     {
@@ -281,15 +281,22 @@ public class MenuPanel : UIPanelBase
                 continue;
             }
 
-            // 好感掉了以后菜单里可能还留着独家菜，这里按「现在解没解锁」算，和 Toggle / PickFor 同一口径
+            // 好感掉了 / 拆了灶之后菜单里可能还留着对应菜，这里按「现在解没解锁、设备够不够」算，
+            // 和 Toggle / PickFor / EnsureValid 同一口径
             bool unlocked = menu.IsUnlocked(recipe);
-            bool served = unlocked && menu.IsServed(recipe.id);
+            bool stationReady = menu.IsStationReady(recipe);
+            bool usable = unlocked && stationReady;
+            bool served = usable && menu.IsServed(recipe.id);
             bool cookable = inventory.CanCook(recipe);
 
             string state;
             if (!unlocked)
             {
                 state = "<color=#B08268>敬重解锁</color>";
+            }
+            else if (!stationReady)
+            {
+                state = $"<color=#B08268>{recipe.StationHint()}</color>";
             }
             else if (!served)
             {
@@ -300,20 +307,24 @@ public class MenuPanel : UIPanelBase
                 state = cookable ? "<color=#F2D27A>在售</color>" : "<color=#E07A6A>在售·缺料</color>";
             }
 
-            // 独家菜：解锁前写门槛（需某势力敬重），解锁后写客群
+            // 独家菜：解锁前写门槛（需某势力敬重），解锁后写客群；带设备的菜在可做时补一段工位名
             string tag = !recipe.IsExclusive
                 ? recipe.CrowdHint
                 : unlocked
                     ? recipe.CrowdHint + "·独家"
                     : recipe.UnlockHint();
+            if (recipe.NeedsStation && unlocked && stationReady)
+            {
+                tag += "·" + KitchenStationRules.Name(recipe.requiredStation);
+            }
 
             string dishName = recipe.IsExclusive ? recipe.name + "★" : recipe.name;
 
             rowTexts[i].text =
                 $"{dishName}　<size=16><color=#9AA39A>{recipe.DescribeIngredients()}</color></size>" +
                 $"　　基础 {recipe.price} 两　{recipe.cookSeconds:F0}s　{tag}　{state}";
-            rowTexts[i].color = !unlocked ? TextLockedColor : served ? TextOnColor : TextOffColor;
-            rowBackgrounds[i].color = !unlocked ? RowLockedColor : served ? RowOnColor : RowOffColor;
+            rowTexts[i].color = !usable ? TextLockedColor : (served ? TextOnColor : TextOffColor);
+            rowBackgrounds[i].color = !usable ? RowLockedColor : (served ? RowOnColor : RowOffColor);
         }
 
         if (hintText != null)

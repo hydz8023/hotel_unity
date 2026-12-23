@@ -57,8 +57,8 @@ public static class InnKitchenSelfTest
             else homeCount++;
         }
 
-        Check("菜谱 10 道（6 家常 + 4 独家）", RecipeCatalog.Count, 10);
-        Check("家常菜 6 道", homeCount, 6);
+        Check("菜谱 12 道（8 家常 + 4 独家）", RecipeCatalog.Count, 12);
+        Check("家常菜 8 道（含 2 道蒸菜）", homeCount, 8);
         Check("势力独家菜 4 道", exclusiveCount, 4);
 
         var ids = new HashSet<string>();

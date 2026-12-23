@@ -4,7 +4,7 @@ using System.Collections.Generic;
 /// <summary>
 /// 今日菜单（第 11 周）。
 /// <para>
-/// 玩家从 6 道菜里挑 3–5 道在售。菜单决定两件事：
+/// 玩家从 12 道菜里挑 3–5 道在售。菜单决定两件事：
 /// ① 客人会点什么（客群匹配的菜权重 ×<see cref="CrowdWeight"/>）；
 /// ② 今天要囤什么料 —— 卖花雕鸡就得有肉和酒。
 /// </para>
@@ -31,6 +31,12 @@ public class InnMenu
     /// </summary>
     private Func<Recipe, bool> unlockCheck;
 
+    /// <summary>
+    /// 后厨设备判定（Phase 5）：这道菜按后院现有设备做不做得出来。
+    /// 同样由 <see cref="InnDirector"/> 注入，为 null 时全部视为能做 —— 自检要能不搭设备单独测菜单边界。
+    /// </summary>
+    private Func<Recipe, bool> stationCheck;
+
     public InnMenu()
     {
         ResetToDefault();
@@ -42,10 +48,22 @@ public class InnMenu
         unlockCheck = check;
     }
 
+    /// <summary>接上后厨设备判定（Phase 5）。跑起来由导演传「后院设备够不够做这道菜」。</summary>
+    public void SetStationCheck(Func<Recipe, bool> check)
+    {
+        stationCheck = check;
+    }
+
     /// <summary>这道菜现在能不能上架（独家菜要好感到敬重）。</summary>
     public bool IsUnlocked(Recipe recipe)
     {
         return recipe != null && (unlockCheck == null || unlockCheck(recipe));
+    }
+
+    /// <summary>这道菜的后厨设备够不够（Phase 5）。面板据此整行压暗写「需 XX」。</summary>
+    public bool IsStationReady(Recipe recipe)
+    {
+        return recipe != null && (stationCheck == null || stationCheck(recipe));
     }
 
     public IReadOnlyList<string> ServedIds => served;
@@ -111,6 +129,12 @@ public class InnMenu
             return false;
         }
 
+        if (!IsStationReady(recipe))
+        {
+            message = $"{recipe.name}做不了（{recipe.StationHint()}，去后院落一口设备）";
+            return false;
+        }
+
         served.Add(id);
         message = $"已上架 {recipe.name}";
         return true;
@@ -126,7 +150,8 @@ public class InnMenu
         {
             Recipe recipe = RecipeCatalog.ById(served[i]);
             // 好感掉回中立时，已经在菜单里的独家菜也要摘掉 —— 留着它只会「上架却没人点」
-            if (recipe == null || served.IndexOf(served[i]) != i || !IsUnlocked(recipe))
+            // Phase 5：后院设备不够做的菜同样摘掉（拆灶/拆蒸笼后自动下架）
+            if (recipe == null || served.IndexOf(served[i]) != i || !IsUnlocked(recipe) || !IsStationReady(recipe))
             {
                 served.RemoveAt(i);
             }
@@ -141,7 +166,7 @@ public class InnMenu
         for (int i = 0; i < RecipeCatalog.Count && served.Count < MinServed; i++)
         {
             Recipe recipe = RecipeCatalog.At(i);
-            if (recipe != null && !served.Contains(recipe.id) && IsUnlocked(recipe))
+            if (recipe != null && !served.Contains(recipe.id) && IsUnlocked(recipe) && IsStationReady(recipe))
             {
                 served.Add(recipe.id);
             }
@@ -165,7 +190,7 @@ public class InnMenu
         for (int i = 0; i < served.Count; i++)
         {
             Recipe recipe = RecipeCatalog.ById(served[i]);
-            if (recipe == null || !IsUnlocked(recipe) || !canCook(recipe))
+            if (recipe == null || !IsUnlocked(recipe) || !IsStationReady(recipe) || !canCook(recipe))
             {
                 continue;
             }
@@ -182,7 +207,7 @@ public class InnMenu
         for (int i = 0; i < served.Count; i++)
         {
             Recipe recipe = RecipeCatalog.ById(served[i]);
-            if (recipe == null || !IsUnlocked(recipe) || !canCook(recipe))
+            if (recipe == null || !IsUnlocked(recipe) || !IsStationReady(recipe) || !canCook(recipe))
             {
                 continue;
             }

@@ -49,7 +49,7 @@ public static class InnFurnitureInfo
         new ShopCategoryTab("全部"),
         new ShopCategoryTab("桌椅", FurnitureCategory.TableAndChair),
         new ShopCategoryTab("床铺", FurnitureCategory.Bed),
-        new ShopCategoryTab("厨房", FurnitureCategory.Stove, FurnitureCategory.Cabinet),
+        new ShopCategoryTab("厨房", FurnitureCategory.Stove, FurnitureCategory.Cabinet, FurnitureCategory.KitchenGear),
         new ShopCategoryTab("陈设", FurnitureCategory.Screen, FurnitureCategory.Decoration, FurnitureCategory.Lighting),
         new ShopCategoryTab("器物", FurnitureCategory.Counter, FurnitureCategory.WeaponRack)
     };
@@ -67,6 +67,7 @@ public static class InnFurnitureInfo
             case FurnitureCategory.WeaponRack: return "兵器";
             case FurnitureCategory.Stove: return "灶台";
             case FurnitureCategory.Cabinet: return "柜架";
+            case FurnitureCategory.KitchenGear: return "厨具";
             default: return category.ToString();
         }
     }
@@ -136,6 +137,17 @@ public static class InnFurnitureInfo
                     parts.Add(tagText);
                 }
             }
+        }
+
+        // Phase 5：后厨设备决定能做哪些菜；院子里的灯/狗窝夜里压对手摸店概率
+        if (data.kitchenStation != KitchenStation.None)
+        {
+            parts.Add($"后厨设备：{KitchenStationRules.Name(data.kitchenStation)}");
+        }
+
+        if (data.nightGuardBonus > 0)
+        {
+            parts.Add($"院子夜防：摸店 −{data.nightGuardBonus}%");
         }
 
         // Phase 2：有分区限制的家具把「只能摆在哪」写在功能行末尾，玩家买之前就知道该切到哪个区

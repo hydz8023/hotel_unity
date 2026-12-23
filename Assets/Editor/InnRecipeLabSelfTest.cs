@@ -52,7 +52,7 @@ public static class InnRecipeLabSelfTest
         Check("换季能摘旧菜", book.Add(InnSignatureRecipes.Summer()) && book.Remove(InnSignatureRecipes.SummerId), true);
         Check("招牌导出", book.ExportIds(), InnSignatureRecipes.SignatureId);
         RecipeCatalog.SetDynamicBook(book);
-        Check("静态表仍 10 道", RecipeCatalog.Count, 10);
+        Check("静态表仍 12 道", RecipeCatalog.Count, 12);
         Check("ById 查到招牌", RecipeCatalog.ById(InnSignatureRecipes.SignatureId) != null, true);
         // 动态簿保留到第 4 节之后：排行评分要能查到招牌菜，跑完再摘掉
 

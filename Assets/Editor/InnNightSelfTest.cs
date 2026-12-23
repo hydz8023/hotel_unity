@@ -204,7 +204,7 @@ public static class InnNightSelfTest
         Check("守夜必成", InnNightSettlement.Guard(0.99f).success, true);
 
         // ── 12. 副本菜：不进静态 10 道表，但 ById 查得到、能上架、权重被压 ──
-        Check("静态表仍10道", RecipeCatalog.Count, 10);
+        Check("静态表仍12道", RecipeCatalog.Count, 12);
         InnStolenRecipeBook stolen = new InnStolenRecipeBook();
         Recipe source = RecipeCatalog.ById(RecipeCatalog.WineChicken);
         Check("副本菜首次加入", stolen.Add(0, source), true);

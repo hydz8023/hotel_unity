@@ -33,7 +33,9 @@ public static class FurnitureGenerator
         "table_02", "bench_01", "bed_02", "weapon_rack_02",
         "stove_02", "cabinet_01", "shelf_01", "rug_01",
         // Phase 2：板凳（开局自带 4 张，单买 9 两）
-        "stool_01"
+        "stool_01",
+        // Phase 5：后厨设备与院子看家（蒸笼/烤炉/狗窝）
+        "steamer_01", "grill_01", "doghouse_01"
     };
 
     private struct Spec
@@ -51,6 +53,10 @@ public static class FurnitureGenerator
         public int requiredRank;
         /// <summary>允许摆放的分区掩码（1 大堂 / 2 二楼 / 4 后院，0 = 不限）。见 FurnitureData.allowedZoneMask。</summary>
         public int allowedZoneMask;
+        /// <summary>后厨工位（Phase 5）：0 无 / 1 土灶 / 2 大灶 / 3 蒸笼 / 4 烤炉。</summary>
+        public KitchenStation kitchenStation;
+        /// <summary>院子夜防加成（百分点，Phase 5）：只认摆在后院的家具。</summary>
+        public int nightGuardBonus;
     }
 
     [MenuItem("客栈/生成基础家具")]
@@ -429,6 +435,8 @@ public static class FurnitureGenerator
         data.mealBonus = spec.mealBonus;
         data.requiredRank = Mathf.Max(1, spec.requiredRank);
         data.allowedZoneMask = spec.allowedZoneMask;
+        data.kitchenStation = spec.kitchenStation;
+        data.nightGuardBonus = Mathf.Max(0, spec.nightGuardBonus);
         if (data.providesTags == null)
         {
             data.providesTags = new System.Collections.Generic.List<FurnitureTag>();
@@ -462,11 +470,11 @@ public static class FurnitureGenerator
             // 柜台（Phase 2）：从 260 两 / 4 级降级为「掌柜工位」，开局自带一件，单买 60 两 1 级可买
             case "counter_01": return new Spec { displayName = "柜台", scale = new Vector3(2.0f, 1.0f, 0.8f), gridSize = new Vector2(2, 1), price = 60, category = FurnitureCategory.Counter, requiredRank = 1, allowedZoneMask = FurnitureData.ZoneMaskHall };
             case "screen_01":  return new Spec { displayName = "屏风", scale = new Vector3(2.0f, 1.6f, 0.15f), gridSize = new Vector2(2, 1), price = 40, category = FurnitureCategory.Screen, tags = new[] { FurnitureTag.Quiet }, allowedZoneMask = FurnitureData.ZoneMaskSecondFloor };
-            case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting, requiredRank = 3 };
+            case "lantern_01": return new Spec { displayName = "灯笼", scale = new Vector3(0.5f, 0.9f, 0.5f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.Lighting, requiredRank = 3, nightGuardBonus = 10 };
             case "vase_01":    return new Spec { displayName = "花瓶", scale = new Vector3(0.4f, 0.7f, 0.4f), gridSize = new Vector2(1, 1), price = 55, category = FurnitureCategory.Decoration };
             case "bed_01":     return new Spec { displayName = "木床", scale = new Vector3(1.0f, 0.45f, 2.0f), gridSize = new Vector2(1, 2), price = 25, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging }, allowedZoneMask = FurnitureData.ZoneMaskSecondFloor };
             case "weapon_rack_01": return new Spec { displayName = "兵器架", scale = new Vector3(1.2f, 1.5f, 0.3f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon }, allowedZoneMask = FurnitureData.ZoneMaskSecondFloor };
-            case "stove_01":   return new Spec { displayName = "灶台", scale = new Vector3(1.0f, 0.8f, 1.6f), gridSize = new Vector2(1, 2), price = 40, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen }, allowedZoneMask = FurnitureData.ZoneMaskCourtyard };
+            case "stove_01":   return new Spec { displayName = "灶台", scale = new Vector3(1.0f, 0.8f, 1.6f), gridSize = new Vector2(1, 2), price = 40, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen }, allowedZoneMask = FurnitureData.ZoneMaskCourtyard, kitchenStation = KitchenStation.Stove };
 
             // ── 第 10 周：功能化与扩充。价格口径：功能更强的同类件更贵，
             //    但"量"的投入（床/桌）必须便宜，否则玩家只会买关键件、不铺量。
@@ -474,11 +482,15 @@ public static class FurnitureGenerator
             case "bench_01":   return new Spec { displayName = "长凳", scale = new Vector3(2.0f, 0.35f, 0.5f), gridSize = new Vector2(2, 1), price = 30, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 3, allowedZoneMask = FurnitureData.ZoneMaskHall };
             case "bed_02":     return new Spec { displayName = "雕花床", scale = new Vector3(1.0f, 0.55f, 2.0f), gridSize = new Vector2(1, 2), price = 90, category = FurnitureCategory.Bed, tags = new[] { FurnitureTag.Lodging }, roomFeeBonus = 8, requiredRank = 2, allowedZoneMask = FurnitureData.ZoneMaskSecondFloor };
             case "weapon_rack_02": return new Spec { displayName = "刀枪架", scale = new Vector3(2.0f, 1.5f, 0.3f), gridSize = new Vector2(2, 1), price = 70, category = FurnitureCategory.WeaponRack, tags = new[] { FurnitureTag.Weapon }, requiredRank = 4, allowedZoneMask = FurnitureData.ZoneMaskSecondFloor }; // Phase 2：柜台降为 1 级掌柜工位后，把 4 级的「新货」位交给刀枪架
-            case "stove_02":   return new Spec { displayName = "大灶", scale = new Vector3(2.0f, 0.9f, 2.0f), gridSize = new Vector2(2, 2), price = 90, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen }, requiredRank = 3, allowedZoneMask = FurnitureData.ZoneMaskCourtyard };
+            case "stove_02":   return new Spec { displayName = "大灶", scale = new Vector3(2.0f, 0.9f, 2.0f), gridSize = new Vector2(2, 2), price = 90, category = FurnitureCategory.Stove, tags = new[] { FurnitureTag.Kitchen }, requiredRank = 3, allowedZoneMask = FurnitureData.ZoneMaskCourtyard, kitchenStation = KitchenStation.BigStove };
             case "cabinet_01": return new Spec { displayName = "橱柜", scale = new Vector3(1.0f, 1.4f, 2.0f), gridSize = new Vector2(1, 2), price = 60, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 2, requiredRank = 2, allowedZoneMask = FurnitureData.ZoneMaskCourtyard };
             case "shelf_01":   return new Spec { displayName = "货架", scale = new Vector3(1.0f, 1.6f, 1.0f), gridSize = new Vector2(1, 1), price = 40, category = FurnitureCategory.Cabinet, tags = new[] { FurnitureTag.Storage }, mealBonus = 1, requiredRank = 2, allowedZoneMask = FurnitureData.ZoneMaskCourtyard };
             case "rug_01":     return new Spec { displayName = "地毯", scale = new Vector3(2.0f, 0.05f, 2.0f), gridSize = new Vector2(2, 2), price = 35, category = FurnitureCategory.Decoration, allowedZoneMask = FurnitureData.ZoneMaskHall | FurnitureData.ZoneMaskSecondFloor };
             case "stool_01":   return new Spec { displayName = "板凳", scale = new Vector3(0.5f, 0.45f, 0.5f), gridSize = new Vector2(1, 1), price = 9, category = FurnitureCategory.TableAndChair, tags = new[] { FurnitureTag.Dining }, diningSeats = 1, requiredRank = 1, allowedZoneMask = FurnitureData.ZoneMaskHall };
+            // Phase 5：后厨设备与院子看家 —— 蒸笼/烤炉不挂 Kitchen 标签（不参与「有没有灶」和出菜提速），只靠 kitchenStation 解锁菜谱
+            case "steamer_01": return new Spec { displayName = "蒸笼", scale = new Vector3(0.8f, 0.9f, 0.8f), gridSize = new Vector2(1, 1), price = 70, category = FurnitureCategory.KitchenGear, requiredRank = 2, allowedZoneMask = FurnitureData.ZoneMaskCourtyard, kitchenStation = KitchenStation.Steamer };
+            case "grill_01":   return new Spec { displayName = "烤炉", scale = new Vector3(1.0f, 1.1f, 2.0f), gridSize = new Vector2(1, 2), price = 100, category = FurnitureCategory.KitchenGear, requiredRank = 3, allowedZoneMask = FurnitureData.ZoneMaskCourtyard, kitchenStation = KitchenStation.Grill };
+            case "doghouse_01": return new Spec { displayName = "狗窝", scale = new Vector3(1.0f, 0.9f, 1.0f), gridSize = new Vector2(1, 1), price = 45, category = FurnitureCategory.Decoration, requiredRank = 1, allowedZoneMask = FurnitureData.ZoneMaskCourtyard, nightGuardBonus = 15 };
             default: throw new System.ArgumentException($"未知家具 id: {id}");
         }
     }

@@ -2373,6 +2373,483 @@
           "color": "wood_dark"
         }
       ]
+    },
+    {
+      "id": "steamer_01",
+      "parts": [
+        {
+          "name": "base",
+          "pos": [
+            0,
+            0.2,
+            0
+          ],
+          "size": [
+            0.84,
+            0.4,
+            0.84
+          ],
+          "color": "stone"
+        },
+        {
+          "name": "fire_mouth",
+          "pos": [
+            0,
+            0.2,
+            0.425
+          ],
+          "size": [
+            0.3,
+            0.22,
+            0.03
+          ],
+          "color": "ember"
+        },
+        {
+          "name": "base_rim",
+          "pos": [
+            0,
+            0.42,
+            0
+          ],
+          "size": [
+            0.88,
+            0.04,
+            0.88
+          ],
+          "color": "metal"
+        },
+        {
+          "name": "tier_low",
+          "pos": [
+            0,
+            0.53,
+            0
+          ],
+          "size": [
+            0.66,
+            0.18,
+            0.66
+          ],
+          "color": "wood_light"
+        },
+        {
+          "name": "tier_mid",
+          "pos": [
+            0,
+            0.71,
+            0
+          ],
+          "size": [
+            0.62,
+            0.18,
+            0.62
+          ],
+          "color": "wood_light"
+        },
+        {
+          "name": "tier_high",
+          "pos": [
+            0,
+            0.89,
+            0
+          ],
+          "size": [
+            0.58,
+            0.18,
+            0.58
+          ],
+          "color": "wood_light"
+        },
+        {
+          "name": "lid",
+          "pos": [
+            0,
+            1.03,
+            0
+          ],
+          "size": [
+            0.66,
+            0.1,
+            0.66
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "knob",
+          "pos": [
+            0,
+            1.11,
+            0
+          ],
+          "size": [
+            0.14,
+            0.06,
+            0.14
+          ],
+          "color": "wood_dark"
+        },
+        {
+          "name": "steam_a",
+          "pos": [
+            -0.32,
+            1.12,
+            0.22
+          ],
+          "size": [
+            0.08,
+            0.1,
+            0.08
+          ],
+          "color": "paper_warm"
+        },
+        {
+          "name": "steam_b",
+          "pos": [
+            0.3,
+            1.16,
+            -0.24
+          ],
+          "size": [
+            0.1,
+            0.14,
+            0.1
+          ],
+          "color": "paper_warm"
+        }
+      ]
+    },
+    {
+      "id": "grill_01",
+      "parts": [
+        {
+          "name": "body",
+          "pos": [
+            0,
+            0.35,
+            0
+          ],
+          "size": [
+            0.9,
+            0.62,
+            1.9
+          ],
+          "color": "stone"
+        },
+        {
+          "name": "rim",
+          "pos": [
+            0,
+            0.69,
+            0
+          ],
+          "size": [
+            0.94,
+            0.06,
+            1.94
+          ],
+          "color": "metal"
+        },
+        {
+          "name": "charcoal",
+          "pos": [
+            0,
+            0.75,
+            0
+          ],
+          "size": [
+            0.68,
+            0.06,
+            1.56
+          ],
+          "color": "ember"
+        },
+        {
+          "name": "grate_l",
+          "pos": [
+            -0.2,
+            0.8,
+            0
+          ],
+          "size": [
+            0.05,
+            0.05,
+            1.66
+          ],
+          "color": "metal"
+        },
+        {
+          "name": "grate_c",
+          "pos": [
+            0,
+            0.8,
+            0
+          ],
+          "size": [
+            0.05,
+            0.05,
+            1.66
+          ],
+          "color": "metal"
+        },
+        {
+          "name": "grate_r",
+          "pos": [
+            0.2,
+            0.8,
+            0
+          ],
+          "size": [
+            0.05,
+            0.05,
+            1.66
+          ],
+          "color": "metal"
+        },
+        {
+          "name": "skewer_a",
+          "pos": [
+            -0.1,
+            0.84,
+            0.3
+          ],
+          "size": [
+            0.04,
+            0.04,
+            0.6
+          ],
+          "color": "wood_light"
+        },
+        {
+          "name": "skewer_b",
+          "pos": [
+            0.1,
+            0.84,
+            -0.3
+          ],
+          "size": [
+            0.04,
+            0.04,
+            0.6
+          ],
+          "color": "wood_light"
+        },
+        {
+          "name": "fire_door",
+          "pos": [
+            0,
+            0.27,
+            0.96
+          ],
+          "size": [
+            0.4,
+            0.26,
+            0.04
+          ],
+          "color": "ember"
+        },
+        {
+          "name": "chimney",
+          "pos": [
+            -0.3,
+            0.95,
+            -0.78
+          ],
+          "size": [
+            0.2,
+            0.5,
+            0.2
+          ],
+          "color": "stone"
+        },
+        {
+          "name": "chimney_cap",
+          "pos": [
+            -0.3,
+            1.23,
+            -0.78
+          ],
+          "size": [
+            0.28,
+            0.06,
+            0.28
+          ],
+          "color": "metal"
+        }
+      ]
+    },
+    {
+      "id": "doghouse_01",
+      "parts": [
+        {
+          "name": "floor",
+          "pos": [
+            0,
+            0.05,
+            0
+          ],
+          "size": [
+            0.92,
+            0.1,
+            0.92
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "back",
+          "pos": [
+            0,
+            0.4,
+            -0.42
+          ],
+          "size": [
+            0.84,
+            0.6,
+            0.08
+          ],
+          "color": "wood_dark"
+        },
+        {
+          "name": "side_l",
+          "pos": [
+            -0.42,
+            0.4,
+            0
+          ],
+          "size": [
+            0.08,
+            0.6,
+            0.84
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "side_r",
+          "pos": [
+            0.42,
+            0.4,
+            0
+          ],
+          "size": [
+            0.08,
+            0.6,
+            0.84
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "front_l",
+          "pos": [
+            -0.3,
+            0.33,
+            0.42
+          ],
+          "size": [
+            0.24,
+            0.46,
+            0.08
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "front_r",
+          "pos": [
+            0.3,
+            0.33,
+            0.42
+          ],
+          "size": [
+            0.24,
+            0.46,
+            0.08
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "front_top",
+          "pos": [
+            0,
+            0.65,
+            0.42
+          ],
+          "size": [
+            0.84,
+            0.18,
+            0.08
+          ],
+          "color": "wood_mid"
+        },
+        {
+          "name": "plate",
+          "pos": [
+            0,
+            0.65,
+            0.47
+          ],
+          "size": [
+            0.34,
+            0.14,
+            0.03
+          ],
+          "color": "lacquer_red"
+        },
+        {
+          "name": "roof_low",
+          "pos": [
+            0,
+            0.77,
+            0
+          ],
+          "size": [
+            0.98,
+            0.08,
+            0.98
+          ],
+          "color": "wood_dark"
+        },
+        {
+          "name": "roof_mid",
+          "pos": [
+            0,
+            0.86,
+            0
+          ],
+          "size": [
+            0.72,
+            0.1,
+            0.72
+          ],
+          "color": "wood_dark"
+        },
+        {
+          "name": "ridge",
+          "pos": [
+            0,
+            0.95,
+            0
+          ],
+          "size": [
+            0.3,
+            0.08,
+            0.84
+          ],
+          "color": "lacquer_red"
+        },
+        {
+          "name": "straw",
+          "pos": [
+            -0.22,
+            0.12,
+            0.16
+          ],
+          "size": [
+            0.34,
+            0.06,
+            0.4
+          ],
+          "color": "paper_warm"
+        }
+      ]
     }
   ]
 }

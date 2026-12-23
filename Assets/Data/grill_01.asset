@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cb12a63bb0011dc499c0f41a1b0d054e, type: 3}
+  m_Name: grill_01
+  m_EditorClassIdentifier: 
+  furnitureId: grill_01
+  furnitureName: "\u70E4\u7089"
+  prefab: {fileID: 100000000000000002, guid: f48cb0d890ce744ae5e64fd10eed9a42, type: 3}
+  gridSize: {x: 1, y: 2}
+  price: 100
+  category: 9
+  icon: {fileID: 0}
+  providesTags: 
+  diningSeats: 0
+  roomFeeBonus: 0
+  mealBonus: 0
+  requiredRank: 3
+  allowedZoneMask: 4
+  kitchenStation: 4
+  nightGuardBonus: 0

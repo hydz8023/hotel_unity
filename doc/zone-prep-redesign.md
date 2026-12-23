@@ -220,6 +220,16 @@ Prep（准备） ──点「开门营业」──▶ Open（营业） ──客
 - 自检：`InnKitchenStationSelfTest`（无灶只能做 3 道、装大灶解锁、上架后拆灶自动摘菜、菜单压暗文案）。
 - 验收：新局只有土灶能开 3 道菜，买大灶后菜单解锁硬菜；后院空着不影响夜间现状数值。
 
+> **实现状态：已完成**（2026-12-23，全量自检 **35/35 PASS**）。
+> 1) 新纯规则 `Assets/script/InnKitchenStation.cs`：`KitchenStation { None, Stove 土灶, BigStove 大灶, Steamer 蒸笼, Grill 烤炉 }` + `KitchenStationRules`（`MaskOf` / `Has` / `Satisfied` / `Hint` / `Describe`；土灶档 = 任意明火：土灶/大灶/烤炉，大灶只认大灶，蒸笼/烤炉各自认）。`Recipe` 加 `requiredStation` / `alternateStation`（默认 `None`，动态菜/招牌/副本/时令不设门槛），构造函数末尾追加可选参数、旧调用不用改。
+> 2) 菜谱 **10→12 道**：土灶档 3 道（白粥/阳春面/清炒时蔬）；大灶档 3 道（红烧肉/醉鱼/花雕鸡）；**蒸菜 2 道（`steamed_pork` 粉蒸肉 18 两、`osmanthus_cake` 桂花糕 15 两，毛利 11，压独家菜 12+ 之下）只认蒸笼**，排在家常末尾、独家之前（独家仍占目录最后 4 位，`CheckExclusiveMenu` 的倒序取法不动）；独家 4 道只叠「有火（Stove 档）+ 敬重」，**炭火烤肉 required=BigStove / alternate=Grill**（烤炉可提前顶替，仍守邪派敬重锁）。
+> 3) 家具：`FurnitureData` 加 `kitchenStation` / `nightGuardBonus`；`FurnitureCategory` 末尾加 `KitchenGear`（归「厨房」页签）。新资产 **`steamer_01` 蒸笼**（1×1、70 两、2 级、后院）、**`grill_01` 烤炉**（1×2、100 两、3 级、后院）、**`doghouse_01` 狗窝**（1×1、45 两、1 级、后院、夜防 +15）；`stove_01`→Stove、`stove_02`→BigStove、`lantern_01`→夜防 +10；蒸笼/烤炉**不挂 Kitchen 标签**（不算「多一口灶」、不出菜提速）；三件新家具的形状进了 `FurnitureShapes.json`、prefab/资产/数据库由脚本生成并入库（总家具 21 件）。`InnFurnitureInfo.FunctionText` 写「后厨设备：蒸笼」「院子夜防：摸店 −15%」。
+> 4) **开局配置加后院土灶**（`InnStarterLayout`：`StarterPlacement.zone`，土灶落后院 (0,0)，`Items` 7 件 / `BuildLayout(hall, courtyard)`；`FurniturePlacer.PlaceStarterLayout` 按区取网格）—— 新局只有土灶 = 只能卖 3 道家常（验收口径）；仍是 starter 不可卖/不可拆。后院/二楼其余仍靠玩家置办。
+> 5) 菜单三路径同口径：`InnMenu.SetStationCheck`（导演注入 `recipe => KitchenStationRules.Satisfied(recipe, YardStationMask())`，只认 `zone == Courtyard` 的家具；为 null 时自检不受影响）；`Toggle` 设备不够拒并写「XX做不了（需 大灶，去后院落一口设备）」；`EnsureValid` 摘菜并补足下限（一口灶都没有时菜单清空、补回土灶恢复 3 道）；`PickFor` 跳过设备不够的菜；`MenuPanel` 整行压暗写「需 XX」，可做时在 tag 后带工位名。`FurniturePlacer` 的 `AddFurniture` / `RemoveFurniture` 也发 `OnFurniturePlaced`，`InnDirector.HandleFurnitureChanged` 立刻 `menu.EnsureValid()`（上架后拆灶/拆蒸笼自动摘菜）。
+> 6) 院子夜防：`InnNightActionRules.RaidChance(counterChance, yardGuardBonus)` 唯一判定口（对手摸店率 − 院子加成，加成封顶 `YardGuardMaxBonus = 0.25`，结果夹硬下限 5% / 硬上限 75%；对手本来不来仍 0）。与设计稿原文「守夜成功率 +10%/+15%」的落地差异：**守夜行动本身仍必成（第 19 周口径不改）**，灯笼/狗窝的加成改成压「对手夜里摸店的概率」（`BeginNight` 掷骰、`DescribeNightRival` 文案写「夜里 25% 摸店（院子夜防 −25%）」、`SettleCounterRaid` 结算都走 `RaidChanceFor`）。院子空着 = 加成 0：黑风栈 35%、拼命 70% 等现状数值一分不变。
+> 7) 未做 / 留作开放项：蒸笼/烤炉的「+1 菜位上限」（在售 3–5 道硬边界未动）；招牌研发的「蒸笼或烤炉至少一座」后厨门槛；经济重平衡（初始土灶让 Phase 2 风险 B 的家具总价再变，留给 Phase 6 重跑 `EconomyCheck` / `playtest_sim.py`）；人工实机跑「新局 3 道 → 买大灶 → 菜单解锁硬菜」。
+> 8) 自检：新增 `InnKitchenStationSelfTest`（150 条：工位标注、`KitchenStationRules`、菜单装/拆设备、`PickFor`/`EnsureValid`、开局土灶、真实资产/外观/页签、`RaidChance` 边界与反击结算）；旧断言同步（`InnKitchenSelfTest` 12 道 8 家常、`InnNightSelfTest` / `InnRecipeLabSelfTest` 12 道、`InnZoneSelfTest` 家具 21 件 + starter 7 件分区落位、`InnFurnitureSelfTest` 种类 ≤24 与 starter 分区），`DataIntegrityCheck` 全过。
+
 ### Phase 6 — 数值重平衡 + 文档
 - 重跑 `EconomyCheck`（风险 B：初始免费家具让总价 875 → 约 600 出头，目标 4 天买齐要重算）、`playtest_sim.py`、`Tools/客栈/经济速率体检`；调初始银两/设备价/扩建客流。
 - 更新 `AGENTS.md`（速查链路写 Prep/Open/打烊、三区、设备菜谱、存档 v12）、`README`、`doc/ui-system.md`、`doc/story-*` 中受影响的步骤。

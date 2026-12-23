@@ -25,3 +25,5 @@ MonoBehaviour:
   mealBonus: 0
   requiredRank: 1
   allowedZoneMask: 4
+  kitchenStation: 1
+  nightGuardBonus: 0

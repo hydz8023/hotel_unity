@@ -574,6 +574,7 @@ public class FurniturePlacer : MonoBehaviour
             
             // 保存数据（防抖）
             MarkLayoutDirty();
+            OnFurniturePlaced?.Invoke();   // Phase 5：加/拆设备后菜单要立刻摘掉做不了的菜
 
             // 第 22 周：只有真花钱的购买才响，委托奖励/读档落位不响
             if (paidSilver > 0)
@@ -612,9 +613,9 @@ public class FurniturePlacer : MonoBehaviour
     }
 
     /// <summary>
-    /// 在大堂摆出开局自带的家具（1 木桌 + 4 板凳 + 1 柜台，见 <see cref="InnStarterLayout"/>）。
+    /// 摆出开局自带的家具（大堂 1 木桌 + 4 板凳 + 1 柜台，后院 1 土灶，见 <see cref="InnStarterLayout"/>）。
     /// 免费、不进撤销栈、不响购买音；可移动旋转，不可卖/不可拆（见 <see cref="RemoveFurniture"/>）。
-    /// 返回实际落位数（家具数据库缺件、网格放不下时少于 6）。
+    /// 返回实际落位数（家具数据库缺件、网格放不下时少于 7）。
     /// </summary>
     public int PlaceStarterLayout(FurnitureDatabase explicitDatabase = null)
     {
@@ -625,18 +626,27 @@ public class FurniturePlacer : MonoBehaviour
             return 0;
         }
 
-        GridSystem hall = GridForZone(InnStarterLayout.Zone);
+        GridSystem hall = GridForZone((int)InnZoneId.Hall);
         if (hall == null)
         {
             Debug.LogWarning("[FurniturePlacer] 找不到大堂网格，无法摆放初始家具。");
             return 0;
         }
 
-        List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall);
+        GridSystem courtyard = GridForZone((int)InnZoneId.Courtyard);
+        List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall, courtyard);
         int placed = 0;
         for (int i = 0; i < layout.Count; i++)
         {
             PlacedFurniture entry = layout[i];
+            int zone = NormalizeZone(entry.zone);
+            GridSystem grid = GridForZone(zone);
+            if (grid == null)
+            {
+                Debug.LogWarning($"[FurniturePlacer] 初始家具 {entry.furnitureId} 所在分区没有网格，已跳过。");
+                continue;
+            }
+
             FurnitureData data = db.GetFurnitureById(entry.furnitureId);
             if (data == null || data.prefab == null)
             {
@@ -644,9 +654,9 @@ public class FurniturePlacer : MonoBehaviour
                 continue;
             }
 
-            Vector3 snapped = hall.SnapToGrid(entry.GetPosition());
+            Vector3 snapped = grid.SnapToGrid(entry.GetPosition());
             Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, entry.rotationY);
-            if (!hall.IsPositionAvailable(snapped, footprint))
+            if (!grid.IsPositionAvailable(snapped, footprint))
             {
                 Debug.LogWarning($"[FurniturePlacer] 初始家具 {entry.furnitureId} 在 {snapped} 放不下（越界或与其他家具重叠），已跳过。");
                 continue;
@@ -655,7 +665,7 @@ public class FurniturePlacer : MonoBehaviour
             GameObject instance = Instantiate(data.prefab, snapped, Quaternion.Euler(0f, entry.rotationY, 0f));
             FurnitureItem item = instance.AddComponent<FurnitureItem>();
             item.Initialize(data);
-            item.zone = InnStarterLayout.Zone;
+            item.zone = zone;
             AttachObstacle(instance, data);
 
             placedFurnitures.Add(instance);
@@ -744,6 +754,7 @@ public class FurniturePlacer : MonoBehaviour
 
             history.Push(before, CaptureLayout(), 0, "删除家具");
             MarkLayoutDirty();
+            OnFurniturePlaced?.Invoke();   // Phase 5：拆设备（灶/蒸笼/烤炉）后菜单要立刻摘菜
         }
     }
 

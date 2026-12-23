@@ -24,3 +24,5 @@ MonoBehaviour:
   roomFeeBonus: 0
   mealBonus: 0
   requiredRank: 3
+  kitchenStation: 0
+  nightGuardBonus: 10

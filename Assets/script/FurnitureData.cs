@@ -43,6 +43,13 @@ public class FurnitureData : ScriptableObject
     [Tooltip("允许摆放的分区位掩码：1 大堂 / 2 二楼 / 4 后院。0 = 不限（兼容老资产）")]
     public int allowedZoneMask;
 
+    [Header("后厨设备（Phase 5）")]
+    [Tooltip("这台设备算哪种后厨工位：0 无 / 1 土灶 / 2 大灶 / 3 蒸笼 / 4 烤炉。只认后院里的设备")]
+    public KitchenStation kitchenStation;
+
+    [Tooltip("夜里看家加成（百分点）：只认后院里的家具。多件累加，封顶见 InnNightActionRules.YardGuardMaxBonus")]
+    public int nightGuardBonus;
+
     /// <summary>这件家具能否摆在指定分区（InnZoneId 整数值）。掩码为 0 或覆盖全部三区时任何区都能摆。</summary>
     public bool AllowsZone(int zoneIndex)
     {
@@ -119,5 +126,6 @@ public enum FurnitureCategory
     Bed,            // 床
     WeaponRack,     // 兵器架
     Stove,          // 灶台
-    Cabinet         // 柜架（橱柜/货架，备料用；追加于末尾以保住已有资产的序列化值）
+    Cabinet,        // 柜架（橱柜/货架，备料用；追加于末尾以保住已有资产的序列化值）
+    KitchenGear     // 厨具（Phase 5：蒸笼/烤炉等非灶台设备；追加于末尾以保住已有资产的序列化值）
 }

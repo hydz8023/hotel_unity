@@ -282,7 +282,7 @@ public static class InnZoneSelfTest
         Check("分区数量 = 3", InnZones.Count == 3);
 
         Dictionary<string, FurnitureData> assets = LoadFurnitureAssets();
-        Check("家具库有 18 件（17 + 板凳）", assets.Count == 18);
+        Check("家具库有 21 件（17 + 板凳 + 蒸笼/烤炉/狗窝）", assets.Count == 21);
 
         // 每个资产的掩码只能落在三区内（或不限 = 0）
         bool maskValid = true;
@@ -401,15 +401,17 @@ public static class InnZoneSelfTest
     // ── Phase 2：开局配置（1 桌 4 凳 1 柜台，5 餐位） ──
     private static void CheckStarterLayout()
     {
-        Check("初始配置共 6 件", InnStarterLayout.Items.Length == 6);
+        Check("初始配置共 7 件（大堂 6 + 后院土灶 1）", InnStarterLayout.Items.Length == 7);
         Check("初始配置：木桌 ×1", InnStarterLayout.CountOf(InnStarterLayout.TableId) == 1);
         Check("初始配置：板凳 ×4", InnStarterLayout.CountOf(InnStarterLayout.StoolId) == 4);
         Check("初始配置：柜台 ×1", InnStarterLayout.CountOf(InnStarterLayout.CounterId) == 1);
-        Check("初始家具都在大堂", InnStarterLayout.Zone == (int)InnZoneId.Hall);
+        Check("初始配置：土灶 ×1（Phase 5）", InnStarterLayout.CountOf(InnStarterLayout.StoveId) == 1);
+        Check("默认分区常量仍是 Hall", InnStarterLayout.Zone == (int)InnZoneId.Hall);
 
         Check("木桌是 starter", InnStarterLayout.IsStarterFurniture("table_01"));
         Check("板凳是 starter", InnStarterLayout.IsStarterFurniture("stool_01"));
         Check("柜台是 starter", InnStarterLayout.IsStarterFurniture("counter_01"));
+        Check("土灶是 starter", InnStarterLayout.IsStarterFurniture("stove_01"));
         Check("床不是 starter", !InnStarterLayout.IsStarterFurniture("bed_01"));
         Check("空 id 不是 starter", !InnStarterLayout.IsStarterFurniture(null));
 
@@ -426,40 +428,67 @@ public static class InnZoneSelfTest
         Check("柜台价格降到 100 两以内", counter != null && counter.price > 0 && counter.price < 100);
 
         // 餐位口径：木桌 1 + 4 张板凳 = 5 餐位（对齐 EconomyCheck 的 startSeats = 5）
+        // Phase 5：土灶在后院，不占餐位；每件 starter 必须能摆在自己分区
         int seats = 0;
-        bool allAllowedInHall = true;
+        bool allAllowedInOwnZone = true;
+        int hallCount = 0;
+        int courtyardCount = 0;
         for (int i = 0; i < InnStarterLayout.Items.Length; i++)
         {
-            FurnitureData data = Get(assets, InnStarterLayout.Items[i].furnitureId);
+            StarterPlacement placement = InnStarterLayout.Items[i];
+            FurnitureData data = Get(assets, placement.furnitureId);
             if (data == null)
             {
-                allAllowedInHall = false;
+                allAllowedInOwnZone = false;
                 continue;
             }
 
-            seats += data.diningSeats;
-            if (!data.AllowsZone(InnStarterLayout.Zone))
+            if (placement.zone == (int)InnZoneId.Hall)
             {
-                allAllowedInHall = false;
+                seats += data.diningSeats;
+                hallCount++;
+            }
+            else if (placement.zone == (int)InnZoneId.Courtyard)
+            {
+                courtyardCount++;
+            }
+
+            if (!data.AllowsZone(placement.zone))
+            {
+                allAllowedInOwnZone = false;
             }
         }
         Check("开局餐位 = 木桌 1 + 板凳 4 = 5", seats == 5);
-        Check("初始家具都能摆在大堂", allAllowedInHall);
+        Check("初始配置：大堂 6 件 + 后院 1 件", hallCount == 6 && courtyardCount == 1);
+        Check("初始家具都能摆在自己分区", allAllowedInOwnZone);
 
-        // 落位：5×5 大堂里互不重叠、不出界、都带 zone=0
-        GameObject go = new GameObject("StarterLayoutTest_Grid");
+        FurnitureData stove = Get(assets, InnStarterLayout.StoveId);
+        Check("土灶是土灶工位（Phase 5）", stove != null && stove.kitchenStation == KitchenStation.Stove);
+        Check("土灶带 Kitchen 标签", stove != null && stove.providesTags.Contains(FurnitureTag.Kitchen));
+        Check("土灶只许摆后院", stove != null && stove.allowedZoneMask == FurnitureData.ZoneMaskCourtyard);
+
+        // 落位：5×5 大堂 + 5×5 后院各自互不重叠、不出界、带对分区
+        GameObject hallGo = new GameObject("StarterLayoutTest_HallGrid");
+        GameObject yardGo = new GameObject("StarterLayoutTest_YardGrid");
         try
         {
-            GridSystem hall = go.AddComponent<GridSystem>();
+            GridSystem hall = hallGo.AddComponent<GridSystem>();
             hall.cellSize = 1f;
             hall.gridOrigin = Vector2.zero;
             hall.gridSize = new Vector2Int(5, 5);
             hall.entryCell = Vector2Int.zero;
 
-            List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall);
-            Check("BuildLayout 产出 6 件", layout.Count == 6);
+            GridSystem yard = yardGo.AddComponent<GridSystem>();
+            yard.cellSize = 1f;
+            yard.gridOrigin = new Vector2(0f, 8f);
+            yard.gridSize = new Vector2Int(5, 5);
+            yard.entryCell = Vector2Int.zero;
 
-            List<GridOccupancy> occupancies = new List<GridOccupancy>();
+            List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall, yard);
+            Check("BuildLayout 产出 7 件", layout.Count == 7);
+
+            List<GridOccupancy> hallOcc = new List<GridOccupancy>();
+            List<GridOccupancy> yardOcc = new List<GridOccupancy>();
             bool inBounds = true;
             bool zoneOk = true;
             for (int i = 0; i < layout.Count; i++)
@@ -472,30 +501,40 @@ public static class InnZoneSelfTest
                     continue;
                 }
 
+                bool isYard = p.zone == (int)InnZoneId.Courtyard;
+                if (p.zone != (int)InnZoneId.Hall && !isYard)
+                {
+                    zoneOk = false;
+                }
+
+                GridSystem grid = isYard ? yard : hall;
                 Vector2Int footprint = GridSystem.GetFootprint(data.GridSizeInt, p.rotationY);
                 Vector3 pos = p.GetPosition();
-                Check($"{p.furnitureId} #{i} 落在大堂地面", Mathf.Approximately(pos.y, 0f));
-                if (p.zone != (int)InnZoneId.Hall) zoneOk = false;
+                Check($"{p.furnitureId} #{i} 落在自己分区地面", Mathf.Approximately(pos.y, grid.BaseY));
 
-                Vector2Int[] cells = hall.GetOccupiedCells(pos, footprint);
+                Vector2Int[] cells = grid.GetOccupiedCells(pos, footprint);
                 for (int c = 0; c < cells.Length; c++)
                 {
-                    if (cells[c].x < 0 || cells[c].x >= hall.gridSize.x
-                        || cells[c].y < 0 || cells[c].y >= hall.gridSize.y)
+                    if (cells[c].x < 0 || cells[c].x >= grid.gridSize.x
+                        || cells[c].y < 0 || cells[c].y >= grid.gridSize.y)
                     {
                         inBounds = false;
                     }
                 }
-                occupancies.Add(new GridOccupancy(pos, footprint));
+
+                (isYard ? yardOcc : hallOcc).Add(new GridOccupancy(pos, footprint));
             }
 
-            Check("初始家具全部带 zone = 大堂", zoneOk);
-            Check("初始家具全部落在 5×5 内", inBounds);
-            Check("初始家具互不重叠（占用表冲突 = 0）", hall.RebuildOccupancy(occupancies) == 0);
+            Check("初始家具带对分区（大堂/后院）", zoneOk);
+            Check("初始家具全部落在各自 5×5 内", inBounds);
+            Check("大堂初始家具互不重叠（占用表冲突 = 0）", hall.RebuildOccupancy(hallOcc) == 0);
+            Check("后院初始家具互不重叠（占用表冲突 = 0）", yard.RebuildOccupancy(yardOcc) == 0);
+            Check("只传大堂网格时跳过后院件（返回 6 件）", InnStarterLayout.BuildLayout(hall, null).Count == 6);
         }
         finally
         {
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(hallGo);
+            Object.DestroyImmediate(yardGo);
         }
     }
 
