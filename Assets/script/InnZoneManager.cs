@@ -22,6 +22,10 @@ public class InnZoneManager : MonoBehaviour
     /// <summary>后院根节点相对大堂中心的偏移。环境预制体里 Courtyard 子根同此值。</summary>
     public static readonly Vector3 DefaultCourtyardOrigin = new Vector3(0f, 0f, 8f);
 
+    /// <summary>大堂初建尺寸（Phase 6 起 7×7；场景里 GridSystem.gridSize 应与之一致，环境预制体按它烘焙）。</summary>
+    public static readonly Vector2Int DefaultHallGridSize = new Vector2Int(7, 7);
+
+    /// <summary>二楼 / 后院初建尺寸（5×5）。大堂尺寸看 <see cref="DefaultHallGridSize"/> / 场景主网格。</summary>
     public static readonly Vector2Int DefaultZoneGridSize = new Vector2Int(5, 5);
 
     public static InnZoneManager Instance { get; private set; }
@@ -29,7 +33,7 @@ public class InnZoneManager : MonoBehaviour
     [Header("场景引用（留空自动找场景里的主网格）")]
     [SerializeField] private GridSystem hallGrid;
 
-    [Header("分区位置与尺寸（运行时按此建立二/三区网格）")]
+    [Header("分区位置与尺寸（运行时按此建立二/三区网格；大堂用场景原有 GridSystem）")]
     [SerializeField] private Vector3 secondFloorOrigin = new Vector3(0f, 3.2f, 0f);
     [SerializeField] private Vector3 courtyardOrigin = new Vector3(0f, 0f, 8f);
     [SerializeField] private Vector2Int secondFloorSize = new Vector2Int(5, 5);

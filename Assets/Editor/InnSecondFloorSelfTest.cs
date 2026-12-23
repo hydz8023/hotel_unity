@@ -169,14 +169,19 @@ public static class InnSecondFloorSelfTest
 
     private static void CheckStairs()
     {
-        Check("楼梯格 x = 4", InnStairs.CellX, 4);
-        Check("楼梯格 z = 0", InnStairs.CellZ, 0);
-        Check("楼梯格坐标", InnStairs.Cell, new Vector2Int(4, 0));
-        Check("楼梯格在初建 5×5 内", InnStairs.InBounds(5, 5), true);
-        Check("网格宽 4 时楼梯越界", InnStairs.InBounds(4, 5), false);
-        Check("网格高 0 时楼梯越界", InnStairs.InBounds(5, 0), false);
-        Check("楼梯格取初建 5×5 最右前一格",
-            InnStairs.CellX, InnZoneManager.DefaultZoneGridSize.x - 1);
+        // Phase 6：大堂 7×7 与二楼 5×5 的格索引不同（世界 XZ 对齐在 (2,-2)）
+        Check("二楼楼梯格 x = 4", InnStairs.CellX, 4);
+        Check("二楼楼梯格 z = 0", InnStairs.CellZ, 0);
+        Check("二楼楼梯格坐标", InnStairs.Cell, new Vector2Int(4, 0));
+        Check("二楼楼梯格 = CellFor(SecondFloor)", InnStairs.CellFor(InnZoneId.SecondFloor), new Vector2Int(4, 0));
+        Check("大堂楼梯格 = (5,1)（7×7 同世界位置）", InnStairs.CellFor(InnZoneId.Hall), new Vector2Int(5, 1));
+        Check("二楼楼梯格在初建 5×5 内", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 5), true);
+        Check("网格宽 4 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 4, 5), false);
+        Check("网格高 0 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 0), false);
+        Check("二楼楼梯格取初建 5×5 最右前一格",
+            InnStairs.SecondFloorCellX, InnZoneManager.DefaultZoneGridSize.x - 1);
+        Check("大堂楼梯格在初建 7×7 内", InnStairs.InBounds(InnZoneId.Hall, 7, 7), true);
+        Check("大堂楼梯格不在 5×5 内", InnStairs.InBounds(InnZoneId.Hall, 5, 5), false);
     }
 
     // ── 4. 二楼 NavMesh 烘焙资产 ───────────────────────
@@ -206,18 +211,20 @@ public static class InnSecondFloorSelfTest
                 Check("二楼 NavMesh 顶面高度 = 二楼地面", Mathf.Abs(hit.position.y - floorY) < 0.05f, true);
             }
 
-            // 楼梯格（二楼到达点）也必须在面上
+            // 楼梯格（二楼到达点）也必须在面上。Phase 6：二楼网格 5×5 居中 (0,0)，楼梯格按二楼的格索引算
             GridSystem hall = Object.FindObjectOfType<GridSystem>();
             if (hall != null)
             {
                 float cell = hall.cellSize;
+                Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+                Vector2Int stairCell = InnStairs.CellFor(InnZoneId.SecondFloor);
                 Vector2 corner = new Vector2(
-                    hall.gridOrigin.x - hall.gridSize.x * cell * 0.5f,
-                    hall.gridOrigin.y - hall.gridSize.y * cell * 0.5f);
+                    -zoneSize.x * cell * 0.5f,
+                    -zoneSize.y * cell * 0.5f);
                 Vector3 stair = new Vector3(
-                    corner.x + (InnStairs.CellX + 0.5f) * cell,
+                    corner.x + (stairCell.x + 0.5f) * cell,
                     floorY,
-                    corner.y + (InnStairs.CellZ + 0.5f) * cell);
+                    corner.y + (stairCell.y + 0.5f) * cell);
                 Check("二楼楼梯到达点在二楼 NavMesh 上",
                     NavMesh.SamplePosition(stair, out _, 0.5f, NavMesh.AllAreas));
             }

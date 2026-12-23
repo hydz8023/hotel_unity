@@ -16,7 +16,7 @@
 **四条硬约束决定了这个选择**（不是偏好）：
 
 1. **没装 `com.unity.ai.navigation`** —— `manifest.json` 里只有内置 `com.unity.modules.ai`，`NavMeshSurface` 组件根本不存在。运行时烘焙得用底层 `NavMeshBuilder.BuildNavMeshData` 自己管 `NavMeshBuildSettings`、bounds 外扩、`NavMeshDataInstance` 生命周期。
-2. **地面永不变形** —— 5×5 起、`expandMaxTimes=4`、`expandStep=1`，上限 9×9，全是固定格。`GridSystem.Expand` 只平移 `gridOrigin` 并改 `gridSize`，**不产生新形状**。
+2. **地面永不变形** —— 大堂 7×7 / 二楼·后院 5×5 起、按区 `expandMaxTimes=2`、`expandStep=1`，上限 9×9，全是固定格。`GridSystem.Expand` 只平移 `gridOrigin` 并改 `gridSize`，**不产生新形状**。
 3. **家具在动** —— 玩家一天能拖十几次。为一块不变的地面付每次拖动的重烘代价，收益为零。
 4. **客人只有 6–7 位/天** —— NavMesh 查询压力极低，不需要为"路径实时变化"买单。
 

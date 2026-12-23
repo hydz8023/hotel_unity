@@ -411,13 +411,14 @@ public class InnDirector : MonoBehaviour
     public bool TryGetStairWorldPosition(InnZoneId id, out Vector3 position)
     {
         GridSystem grid = ResolveZoneGrid(id);
-        if (grid == null || !InnStairs.InBounds(grid.gridSize.x, grid.gridSize.y))
+        if (grid == null || !InnStairs.InBounds(id, grid.gridSize.x, grid.gridSize.y))
         {
             position = default;
             return false;
         }
 
-        position = grid.CellToWorld(InnStairs.Cell);
+        // Phase 6：大堂 7×7 与二楼 5×5 的格索引不同（世界 XZ 对齐），按区取楼梯格
+        position = grid.CellToWorld(InnStairs.CellFor(id));
         return true;
     }
 
@@ -4568,6 +4569,26 @@ public class InnDirector : MonoBehaviour
         set => Time.timeScale = Mathf.Clamp(value, 0.5f, 8f);
     }
 
+    /// <summary>把某个分区的网格缩回 <see cref="InnConfig"/> 的基准尺寸并清占用（Phase 6 按区扩建后 F8 用）。</summary>
+    private void ResetZoneGrid(InnZoneId zone)
+    {
+        GridSystem grid = ResolveZoneGrid(zone);
+        if (grid == null)
+        {
+            return;
+        }
+
+        if (config != null)
+        {
+            Vector2Int baseSize = zone == InnZoneId.SecondFloor
+                ? config.secondFloorGridSize
+                : (zone == InnZoneId.Courtyard ? config.courtyardGridSize : config.gridSize);
+            grid.Expand(baseSize.x - grid.gridSize.x, baseSize.y - grid.gridSize.y);
+        }
+
+        grid.ClearOccupancy();
+    }
+
     /// <summary>
     /// 重开一局：清客人、清家具（含存档）、网格回基准尺寸、钱包回起始银两、天数回第 1 天。
     /// 用于 playtest 不退出运行就换一套摆法重来。
@@ -4599,11 +4620,19 @@ public class InnDirector : MonoBehaviour
             furniturePlacer.ClearAll();
         }
 
-        if (gridSystem != null)
+        // Phase 6：扩建按区算 —— 三区各自缩回基准尺寸（大堂 7×7 / 二楼 5×5 / 后院 5×5）
+        // Expand 支持负增量：从扩建后的尺寸缩回基准，左下角世界坐标同样保持不变
+        if (InnZoneManager.Instance != null)
+        {
+            for (int z = 0; z < InnZones.Count; z++)
+            {
+                ResetZoneGrid((InnZoneId)z);
+            }
+        }
+        else if (gridSystem != null)
         {
             if (config != null)
             {
-                // Expand 支持负增量：从扩建后的尺寸缩回基准，左下角世界坐标同样保持不变
                 gridSystem.Expand(
                     config.gridSize.x - gridSystem.gridSize.x,
                     config.gridSize.y - gridSystem.gridSize.y);

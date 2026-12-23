@@ -37,6 +37,7 @@ Assets/script/UI/
 ├── Core/          UILayer, GameInputMode, UIPanelBase, UIPanelHandle
 ├── Data/          UIPanelConfig, UIPanelRegistry, InputModeVariable
 ├── Panels/        HUDPanel / DailyReportPanel / ShopPanel / BuildPanel / MainScreenPanel / RumorBookPanel / QuestPanel
+│                  （另有代码搭的 MenuPanel / RoomPanel / LedgerPanel / FactionEventPanel / NightPanel / CodexPanel，见下）
 │                  （每个均为 XxxPanelBase + XxxPanel）
 ├── UIManager.cs
 ├── GameInputGate.cs
@@ -113,8 +114,9 @@ sequenceDiagram
 - `Close(panelId)`：调用 `OnClose()`；`cacheOnClose == true` → `SetActive(false)` + `IsVisible=false`（保留实例）；否则 `Destroy` 并从 `activePanels` 移除。
 - `HUDPanel` 在 `OnShow` 订阅 `PlayerWallet.OnSilverChanged`、`OnClose` 退订，扣款/收入后银两数字实时刷新，不依赖重新 `Refresh`。
 - `HUDPanel` 另在 `Update` 里每 0.05s 调 `InnDirector.GetHudState()` 铺「第 N 日 / 满意度 / 当前客人需求 / 耐心条 / 事件提示」；没有 `InnDirector` 时退化为旧的参数刷新（`Refresh<HUDPanel>(silver, satisfaction)` 仍兼容）。UI 只读状态，不回写玩法。
-- `HUDPanel` 同一节拍刷新「客栈 W×H」文本与「扩建 N 两」按钮（满级置灰），数据来自 `InnExpansion.Instance`。点击按钮只调 `InnExpansion.TryExpand()`，**面板本身不碰网格占用、不改存档**。
+- `HUDPanel` 同一节拍刷新当前区的网格文本「等级｜区名 W×H」（该区满级时后缀「｜该区已满」）与「扩建{区名} N 两」按钮（该区满级置灰写「{区名}已满」），数据来自 `InnExpansion.Instance`（Phase 6 收尾起按当前区、价格按三区累计次数）。点击按钮只调 `InnExpansion.TryExpand()`（按当前区扩），**面板本身不碰网格占用、不改存档**。
 - **建造面板（`BuildPanel`，Popup）**：HUD 第二行的「建造」按钮（`btn_build` → `HUDPanel.buildButton`）→ `UIManager.ShowPanel<BuildPanel>()`。面板是预制体实现、两级选择：第 1 级 `tra_typeStep` 列建筑类型（`InnBuildRules.CollectCategories` 按 `FurnitureCategory` 枚举顺序、只列库里有货的分类，`tra_typeGrid` 三列）；点类型切到第 2 级 `tra_itemStep` 列出该类型的具体建筑（`InnBuildRules.CollectItems`），`btn_back` 返回类型页。两级的行都是克隆预制体里的模板节点（`btn_type` / `btn_item`，inactive），代码只填文案、绑点击、切步骤。未解锁行压暗并写 `InnFurnitureInfo.LockText`。点选建筑时只走 `InnBuildRules.Check`（等级 → 预制体 → 银两，与商店同一口径），通过后 `RequestClose()` + `PlacementPreview.StartPlacement`，落位成功才扣银两；面板不碰网格占用也不写存档。`database` / `placementPreview` 留空时回退 `UIManager.furnitureDatabase` / 场景查找。
+- **Phase 2–6 增补（三区 / 日阶段 / 设备菜谱）**：`HUDPanel` 顶部加代码搭的 `InnZoneTabBar`（三区页签 大堂 / 二楼 / 后院，无预制体，`HUDPanel.Awake` 里 `Attach`，点击走 `InnZoneManager.Switch`，与键盘 `1/2/3` 同一入口）；底部加模块化的 `InnBusinessBar`（大按钮「开门营业」↔「打烊」，营业中主动打烊先弹确认蒙层、`Esc` = 再等等；调 `InnDirector.ToggleBusiness()` / `RequestCloseEarly()`）；准备态 HUD 行显示 `InnDayForecast` 的今日预估（本镇客流 / 今日变数 / 工钱 / 备料 / 风闻）。`ShopPanel` 与 `BuildPanel` 按当前区过滤（`InnBuildRules.CollectCategories/Items(…, zone)`，底部 `ZoneFilterHint` 提示切区），`PlacementPreview` 校验分区。`MenuPanel` 设备不够的行整行压暗写「需 大灶/蒸笼」（Phase 5）。**没有预制体、整屏代码搭的面板**扩到 5 个：`MenuPanel`（`J`）、`RoomPanel`（`T`）、`LedgerPanel`（`Y`）、`FactionEventPanel`（事件弹窗）、`NightPanel`（夜间行动，`F10` 调试），外加只读的 `CodexPanel`（`I`）—— `UIManager.InstantiatePanel` 的 prefab 为空分支只认这几个 panelId，其余缺 prefab 仍报错。日结面板底部带对街形势与委托进度；`DailyReportPanel` 的数值口径不变。
 - **提示条优先级**：`UIToast`（静态事件，`Show` / `ShowWarning`）> `InnDirector` 的导演提示。两者共用一个 `ToastText`，外部提示到期后自动回落到导演提示，全部无内容时淡出。购买失败/扩建失败/读档失败都走 `UIToast.ShowWarning`（橙红），成功走 `Show`。
 - 面板实例化后由 `UIFontFallback.Apply` 统一补中文：Unity 内置 Arial（LiberationSans）无中文字形，缺字形时优先加载内置 `Resources/Fonts/NotoSansCJKsc-Regular`（Noto Sans CJK SC，OFL 1.1，随包分发、真机可用），内置字体不可用才退到系统 CJK 字体（仅编辑器/PC）。面板预制体本身仍保留 Arial，因此 Scene 视图里中文可能显示为方块，属预期行为，运行即正常。
 - **日结面板的流失明细**：`DailyReportPanel` 除了收支/盈亏/满意度，还显示「今日到店 N · 入住 M · 流失 K」+ 按原因的逐行明细（来自 `InnDayReport.lostBreakdown`，`;` 分隔、面板内换成换行）。参数约定 `ShowPanel<DailyReportPanel>(day, income, expense, satisfaction, lostBreakdown, guests, served, lost)`；只传前四个（旧调试调用）时该行隐藏，不会误显示「无人到店」。
@@ -212,7 +214,7 @@ UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction);
 | panelId | Layer | pauseGameplay | cacheOnClose | blockInputBelow | 说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `MainScreen` | Popup | true | false | true | 启动主界面；点「开始经营」关闭并打开 HUD（Esc 不可关闭） |
-| `HUD` | HUD | false | true | false | 常驻信息（第 N 日、银两、满意度、当前客人需求、耐心条、客栈尺寸 + 床位占用 + 扩建按钮、事件提示），与摆放并存 |
+| `HUD` | HUD | false | true | false | 常驻信息（第 N 日、日阶段与预估、三区页签、银两、满意度、当前客人需求、耐心条、客栈尺寸 + 床位占用 + 扩建按钮、底部开门/打烊大按钮、事件提示），与摆放并存 |
 | `DailyReport` | Popup | true | true | true | 日结弹窗，挡输入；含当日收支、盈亏、满意度与**流失归因** |
 | `Shop` | Popup | true | true | true | 家具商店，挡输入；购买后关闭再进入放置预览 |
 | `RumorBook` | Popup | true | true | true | 风闻簿，挡输入；门口小乞丐点击打开，单条翻阅、打开即算读过 |

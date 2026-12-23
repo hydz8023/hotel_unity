@@ -26,8 +26,9 @@ public struct StarterPlacement
 /// <summary>
 /// 开局自带家具（Phase 2，设计稿 doc/zone-prep-redesign.md §2.3）：
 /// 大堂 1 张木桌 + 4 张板凳 + 1 个柜台，共 7 格、5 个餐位（木桌 1 + 板凳 4 × 1）。
-/// 位置用**格坐标**描述（左下角为 0,0），世界坐标由 <see cref="BuildLayout"/> 按当前网格换算，
-/// 这样大堂以后从 5×5 扩成 7×7 时只需要调这里的格子，不用碰世界坐标。
+/// 位置用**格坐标**描述（左下角为 0,0），世界坐标由 <see cref="BuildLayout"/> 按当前网格换算；
+/// Phase 6 大堂基准改成 7×7 后，格子整体搬到 7×7 的中间与后右角（桌 (3,3)、柜台 (5,6)-(6,6)），
+/// 不用碰世界坐标，也不用改 <see cref="BuildLayout"/>。
 ///
 /// Phase 5 追加：**后院自带一口土灶**（stove_01，格 (0,0)）—— 没有它连白粥都煮不了，
 /// 新局「只有土灶能开 3 道菜」的验收就是靠它；大灶/蒸笼/烤炉仍靠玩家置办。二楼开局为空。
@@ -47,18 +48,18 @@ public static class InnStarterLayout
     public const string StoveId = "stove_01";
 
     /// <summary>
-    /// 初始配置（格坐标 = 家具左下角所在格）。布局在 5×5 大堂里：
-    /// 桌在正中 (2,2)，四张板凳围在上下左右；柜台 2×1 贴着后墙右侧 (3,4)-(4,4)。
+    /// 初始配置（格坐标 = 家具左下角所在格）。布局在 7×7 大堂里：
+    /// 桌在正中 (3,3)，四张板凳围在上下左右；柜台 2×1 贴着后墙最右角 (5,6)-(6,6)。
     /// 顺序无关紧要，但不能互相重叠（自检会验）。
     /// </summary>
     public static readonly StarterPlacement[] Items =
     {
-        new StarterPlacement(TableId, 2, 2),
-        new StarterPlacement(StoolId, 1, 2),
-        new StarterPlacement(StoolId, 3, 2),
-        new StarterPlacement(StoolId, 2, 1),
+        new StarterPlacement(TableId, 3, 3),
         new StarterPlacement(StoolId, 2, 3),
-        new StarterPlacement(CounterId, 3, 4),
+        new StarterPlacement(StoolId, 4, 3),
+        new StarterPlacement(StoolId, 3, 2),
+        new StarterPlacement(StoolId, 3, 4),
+        new StarterPlacement(CounterId, 5, 6),
         // Phase 5：后院自带一口土灶（1×2，占 (0,0)-(0,1)）；不摆它新局一道菜都做不了
         new StarterPlacement(StoveId, 0, 0, 0f, (int)InnZoneId.Courtyard),
     };

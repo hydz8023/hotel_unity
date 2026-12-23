@@ -10,7 +10,7 @@
   不会跟着 5×5 → 9×9 自己外扩，这一步必须留。
 
 用法：
-    python Tools/bake_inn_shell_environment.py                 # 5×5，写回默认环境预制体
+    python Tools/bake_inn_shell_environment.py                 # 大堂 7×7（二楼/后院各 5×5），写回默认环境预制体
     python Tools/bake_inn_shell_environment.py --grid 9 9      # 按 9×9 烘焙
     python Tools/bake_inn_shell_environment.py --check         # 只核对预制体，不写
     python Tools/bake_inn_shell_environment.py --preview       # 顺带重画 Tools/inn_shell_preview.svg
@@ -833,7 +833,7 @@ def verify(scene, data, grid):
 
 def main():
     parser = argparse.ArgumentParser(description="把客栈建筑烘焙进环境预制体")
-    parser.add_argument("--grid", nargs=2, type=int, default=[5, 5], metavar=("W", "H"))
+    parser.add_argument("--grid", nargs=2, type=int, default=[7, 7], metavar=("W", "H"))
     parser.add_argument("--check", action="store_true", help="只校验已有烘焙，不重新生成")
     parser.add_argument("--preview", action="store_true", help="顺带重画等距预览图")
     args = parser.parse_args()

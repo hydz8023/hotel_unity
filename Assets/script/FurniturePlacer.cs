@@ -979,11 +979,29 @@ public class FurniturePlacer : MonoBehaviour
         InnLayoutData layout = new InnLayoutData();
         layout.innId = "inn_01";
 
-        // 网格尺寸随布局存档，扩建后重开仍保留
+        // 网格尺寸随布局存档，扩建后重开仍保留（Phase 6：三区各自一份，大堂用 gridWidth/Height 老字段）
         if (gridSystem != null)
         {
             layout.gridWidth = gridSystem.gridSize.x;
             layout.gridHeight = gridSystem.gridSize.y;
+        }
+
+        InnZoneManager zones = InnZoneManager.Instance;
+        if (zones != null)
+        {
+            GridSystem second = zones.GetGrid((int)InnZoneId.SecondFloor);
+            if (second != null)
+            {
+                layout.secondFloorGridWidth = second.gridSize.x;
+                layout.secondFloorGridHeight = second.gridSize.y;
+            }
+
+            GridSystem courtyard = zones.GetGrid((int)InnZoneId.Courtyard);
+            if (courtyard != null)
+            {
+                layout.courtyardGridWidth = courtyard.gridSize.x;
+                layout.courtyardGridHeight = courtyard.gridSize.y;
+            }
         }
 
         foreach (GameObject furniture in placedFurnitures)
@@ -1047,27 +1065,10 @@ public class FurniturePlacer : MonoBehaviour
         // 先清占用：旧存档可能为空/损坏，提前返回时网格也必须是干净的
         RebuildGridOccupancy();
 
-        // 先按存档恢复网格尺寸（旧存档没有该字段，保持场景当前尺寸），再逐件放家具
-        if (gridSystem != null && layout.gridWidth > 0 && layout.gridHeight > 0)
-        {
-            if (IsPlausibleGridSize(layout.gridWidth, layout.gridHeight))
-            {
-                gridSystem.Expand(
-                    layout.gridWidth - gridSystem.gridSize.x,
-                    layout.gridHeight - gridSystem.gridSize.y);
-            }
-            else
-            {
-                // 尺寸只能是「基准 + n × 步长」，否则必然是改过基准尺寸/步长后的旧档。
-                // 不拦的话会恢复出一个越界的尺寸，且 ExpandCount 反推错误会让每日客流凭空变多。
-                Debug.LogWarning(
-                    $"[FurniturePlacer] 存档网格 {layout.gridWidth}×{layout.gridHeight} 超出配置允许范围" +
-                    $"（基准 {(config != null ? config.gridSize.x : 0)}×{(config != null ? config.gridSize.y : 0)}，" +
-                    $"每次 +{(config != null ? config.expandStep : 0)}，" +
-                    $"最多 {(config != null ? config.expandMaxTimes : 0)} 次），已忽略该字段。" +
-                    "多半是调整过基准尺寸或扩建步长后的旧档，跑 F8 重开一局即可。");
-            }
-        }
+        // 先按存档恢复三区各自的网格尺寸（旧档没有二/后院字段、或尺寸对不上新基准时保持场景当前尺寸），再逐件放家具
+        RestoreZoneGrid(InnZoneId.Hall, layout.gridWidth, layout.gridHeight);
+        RestoreZoneGrid(InnZoneId.SecondFloor, layout.secondFloorGridWidth, layout.secondFloorGridHeight);
+        RestoreZoneGrid(InnZoneId.Courtyard, layout.courtyardGridWidth, layout.courtyardGridHeight);
 
         foreach (PlacedFurniture data in layout.furnitures)
         {
@@ -1137,11 +1138,66 @@ public class FurniturePlacer : MonoBehaviour
         history.Clear();
     }
 
+    /// <summary>某分区的基准网格尺寸（Phase 6：大堂 7×7、二楼/后院 5×5；配置缺失时兜底）。</summary>
+    private Vector2Int ZoneBaseSize(InnZoneId zone)
+    {
+        if (config == null)
+        {
+            config = Resources.Load<InnConfig>("InnConfig");
+        }
+
+        if (config == null)
+        {
+            return zone == InnZoneId.Hall ? new Vector2Int(7, 7) : new Vector2Int(5, 5);
+        }
+
+        switch (zone)
+        {
+            case InnZoneId.SecondFloor: return config.secondFloorGridSize;
+            case InnZoneId.Courtyard: return config.courtyardGridSize;
+            default: return config.gridSize;
+        }
+    }
+
     /// <summary>
-    /// 存档里的网格尺寸是否落在「基准 + n × 步长」的合法集合内（0 ≤ n ≤ expandMaxTimes）。
+    /// 按存档恢复某个分区的网格尺寸（Phase 6 按区扩建）。
+    /// 存档没有该字段（宽度/高度为 0）时保持场景当前尺寸；尺寸不合理时告警并忽略。
+    /// </summary>
+    private void RestoreZoneGrid(InnZoneId zone, int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        GridSystem grid = GridForZone((int)zone);
+        if (grid == null)
+        {
+            return;
+        }
+
+        if (IsPlausibleGridSize(zone, width, height))
+        {
+            grid.Expand(width - grid.gridSize.x, height - grid.gridSize.y);
+            return;
+        }
+
+        // 尺寸只能是「基准 + n × 步长」，否则必然是改过基准尺寸/步长后的旧档。
+        // 不拦的话会恢复出一个越界的尺寸，且 ExpandCount 反推错误会让每日客流凭空变多。
+        Vector2Int baseSize = ZoneBaseSize(zone);
+        Debug.LogWarning(
+            $"[FurniturePlacer] 存档里{InnZones.Label(zone)}网格 {width}×{height} 超出配置允许范围" +
+            $"（基准 {baseSize.x}×{baseSize.y}，" +
+            $"每次 +{(config != null ? config.expandStep : 0)}，" +
+            $"每区最多 {(config != null ? config.expandMaxTimes : 0)} 次），已忽略该字段。" +
+            "多半是调整过基准尺寸或扩建步长后的旧档，跑 F8 重开一局即可。");
+    }
+
+    /// <summary>
+    /// 存档里的网格尺寸是否落在该区「基准 + n × 步长」的合法集合内（0 ≤ n ≤ expandMaxTimes）。
     /// 用于拦住调过基准尺寸/步长之后的旧档，避免恢复出越界尺寸、或让扩建次数反推偏大。
     /// </summary>
-    private bool IsPlausibleGridSize(int width, int height)
+    private bool IsPlausibleGridSize(InnZoneId zone, int width, int height)
     {
         if (config == null)
         {
@@ -1153,10 +1209,11 @@ public class FurniturePlacer : MonoBehaviour
             return true;   // 没有配置就不做判断，保持原行为
         }
 
+        Vector2Int baseSize = ZoneBaseSize(zone);
         int step = Mathf.Max(1, config.expandStep);
         int maxTimes = Mathf.Max(0, config.expandMaxTimes);
-        int dw = width - config.gridSize.x;
-        int dh = height - config.gridSize.y;
+        int dw = width - baseSize.x;
+        int dh = height - baseSize.y;
 
         if (dw < 0 || dh < 0 || dw % step != 0 || dh % step != 0)
         {

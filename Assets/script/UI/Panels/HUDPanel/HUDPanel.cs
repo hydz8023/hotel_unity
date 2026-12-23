@@ -289,13 +289,16 @@ public class HUDPanel : HUDPanelBase
         gridLineKey = key;
 
         Vector2Int size = expansion.CurrentSize;
+        InnZoneId zone = InnExpansion.CurrentZone;
+        string zoneName = InnZones.Label(zone);
         if (gridText != null)
         {
             // 第 13 周：等级放到最前面。玩家点「扩建」前应该先知道自己是几级店
+            // Phase 6：扩建按区算 —— 尺寸跟当前区走，带上区名才知道扩的是哪一块地
             string rank = director != null ? InnRank.Label(director.RankLevel) + "｜" : string.Empty;
             string sizeText = expansion.IsMaxed
-                ? $"{rank}{size.x}×{size.y}｜已满级"
-                : $"{rank}{size.x}×{size.y}";
+                ? $"{rank}{zoneName} {size.x}×{size.y}｜该区已满"
+                : $"{rank}{zoneName} {size.x}×{size.y}";
             gridText.text = sizeText + StatSuffix();
         }
 
@@ -306,7 +309,7 @@ public class HUDPanel : HUDPanelBase
 
         if (expandLabel != null)
         {
-            expandLabel.text = expansion.IsMaxed ? "已满级" : $"扩建 {expansion.NextCost} 两";
+            expandLabel.text = expansion.IsMaxed ? $"{zoneName}已满" : $"扩建{zoneName} {expansion.NextCost} 两";
         }
     }
 
@@ -317,7 +320,8 @@ public class HUDPanel : HUDPanelBase
     private static long GridTextKey(InnExpansion expansion, InnDirector director)
     {
         Vector2Int size = expansion.CurrentSize;
-        long key = size.x;
+        long key = (int)InnExpansion.CurrentZone;
+        key = key * 53 + size.x;
         key = key * 53 + size.y;
         key = key * 53 + (expansion.IsMaxed ? 1 : 0);
         key = key * 53 + (expansion.CanExpand ? 1 : 0);

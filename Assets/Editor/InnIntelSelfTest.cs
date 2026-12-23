@@ -98,7 +98,7 @@ public static class InnIntelSelfTest
         Check("脏索引兜破败", InnScenarioTable.At(-1).scenario, InnScenario.Roadside);
 
         // ── 6. 存档 ──
-        Check("存档v13（Phase 4 房间记录带分区）", InnLayoutData.CurrentVersion, 13);
+        Check("存档v14（Phase 6 按区扩建：二/后院网格尺寸）", InnLayoutData.CurrentVersion, 14);
         InnLayoutData fresh = new InnLayoutData();
         Check("新档无包打听", fresh.analystState, "");
         Check("新档无结局", fresh.endingId, "");

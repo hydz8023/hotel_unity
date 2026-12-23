@@ -6,14 +6,23 @@ using UnityEngine;
 public class InnLayoutData
 {
     /// <summary>当前存档格式版本；Load 时校验，新增字段或改语义时递增。</summary>
-    public const int CurrentVersion = 13;
+    public const int CurrentVersion = 14;
 
     public List<PlacedFurniture> furnitures = new List<PlacedFurniture>();
     public string innId; //客栈ID
 
-    /// <summary>扩建后的网格尺寸（0 表示旧存档没有该字段，加载时保持场景当前尺寸）。</summary>
+    /// <summary>大堂扩建后的网格尺寸（0 表示旧存档没有该字段，加载时保持场景当前尺寸）。</summary>
     public int gridWidth;
     public int gridHeight;
+
+    /// <summary>
+    /// 二楼 / 后院扩建后的网格尺寸（Phase 6 按区扩建，version 14 起）。
+    /// 0 = 旧档没有该字段 → 保持场景当前尺寸（5×5）。大堂仍用上面的 gridWidth/gridHeight。
+    /// </summary>
+    public int secondFloorGridWidth;
+    public int secondFloorGridHeight;
+    public int courtyardGridWidth;
+    public int courtyardGridHeight;
 
     /// <summary>客房挂牌（第 12 周，version 3 起）。旧存档没有该字段，读出来是空表。</summary>
     public List<RoomRecord> rooms = new List<RoomRecord>();

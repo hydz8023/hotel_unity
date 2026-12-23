@@ -247,10 +247,10 @@
 | 项 | 落地 |
 | :--- | :--- |
 | `Recipe` | 加 `requiredFaction` / `requiredFavor`（可选参数，老调用点不用改）+ `IsExclusive` / `UnlockMet(favor)` / `UnlockHint()` |
-| `RecipeCatalog` | 6 → 10 道；独家菜**排在目录末尾**，`EnsureValid` 补菜按顺序走就先补家常的 |
+| `RecipeCatalog` | 6 → 10 道（Phase 5 再扩到 12 道，加 2 道蒸菜）；独家菜**排在目录末尾**，`EnsureValid` 补菜按顺序走就先补家常的 |
 | `InnMenu` | 加 `SetUnlockCheck(Func<Recipe,bool>)` / `IsUnlocked(Recipe)`；`Toggle` 上架被拒、`PickFor` 跳过、`EnsureValid` 摘牌 |
 | `InnDirector` | `Awake` 里注入一次解锁委托 |
-| `MenuPanel` | 10 道塞不进一屏 → 菜谱区改 `ScrollRect` + `RectMask2D`；独家菜名带 ★，未解锁行整行压暗并写「敬重解锁」 |
+| `MenuPanel` | 10 道（Phase 5 起 12 道）塞不进一屏 → 菜谱区改 `ScrollRect` + `RectMask2D`；独家菜名带 ★，未解锁行整行压暗并写「敬重解锁」；设备不够的行压暗写「需 XX」（Phase 5） |
 | 自检 | `InnKitchenSelfTest` 加两节：菜谱构成（6 家常 + 4 独家）与独家菜行为（上架 / 点单 / 掉好感摘牌） |
 | 仿真 | `load_recipes` 抓尾部两个可选参数，打菜谱清单时标出「需某势力好感 +35（独家）」 |
 

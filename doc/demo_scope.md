@@ -81,14 +81,14 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 
 | 数值 | 当前值 | rationale |
 | :--- | :--- | :--- |
-| 起始银两 | 150 | 够「3 张床 75 + 屏风 40」，第 1 天就必须选先买哪条客流线 |
-| 网格大小 | 基准 **5×5**，每次扩建 X/Z 各 +1，最多 4 次到 9×9 | 场地小 + 扩建要钱，逼"先摆还是先扩" |
+| 起始银两 | 150（默认剧本「破败路边店」；「繁华镇店」90 两 / 声誉 60） | 够「3 张床 75 + 屏风 40」，第 1 天就必须选先买哪条客流线；Phase 6 体检：首日 150 凑不齐 4 床全套（215） |
+| 网格大小 | **大堂 7×7、二楼 / 后院各 5×5**（三区独立网格）；按区扩建：每区最多 2 次、每次 X/Z 各 +1（大堂 7→9、二楼 / 后院 5→7），价格 80 起按三区累计次数每次 +40（Phase 6 收尾落地） | 场地小 + 扩建要钱，逼"先摆还是先扩"；空间硬约束从大堂转到二楼 |
 | 接待能力 | **一张床每天只接一位客人**（`bedCapacityPerDay = 1`） | 接客上限 = 床数，这是"地"变成代价的唯一来源 |
-| 单件家具 | 床 25 / 桌 20 / 椅 20 / 灶台 40 / 屏风 40 / 兵器架 40 | 床是"量"的投入（单价低、靠数量堆），关键件负责解锁哪条客流线 |
-| 满配成本 | **8 床 + 全套 ≈ 360 两 / 23 格**（5×5 占 92%） | 满配日收入实测 ≈158 两 → 约 2.3 天回本，第 4 天才买齐 |
-| 本镇客流 | **6–8 位**（对街分走后玩家到手 6–7 位） | 拆出「本镇总需求 / 玩家份额」，声誉才有一席之地 |
-| 对街对手 | 悦来客栈：声誉 70、日涨 1.2、基准份额 6%、每点声誉差 0.4% | 阶段一只争白日客流（无夜间动作）；开局约抢走一成 |
-| 玩家声誉 | 初始 50；接待 +1.5 / 差评 −3 / 闹事 −5 | 长期账，决定份额；与「满意度」（当日情绪）分开 |
+| 单件家具 | 共 21 件：床 25 / 桌 20 / 椅 20 / 板凳 9 / 柜台 60 / 灶台 40 / 大灶 90 / 蒸笼 70 / 烤炉 100 / 狗窝 45 / 屏风 40 / 兵器架 40 / 刀枪架 70 … | 床是"量"的投入（单价低、靠数量堆），关键件负责解锁哪条客流线；设备（灶/蒸笼/烤炉）决定可做菜档 |
+| 满配成本 | 核心套件（8 床 + 屏风 + 兵器架 + 1 椅）**≈ 300 两**（开局自带 7 件免费，折 69 两）；愿望单 + 自带占 大堂 8/25、二楼 19/25、后院 2/25 | Phase 6 仿真（三家对手）：满配日净收入 ≈169 两 → 1.77 天回本，第 4 天补齐（余额 302）；体检保守口径净日均 80 两 → 3.7 天 |
+| 本镇客流 | **6–8 位**（对街三家平均分走 2 位，玩家到手约 4–6 位） | 拆出「本镇总需求 / 玩家份额」，声誉才有一席之地 |
+| 对街对手 | **三家**：悦来（声誉 70 / +1.2 / 6% / 0.4%）、醉仙楼（55 / +1.8 / 3% / 0.6%）、黑风栈（40 / +2.4 / 9% / 0.5%） | 只争白日客流（夜里另有摸店/反击）；三家并行算份额、串行发额度 |
+| 玩家声誉 | 初始 **45**（默认剧本；繁华镇店 60）；接待 +1.5 / 差评 −3 / 闹事 −5 | 长期账，决定份额；与「满意度」（当日情绪）分开 |
 | 委托 | 5 条，合计 140 两 + 3 件家具 + 声誉 3 | 一次性奖励，压在一日收入（约 150 两）以下，不抹平「钱稀缺」 |
 | 房费 / 餐饮 | 房费基准 15、餐饮 8 | 床有限，单人单价必须撑起 2 天回本 |
 | 扩建 | 80 起、每次 +40，**每次客流 +2** | 只给格子时扩建是纯负收益；加客流后首扩约 1.5 天回本 |
@@ -118,7 +118,7 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 
 > **实施进度（2026-12-02 实测）**：Phase 0 前置修复**已完成**；商店购买（校验余额）→ 关闭 Popup → `PlacementPreview.StartPlacement` → 落位成功后 `PlayerWallet.TrySpend` 扣银两的链路已通（`ShopPanel` 已落地）。起始银两已对齐 150。
 > **Phase 1 已完成**：`FurnitureTag` / `GuestData` / `InnConfig` / `NeedMatcher`（纯逻辑）已建，`FurnitureData` 加 `providesTags`，家具库补齐床/兵器架/灶台。
-> **Phase 2 / Phase 3 已完成**：`Guest` / `InnDirector` 已落地并接入 HUD / 日结；场景新增 `InnDirector`、`InnExpansion` 对象，开局等 HUD 打开后才营业。扩建按钮在 HUD 左上（`扩建 80 两`，每扩一次涨 40，最多 4 次），余额不足/满级都有 `UIToast` 提示。
+> **Phase 2 / Phase 3 已完成**：`Guest` / `InnDirector` 已落地并接入 HUD / 日结；场景新增 `InnDirector`、`InnExpansion` 对象，开局等 HUD 打开后才营业。扩建按钮在 HUD 左上（`扩建 80 两`，每扩一次涨 40，最多 4 次；Phase 6 收尾起按区扩建：每区最多 2 次，价格按三区累计次数涨），余额不足/满级都有 `UIToast` 提示。
 > **银两真源（已定案）**：按代码实际，采用 `PlayerWallet` 单例（`Assets/script/PlayerWallet.cs`）。本节所有经济读写统一走它。
 
 ### 8.1 复用清单（v0.1 已有，尽量零改动）
@@ -153,7 +153,7 @@ D 出现尤其要警惕：你以为的钩子不是真钩子，得重新定位核
 - ✅ `HUDPanel` 已扩展：银两（`OnSilverChanged` 实时）+ 第 N 日 + 满意度 + 当前客人（`名称｜需求｜缺什么｜耐心 Ns`）+ 耐心条（颜色随剩余时间由绿转红）+ 事件提示条（入住/丢客原因，5–6s 淡出）。数据来自 `InnDirector.GetHudState()`，每 0.05s 拉一次；无 `InnDirector` 时回退旧的参数刷新（F1 仍可用）。
 - `DailyReportPanel` 复用（已有），按当前 API 调用 `UIManager.ShowPanel<DailyReportPanel>(day, income, expense, satisfaction)`；参数是 `object[]`，面板内 `Arg<T>` 解包（`HUDData` / `DailyReportData` 已移除）。
 - 购买入口：`ShopPanel` 已实现「列表 → 校验余额 → 关闭 Popup → `PlacementPreview.StartPlacement` → 落位成功后 `PlayerWallet.TrySpend`」，余额不足时面板内显示「还差 N」并同步弹 `UIToast`。
-- ✅ 扩建入口：`InnExpansion`（单例，场景独立对象）持有 `GridSystem` + `InnConfig`。HUD 左上「扩建」按钮 → `TryExpand()` → 校验次数上限 → 校验余额 → `TrySpend` 成功后 `GridSystem.Expand(+1,+1)` → 立即存档。价格每扩一次 +`expandCostGrowth`(40)，次数上限 `expandMaxTimes`(4)，即 5×5 → 9×9。网格左下角世界坐标不变，已放家具与入口格不迁移。**每次扩建额外给当日客流 +2**（`expandGuestBonus`），否则扩建只给格子、纯负收益。
+- ✅ 扩建入口：`InnExpansion`（单例，场景独立对象）持有 `GridSystem` + `InnConfig`。HUD 左上「扩建」按钮 → `TryExpand()` → 校验次数上限 → 校验余额 → `TrySpend` 成功后 `GridSystem.Expand(+1,+1)` → 立即存档。价格每扩一次 +`expandCostGrowth`(40)，次数上限 `expandMaxTimes`(2)（Phase 6 收尾起按区扩建：每区最多 2 次、每次 +1 格，价格按三区累计次数涨），大堂 7×7 → 9×9、二楼 / 后院 5×5 → 7×7。网格左下角世界坐标不变，已放家具与入口格不迁移。**每次扩建额外给当日客流 +2**（`expandGuestBonus`），否则扩建只给格子、纯负收益。
 - ✅ 跨面板提示：`UIToast`（静态事件，非 MonoBehaviour），HUD 订阅后由 `ToastText` 统一显示，**外部提示优先于 `InnDirector` 的导演提示**，警告用橙红色。购买/扩建/读档都走这一条。
 
 ### 8.3 前置修复（Phase 0，已完成）
@@ -206,10 +206,10 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 
 原来 `StartScene` 只有一块 20×20 的草地平面，看不出是客栈。现在整座建筑**静态烘焙在环境预制体 `Assets/Prefabs/Environments/InnEnvironment_Default.prefab` 的 `Shell` 下**（打开预制体就能看见，不用按 Play；运行时由 `InnEnvironmentManager` 进入游戏后实例化），几何仍由一张零件表算出：
 
-- `InnShellLayout.cs` 出**纯几何表**（156 件 / 5×5）：木地板、0.36 米石台基、立柱 + 檐枋、背面实墙、单坡青瓦顶（含屋脊、封檐板、瓦当、椽）、堂号匾额「清风客栈」、门口两只红灯笼（带暖光灯）、酒旗、酒坛水缸柴堆、石板路与台阶、一圈白墙灰瓦的院墙。
+- `InnShellLayout.cs` 出**纯几何表**（当时 156 件 / 5×5；Phase 6 收尾起默认按大堂 7×7 烘 178 件，`bake_inn_shell_environment.py --grid 7 7` 已是默认）：木地板、0.36 米石台基、立柱 + 檐枋、背面实墙、单坡青瓦顶（含屋脊、封檐板、瓦当、椽）、堂号匾额「清风客栈」、门口两只红灯笼（带暖光灯）、酒旗、酒坛水缸柴堆、石板路与台阶、一圈白墙灰瓦的院墙。
 - **面向相机的 -X/-Z 两面故意不砌高墙**：相机俯角约 31°，2.3 米墙会遮住身后 3.8 米地面，5×5 的屋子就看不见了。实墙、屋顶、匾额全放在 +X/+Z 背面。
 - **入口开在 (-X,-Z) 角**：客人出生点固定在 `entry + (-1,0,-1)×1.2`，走对角线进屋，门开在墙中间会让人从墙里穿过去（寻路网预先烘焙，加墙不改路径）。
-- 建筑随扩建自动重建（5×5 → 9×9，`Update` 里比较 `gridSize`），院前杂物、台阶、石板路都按「相对入口角」算，不会在扩建后跑到墙中间。
+- 建筑随扩建自动重建（大堂 7×7 → 9×9、二楼 / 后院 5×5 → 7×7，`Update` 里比较 `gridSize`），院前杂物、台阶、石板路都按「相对入口角」算，不会在扩建后跑到墙中间。
 - 地面平面换成夯土色 `Assets/Materials/Inn/Ground.mat`；新增青瓦材质 `Assets/Materials/Furniture/tile.mat`。
 - 预览：`Tools/preview_inn_shell.py` 读零件表画等距图（相机参数照抄 `Main Camera`），调比例不用开 Unity。
 
@@ -226,7 +226,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `InnDayReport`：`innRank` / `loanPrincipal` / `loanInterest` / `loanRolled`（**不进 CSV**）；`InnHudState`：`innRank` / `rankName` / `loanPrincipal`
 - `InnDirector`：`Rank` / `Bank` / `TryUpgradeRank` / `TryBorrow` / `TryRepay` / `SetRankFromSave`，`StartDay` 加等级客流、`TryServeGuest` 加等级房费、`EndDay` 结息
 - `ShopPanel`：未达等级的行变暗 + 右侧写「需 N 级」，标题行显示当前等级
-- `HUDPanel`：左上改「小店 Lv2｜5×5」，有欠款时多一段「｜欠 200」
+- `HUDPanel`：左上改「小店 Lv2｜大堂 7×7」（按当前区显示区名与尺寸），有欠款时多一段「｜欠 200」
 - 顺手修：`Button` 默认 ColorTint 会覆盖 `targetGraphic` 颜色 → 商店行与客房行改 `Transition.None`
 
 **新增（Phase 12 客房标签，2026-12-05）**
@@ -383,10 +383,10 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - `InnLayoutData.cs`：**存档版本 1 → 2**，新增 `gridWidth` / `gridHeight`（0 表示旧存档，加载时保持场景尺寸）
 - `FurniturePlacer.cs`：存档写入网格尺寸、读档先恢复尺寸再 `ClearOccupancy`；点 UI 时不再穿透选中/拖动家具（`EventSystem.IsPointerOverGameObject`）
 - `PlayerWallet.cs`：**已改** `initialSilver` 100 → 150，与 tuning 对齐（场景里原来覆盖成 10000，已改回 150）
-- `HUDPanel.cs` + `HUDPanel.prefab`：已加日/客人/耐心条/提示条，并修掉白底白字；Phase 3 再加「扩建 N 两」按钮与「客栈 5×5」尺寸文本（每 0.05s 刷新，满级置灰；尺寸文本读 `GridSystem.gridSize`，改基准尺寸无需改 UI）
+- `HUDPanel.cs` + `HUDPanel.prefab`：已加日/客人/耐心条/提示条，并修掉白底白字；Phase 3 再加「扩建 N 两」按钮与「客栈 5×5」尺寸文本（每 0.05s 刷新，满级置灰；Phase 6 收尾改为按当前区显示「等级｜区名 尺寸」与「扩建{区名} N 两」，读 `InnZoneManager.GetGrid(zone).gridSize`）
 - `HUDPanelBase.cs`：新增 `expandButton` 序列化字段（生成器模板同步）
 - `UIDemoController.cs`：新增 `F3` 打烊、`F4` 来客、`F5` 扩建
-- `StartScene.unity`：新增 `InnDirector`、`InnExpansion` 对象；`GridSystem` 初始网格 20×20 → **8×8 → 5×5**（2026-12-02 按仿真收到 5×5，与 `InnConfig.gridSize` 必须一致，否则扩建次数会反推错）；`PlayerWallet.initialSilver=150`
+- `StartScene.unity`：新增 `InnDirector`、`InnExpansion` 对象；`GridSystem` 初始网格 20×20 → **8×8 → 5×5**（2026-12-02 按仿真收到 5×5，与 `InnConfig.gridSize` 必须一致，否则扩建次数会反推错；Phase 6 收尾起大堂基准 **7×7**）；`PlayerWallet.initialSilver=150`
 
 > 路径以 [AGENTS.md](../AGENTS.md) 为准：运行时代码统一 `Assets/script/`，UI 为 `Assets/script/UI/`，编辑器工具为 `Assets/Editor/`。
 
@@ -407,7 +407,7 @@ Phase 0 已不再是阻塞项，银两口径已定案，可直接进入 Phase 1�
 - **扣款时机（已决议并落地）**：改为落位成功后扣。`ShopPanel.OnBuyClicked` 只校验 `wallet.Silver`，`PlacementPreview.PlaceFurniture` 在 `FurniturePlacer.AddFurniture` 返回 true 后 `TrySpend`；Esc 取消或落位失败均不扣款，无需退款路径。`AddFurniture` 已由 void 改为返回 bool。
 - **静修"距大堂"（已按此实现）**：demo 是单网格房间，无独立大堂。`GridSystem.entryCell` 设为左下角 `(0,0)`，曼哈顿距离 ≥ `GuestData.minDistanceToEntry` 即满足；N 由 `InnConfig.quietDistance`（当前 4）经生成器写入文人数据。5×5 场地下 Manhattan ≥4 的格子有 10 个，屏风 2×1 仍有多个落点，不构成死局。
 - **床的并发上限（已落地）**：改成"一张床每天只服务一位客人"。第 6 周的 `BedLedger` 记 `容量 = 床数 × bedCapacityPerDay`（第 12 周升级为按房间记账的 `InnRoomLedger`），`InnDirector.TryServeGuest` 把「判需求 + 抢铺位 + 结算」做成一次原子操作（否则两位客人会同时看到最后一张空床），铺位在新的一天清零。想多接客就要多买床，床占 2 格 → 5×5 很快放不下 → 必须扩建，一次把 B/C/D 都堵上。数值与结论见 [playtest_sim.md](playtest_sim.md) 第 1、4 节。
-- **扩建实现（已落地）**：用最简方案 —— `GridSystem.Expand` 增大 `gridSize` 并保留已占用格，同时平移 `gridOrigin` 让左下角世界坐标不变，因此已放家具、入口格、客人路径都不需要迁移。价格 80 起、每次 +40、上限 4 次（5×5 → 9×9，每次 +1 格），全部走 `InnConfig`；**每次扩建当日客流 +2**（`expandGuestBonus`）；网格尺寸进存档，扩建后重开仍保留。读档时若存档尺寸不在「基准 + n×步长」范围内（例如调过基准尺寸的旧档），忽略该字段并告警，避免扩建次数反推偏大。
+- **扩建实现（已落地）**：用最简方案 —— `GridSystem.Expand` 增大 `gridSize` 并保留已占用格，同时平移 `gridOrigin` 让左下角世界坐标不变，因此已放家具、入口格、客人路径都不需要迁移。价格 80 起、每次 +40、全部走 `InnConfig`；**每次扩建当日客流 +2**（`expandGuestBonus`）；网格尺寸进存档（v14 起三区各存一份）；Phase 1 起三区独立网格，Phase 6 收尾起大堂 7×7、二楼 / 后院各 5×5，按区扩建（每区最多 2 次、每次 +1 格，价格按三区累计次数涨），扩建后重开仍保留。读档时若存档尺寸不在「基准 + n×步长」范围内（例如调过基准尺寸的旧档），忽略该字段并告警，避免扩建次数反推偏大。
 - **客流口径与分流（已落地）**：`guestsPerDayMin/Max` 改为**本镇客流**（6–8），对街按声誉分走一部分后才是玩家的到店人数（6–7）。份额 = `clamp(6% + (对街声誉 − 玩家声誉) × 0.4%, 2%, 40%)`，**不按整位取整**，小数进 carry 池跨天累积 —— 否则 6% 落在 6–8 人的客流里永远被舍成 0，机制等于不存在。至少给玩家留 1 位。
 - **声誉与满意度分开（已落地）**：满意度是当日情绪（涨落快、只显示），声誉是长期账（决定客流份额）。不复用同一个数是因为满意度会因一天的服务冲高，若直接拿来分客流，第 2 天就会把对街甩开，压力消失。声誉输入：接待 +1.5 / 差评 −3 / 闹事 −5，初始 50。
 - **委托发奖（已落地）**：银两走 `PlayerWallet.Add`、声誉走 `InnDirector.AddReputation`、家具进待领队列按 `G` 免费落位（`PlacementPreview.StartPlacement(data, free:true)`）。刻意**不自动摆放** —— 玩家可能正拖着别的家具，突然手里多出半透明物件会打断操作；Esc 取消会把奖励塞回队列，不会丢。

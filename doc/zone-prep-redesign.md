@@ -235,6 +235,15 @@ Prep（准备） ──点「开门营业」──▶ Open（营业） ──客
 - 更新 `AGENTS.md`（速查链路写 Prep/Open/打烊、三区、设备菜谱、存档 v12）、`README`、`doc/ui-system.md`、`doc/story-*` 中受影响的步骤。
 - 验收：经济体检不再报风险 B（或给出新的合理区间），仿真 A/B/C/D 全过。
 
+> **实现状态：已完成**（2026-12-23，全量自检 **35/35 PASS**）—— 结论是「不改数值，先校准标尺」。
+> 1) 旧口径为什么失真：Phase 2–5 把家具 18→21 件、开局自带 7 件免费、对街两家→三家，旧的「满配 360 两 / 2.11 天回本」不再对得上。`EconomyCheck` 按真实规则重定标：起始取默认剧本 `InnScenario.Roadside`（150 两 / 声誉 45）；对街 `AverageStolen` 对 `InnRivals` 三家做 10 天平均（6 位分走 2、8 位分走 2 → 玩家到手约 4–6 位）；玩法件 `IsPlayable` = 有标签 或 `kitchenStation != None` 或 `nightGuardBonus > 0`（21 件里 20 件，蒸笼/烤炉/狗窝/灯笼都算）；家具总价按 `InnStarterLayout` 同 id 抵掉开局自带（−69 两）；收入毛 × 0.85（三家对手下仿真 3a 第 1 天 110 → 第 4 天 150）再扣工钱 10 与进货 `DailyRestock × UnitPrice` → **净日均 80 两**。
+> 2) 风险 B 改两层口径：核心套件（8 床 + 屏风 + 兵器架 + 1 椅 = **300 两**，桌椅/土灶开局自带不计）→ 300 / 80 ≈ **3.7 天**，落在 2–8 天区间且贴近 4 天目标，报「✓ 量级合理」；全部玩法件 **1100 两 ≈ 13.7 天**是收集向长线，不进判定。起始可行性：首日 150 两凑不齐 4 床全套（215 两 = 4 床 + 屏风 + 兵器架 + 地毯），必须取舍。
+> 3) 调参结论：**不动任何 `InnConfig` / 家具价 / 扩建数值** —— 核心套件 3.7 天、中级客栈（Lv3）约 30 分钟都在目标区间。体检的调参建议改为「目标 4 天 → 需要净日均 75 两，超出 15% 才提示降初始银两」，留着以后改数值时有尺子。
+> 4) `Tools/playtest_sim.py` 同步：`STARTER_OWNED` 开局注入 7 件（免费 156 两）；`STATION_MASK/FIRE_MASK` + `station_mask/station_has/station_satisfied` 复刻 `KitchenStationRules`、`pick_dish(..., station=)` 跳设备不够的菜；`WISHLIST` 带分区三元组（大堂 1 椅、二楼 8 床 + 屏风 + 兵器架，总价 300 两）；对手补第三家黑风栈；菜单固定布局土灶改大灶（`stove_02`）。200 次复跑：裸开 0 入住 → 2 床 2.0 人/日 → 3a 第 3 天 4.7、第 4 天 5.4 人/日；满配净 169 两/日、1.77 天回本、第 4 天补齐（余额 302）；3b 开局先扩建纯亏（第 3 天收入 42、余额 45）；第 4 轮第 5 天两扩收入 212、余额 358；空间三区各 25 格（大堂 8/25、二楼 19/25、后院 2/25，二楼是硬约束）；菜谱最高档 B/C/D 并列 +45 两/日、最差 E +10。信号 A/B/C 全过。
+> 5) 文档：`README.md`（三区 5×5、操作表、Phase 1–6 摘要）、`AGENTS.md`（新增 Phase 6 段；经济速查改 21 件 / 核心套件 300 两 / 净日均 80 / 3.7 天；仿真段加 Phase 6 口径）、`doc/playtest_sim.md`（Phase 6 复查段）、本节、`doc/night-competition.md` / `doc/faction-favor.md`（菜谱 10→12 道）、`doc/demo_scope.md`（三区 5×5 现状注记）。
+> 6) **未做 / 留口径**：§9 拍的「大堂 7×7 + 按区扩建（大堂 7→9 / 二楼 5→7 / 后院 5→7）」**未落代码**，仍是三区各 5×5 + 扩建只放大堂单网格 —— 牵动 `InnZoneManager.DefaultZoneGridSize`、`InnStairs.Cell (4,0)`、`InnExpansion` 单网格、`InnShellLayout`/烘焙与三份 NavMesh，留作开放项（要做单独一轮）。蒸笼/烤炉 +1 菜位、招牌研发后厨门槛仍是 Phase 5 开放项。（→ 已由下条 7) 收尾落地）
+> 7) **收尾（2026-12-23 同日，全量自检 36/36 PASS）**：§9 拍的「大堂 7×7 + 按区扩建」已落代码 —— `InnConfig` 默认大堂 7×7 / 二楼·后院 5×5、`expandMaxTimes=2`、`expandStep=1`；`InnZoneManager.DefaultHallGridSize=7×7`；`InnStairs.CellFor(zone)`（大堂 (5,1)、二楼 (4,0)，世界位同为 (2,-2)）；`InnExpansion` 按区扩建、价格按三区累计次数涨（80/120/160/200/240/280）、`F8` 重开三区各自缩回基准；环境壳与离线烘焙改 7×7（178 零件、`--check` 通过；NavMesh 上限 9×9 不变，无需重烘）；存档 **v14**（`secondFloorGridWidth/Height`、`courtyardGridWidth/Height`，旧档 5×5 忽略并告警）；HUD 显示「等级｜区名 尺寸」与「扩建{区} N 两」；开局 7 件搬进 7×7；新增 `InnZoneExpansionSelfTest`（47 条）→ 36/36 PASS；仿真 200 次复跑数值结论不变（大堂 49 格、二楼 / 后院各 25 格，二楼 19/25 仍是硬约束）。蒸笼/烤炉 +1 菜位、招牌研发后厨门槛仍留作开放项。
+
 ### Phase 7 — 全量回归
 - `Temp/selftest_report.txt` 全组 PASS；`DataIntegrityCheck`、`InnShellBaker.Verify`、`check_unity_project.py`、`check_furniture_prefabs.py`、`bake_inn_shell_environment.py --check` 全绿。
 - 人工验收：新局→准备→布置→开门→打烊→夜→次日；二楼入住；后院设备改菜谱；Esc/切区/存档重载。

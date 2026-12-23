@@ -16,9 +16,11 @@ MonoBehaviour:
   mealPrice: 8
   expandCost: 80
   expandCostGrowth: 40
-  expandMaxTimes: 4
+  expandMaxTimes: 2
   expandGuestBonus: 2
-  gridSize: {x: 5, y: 5}
+  gridSize: {x: 7, y: 7}
+  secondFloorGridSize: {x: 5, y: 5}
+  courtyardGridSize: {x: 5, y: 5}
   expandStep: 1
   guestsPerDayMin: 6
   guestsPerDayMax: 8

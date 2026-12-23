@@ -38,6 +38,7 @@ public static class InnZoneSelfTest
         CheckAllowedZones();
         CheckStarterLayout();
         CheckStarterCannotBeRemoved();
+        CheckZoneExpansionDefaults();
 
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("=== 三区自检 ===");
@@ -68,11 +69,17 @@ public static class InnZoneSelfTest
     // ── 存档 v12：zone / y 往返 ───────────────────
     private static void CheckSaveRoundTrip()
     {
-        Check("存档版本 = 13（Phase 4 房间记录带分区）", InnLayoutData.CurrentVersion == 13);
+        Check("存档版本 = 14（Phase 6 按区扩建：二/后院网格尺寸）", InnLayoutData.CurrentVersion == 14);
 
         InnLayoutData data = new InnLayoutData();
         data.furnitures.Add(new PlacedFurniture("bed_single", new Vector3(1.5f, 3.2f, -0.5f), 90f, 1));
         data.furnitures.Add(new PlacedFurniture("table_wood", new Vector3(-1f, 0f, 2f), 0f));
+        data.gridWidth = 9;
+        data.gridHeight = 9;
+        data.secondFloorGridWidth = 7;
+        data.secondFloorGridHeight = 7;
+        data.courtyardGridWidth = 6;
+        data.courtyardGridHeight = 6;
 
         string json = JsonUtility.ToJson(data);
         InnLayoutData back = JsonUtility.FromJson<InnLayoutData>(json);
@@ -90,6 +97,10 @@ public static class InnZoneSelfTest
             (bed.GetPosition() - new Vector3(1.5f, 3.2f, -0.5f)).sqrMagnitude < 1e-6f);
         Check("3 参构造默认 zone=0", back.furnitures[1].zone == 0);
         Check("3 参构造 y 取 pos.y", Mathf.Abs(back.furnitures[1].y) < 0.001f);
+        Check("存档往返保留大堂网格尺寸（v14）", back.gridWidth == 9 && back.gridHeight == 9);
+        Check("存档往返保留二/后院网格尺寸（v14）",
+            back.secondFloorGridWidth == 7 && back.secondFloorGridHeight == 7
+            && back.courtyardGridWidth == 6 && back.courtyardGridHeight == 6);
     }
 
     // ── 撤销栈：克隆与判等都要带 zone/y ─────────────
@@ -267,10 +278,11 @@ public static class InnZoneSelfTest
         Check("Courtyard 挂 InnShell(zone=2)", yardShell != null && yardShell.ZoneIndex == 2);
         Check("两区都烘了 Shell 子节点",
             second.Find("Shell") != null && yard.Find("Shell") != null);
-        Check("三区烘焙尺寸都是 5×5",
-            prefab.GetComponent<InnShell>().BakedSize == new Vector2Int(5, 5)
-            && (secondShell == null || secondShell.BakedSize == new Vector2Int(5, 5))
-            && (yardShell == null || yardShell.BakedSize == new Vector2Int(5, 5)));
+        Check("大堂烘焙尺寸 = 7×7（Phase 6）",
+            prefab.GetComponent<InnShell>().BakedSize == InnZoneManager.DefaultHallGridSize);
+        Check("二楼 / 后院烘焙尺寸 = 5×5",
+            (secondShell == null || secondShell.BakedSize == InnZoneManager.DefaultZoneGridSize)
+            && (yardShell == null || yardShell.BakedSize == InnZoneManager.DefaultZoneGridSize));
     }
 
 
@@ -467,7 +479,7 @@ public static class InnZoneSelfTest
         Check("土灶带 Kitchen 标签", stove != null && stove.providesTags.Contains(FurnitureTag.Kitchen));
         Check("土灶只许摆后院", stove != null && stove.allowedZoneMask == FurnitureData.ZoneMaskCourtyard);
 
-        // 落位：5×5 大堂 + 5×5 后院各自互不重叠、不出界、带对分区
+        // 落位：7×7 大堂 + 5×5 后院各自互不重叠、不出界、带对分区（Phase 6 大堂改 7×7）
         GameObject hallGo = new GameObject("StarterLayoutTest_HallGrid");
         GameObject yardGo = new GameObject("StarterLayoutTest_YardGrid");
         try
@@ -475,7 +487,7 @@ public static class InnZoneSelfTest
             GridSystem hall = hallGo.AddComponent<GridSystem>();
             hall.cellSize = 1f;
             hall.gridOrigin = Vector2.zero;
-            hall.gridSize = new Vector2Int(5, 5);
+            hall.gridSize = InnZoneManager.DefaultHallGridSize;
             hall.entryCell = Vector2Int.zero;
 
             GridSystem yard = yardGo.AddComponent<GridSystem>();
@@ -526,7 +538,7 @@ public static class InnZoneSelfTest
             }
 
             Check("初始家具带对分区（大堂/后院）", zoneOk);
-            Check("初始家具全部落在各自 5×5 内", inBounds);
+            Check("初始家具全部落在各自网格内（大堂 7×7 / 后院 5×5）", inBounds);
             Check("大堂初始家具互不重叠（占用表冲突 = 0）", hall.RebuildOccupancy(hallOcc) == 0);
             Check("后院初始家具互不重叠（占用表冲突 = 0）", yard.RebuildOccupancy(yardOcc) == 0);
             Check("只传大堂网格时跳过后院件（返回 6 件）", InnStarterLayout.BuildLayout(hall, null).Count == 6);
@@ -535,6 +547,60 @@ public static class InnZoneSelfTest
         {
             Object.DestroyImmediate(hallGo);
             Object.DestroyImmediate(yardGo);
+        }
+    }
+
+    // ── Phase 6：三区基准尺寸与按区扩建默认值 ──────────
+    private static void CheckZoneExpansionDefaults()
+    {
+        InnConfig config = AssetDatabase.LoadAssetAtPath<InnConfig>("Assets/Resources/InnConfig.asset");
+        Check("InnConfig 资产存在", config != null);
+        if (config == null)
+        {
+            return;
+        }
+
+        Check("大堂基准尺寸 7×7", config.gridSize == InnZoneManager.DefaultHallGridSize);
+        Check("二楼基准尺寸 5×5", config.secondFloorGridSize == InnZoneManager.DefaultZoneGridSize);
+        Check("后院基准尺寸 5×5", config.courtyardGridSize == InnZoneManager.DefaultZoneGridSize);
+        Check("每区最多扩建 2 次（大堂 7→9 / 二楼 5→7 / 后院 5→7）", config.expandMaxTimes == 2);
+        Check("每次扩建 +1 格", config.expandStep == 1);
+
+        GridSystem hall = InnZoneManager.ResolveHallGrid();
+        Check("场景大堂网格 = 7×7", hall != null && hall.gridSize == InnZoneManager.DefaultHallGridSize);
+
+        // 楼梯：两区格索引不同（大堂 7×7 的 (5,1) / 二楼 5×5 的 (4,0)），但中心世界 XZ 对齐在 (2, -2)
+        GameObject hallGo = new GameObject("ZoneExpansionTest_HallGrid");
+        GameObject secondGo = new GameObject("ZoneExpansionTest_SecondGrid");
+        try
+        {
+            GridSystem hallGrid = hallGo.AddComponent<GridSystem>();
+            hallGrid.cellSize = 1f;
+            hallGrid.gridOrigin = Vector2.zero;
+            hallGrid.gridSize = InnZoneManager.DefaultHallGridSize;
+
+            GridSystem secondGrid = secondGo.AddComponent<GridSystem>();
+            secondGrid.cellSize = 1f;
+            secondGrid.gridOrigin = Vector2.zero;
+            secondGrid.gridSize = InnZoneManager.DefaultZoneGridSize;
+
+            Vector3 hallStair = hallGrid.CellToWorld(InnStairs.CellFor(InnZoneId.Hall));
+            Vector3 secondStair = secondGrid.CellToWorld(InnStairs.CellFor(InnZoneId.SecondFloor));
+            Check("大堂楼梯格 (5,1)", InnStairs.CellFor(InnZoneId.Hall) == new Vector2Int(5, 1));
+            Check("二楼楼梯格 (4,0)", InnStairs.CellFor(InnZoneId.SecondFloor) == new Vector2Int(4, 0));
+            Check("两区楼梯口世界 XZ 对齐 (2, -2)",
+                Mathf.Abs(hallStair.x - secondStair.x) < 1e-4f
+                && Mathf.Abs(hallStair.z - secondStair.z) < 1e-4f
+                && Mathf.Abs(hallStair.x - 2f) < 1e-4f
+                && Mathf.Abs(hallStair.z + 2f) < 1e-4f);
+            Check("二楼楼梯格在 5×5 内", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 5));
+            Check("大堂楼梯格不在 5×5 内（7×7 才放得下 (5,1)）",
+                !InnStairs.InBounds(InnZoneId.Hall, 5, 5) && InnStairs.InBounds(InnZoneId.Hall, 7, 7));
+        }
+        finally
+        {
+            Object.DestroyImmediate(hallGo);
+            Object.DestroyImmediate(secondGo);
         }
     }
 
