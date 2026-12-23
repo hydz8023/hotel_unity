@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>清风客栈 · 掌柜手册</title>
+<style>
+  :root{
+    --paper:#f3ead6;
+    --paper-2:#ece0c6;
+    --card:#fbf6ea;
+    --ink:#2a2620;
+    --ink-soft:#5b5346;
+    --ink-faint:#8c8270;
+    --line:#d8c9a8;
+    --red:#b33c2b;
+    --red-dark:#8e2c1f;
+    --jade:#2f6b5e;
+    --gold:#a9792c;
+    --wood:#9a6a3c;
+    --wood-dark:#6e4a28;
+    --radius:14px;
+    --shadow:0 2px 0 rgba(80,60,30,.08), 0 10px 26px -14px rgba(60,40,15,.35);
+    --serif:"Noto Serif SC","Songti SC","STSong","Source Han Serif SC","SimSun",Georgia,serif;
+    --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei","Hiragino Sans GB",sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    font-family:var(--sans);
+    color:var(--ink);
+    line-height:1.75;
+    font-size:16px;
+    background:
+      radial-gradient(circle at 12% 8%, rgba(255,250,235,.9), transparent 42%),
+      radial-gradient(circle at 88% 0%, rgba(196,158,96,.16), transparent 40%),
+      repeating-linear-gradient(0deg, rgba(120,90,40,.028) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(90deg, rgba(120,90,40,.022) 0 2px, transparent 2px 7px),
+      var(--paper);
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--red-dark);text-decoration:none;border-bottom:1px dotted currentColor;}
+  a:hover{color:var(--red);}
+
+  /* 顶部导航 */
+  .topbar{
+    position:sticky;top:0;z-index:50;
+    backdrop-filter:blur(10px);
+    background:rgba(243,234,214,.88);
+    border-bottom:1px solid var(--line);
+  }
+  .topbar-inner{
+    max-width:1080px;margin:0 auto;padding:10px 20px;
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  }
+  .brand{
+    font-family:var(--serif);font-weight:700;font-size:18px;letter-spacing:.08em;
+    color:var(--red-dark);white-space:nowrap;
+  }
+  .brand small{font-size:12px;color:var(--ink-faint);letter-spacing:.14em;margin-left:8px;font-weight:400;}
+  .navlinks{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto;}
+  .navlinks a{
+    border:none;font-size:13px;color:var(--ink-soft);padding:4px 10px;border-radius:999px;
+    transition:background .15s,color .15s;
+  }
+  .navlinks a:hover{background:rgba(179,60,43,.1);color:var(--red-dark);}
+
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px;}
+
+  /* 封面 */
+  .hero{
+    position:relative;overflow:hidden;
+    padding:64px 0 46px;
+  }
+  .hero::after{
+    content:"清风客栈";
+    position:absolute;right:-10px;top:14px;
+    font-family:var(--serif);font-size:clamp(80px,15vw,180px);font-weight:700;
+    color:rgba(169,121,44,.08);letter-spacing:.08em;line-height:1;pointer-events:none;white-space:nowrap;
+  }
+  .hero-inner{position:relative;z-index:1;text-align:center;}
+  .seal{
+    display:inline-flex;align-items:center;gap:10px;
+    font-size:12px;letter-spacing:.22em;color:var(--red-dark);
+    border:1px solid rgba(179,60,43,.45);border-radius:999px;padding:4px 14px 4px 12px;
+    background:rgba(251,246,234,.7);
+  }
+  .seal i{width:6px;height:6px;border-radius:50%;background:var(--red);display:inline-block;}
+  h1{
+    font-family:var(--serif);font-size:clamp(38px,6vw,62px);line-height:1.15;
+    margin:18px 0 8px;letter-spacing:.06em;font-weight:700;
+  }
+  .hero .lede{
+    font-size:clamp(16px,2vw,19px);color:var(--ink-soft);margin:0 auto 26px;max-width:42em;
+  }
+  .hero .lede b{color:var(--red-dark);font-weight:600;}
+  .badges{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;}
+  .badge{
+    background:var(--card);border:1px solid var(--line);border-radius:999px;
+    padding:5px 14px;font-size:13px;color:var(--ink-soft);box-shadow:0 1px 0 rgba(80,60,30,.06);
+  }
+  .badge b{color:var(--ink);font-weight:600;}
+
+  /* 章节 */
+  section{padding:26px 0 6px;}
+  .sec-head{display:flex;align-items:baseline;gap:12px;margin:22px 0 14px;}
+  .sec-num{
+    font-family:var(--serif);font-size:13px;letter-spacing:.14em;color:var(--red-dark);
+    border:1px solid rgba(179,60,43,.4);border-radius:6px;padding:1px 8px;flex:none;
+  }
+  h2{font-family:var(--serif);font-size:clamp(23px,3vw,29px);margin:0;letter-spacing:.04em;line-height:1.3;}
+  .sec-sub{color:var(--ink-faint);font-size:14px;margin:-6px 0 16px;}
+  h3{font-family:var(--serif);font-size:18px;margin:0 0 6px;letter-spacing:.03em;}
+
+  p{margin:8px 0;}
+  .muted{color:var(--ink-soft);}
+  .small{font-size:13.5px;}
+  kbd{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:.85em;background:#fffdf6;border:1px solid var(--line);border-bottom-width:2px;
+    border-radius:5px;padding:1px 6px;color:var(--ink);white-space:nowrap;
+  }
+
+  /* 卡片 */
+  .grid{display:grid;gap:14px;}
+  .g3{grid-template-columns:repeat(3,1fr);}
+  .g2{grid-template-columns:repeat(2,1fr);}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:18px 18px 16px;box-shadow:var(--shadow);position:relative;
+  }
+  .card p:last-child{margin-bottom:0;}
+  .step{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:26px;height:26px;border-radius:50%;background:var(--red);color:#fff;
+    font-family:var(--serif);font-size:14px;font-weight:700;margin-bottom:10px;
+  }
+  .card .tag{
+    position:absolute;top:14px;right:14px;font-size:11.5px;letter-spacing:.08em;
+    color:var(--ink-faint);border:1px solid var(--line);border-radius:999px;padding:1px 9px;
+  }
+
+  /* 一天流程 */
+  .timeline{display:grid;grid-template-columns:repeat(5,1fr);gap:0;margin-top:6px;}
+  .tl-item{
+    position:relative;padding:0 12px;text-align:center;
+  }
+  .tl-item::before{
+    content:"";position:absolute;top:17px;left:calc(-50% + 22px);right:calc(50% + 22px);
+    height:1px;background:repeating-linear-gradient(90deg,var(--line) 0 5px,transparent 5px 9px);
+  }
+  .tl-item:first-child::before{display:none;}
+  .tl-dot{
+    width:36px;height:36px;border-radius:50%;margin:0 auto 8px;position:relative;z-index:1;
+    display:flex;align-items:center;justify-content:center;
+    font-family:var(--serif);font-weight:700;font-size:15px;
+    background:var(--paper-2);border:1px solid var(--line);color:var(--ink-soft);
+  }
+  .tl-item.hot .tl-dot{background:var(--red);color:#fff;border-color:var(--red);box-shadow:0 0 0 4px rgba(179,60,43,.12);}
+  .tl-title{font-weight:600;font-size:14.5px;margin-bottom:2px;}
+  .tl-desc{font-size:12.5px;color:var(--ink-soft);line-height:1.6;}
+
+  /* 三区卡片 + 迷你网格 */
+  .zone-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px;}
+  .zone-name{font-family:var(--serif);font-size:19px;font-weight:700;}
+  .zone-size{font-size:12px;color:var(--ink-faint);letter-spacing:.05em;white-space:nowrap;}
+  .zone-glyph{font-size:26px;line-height:1;color:var(--jade);opacity:.85;}
+  .zone-list{list-style:none;padding:0;margin:8px 0 12px;font-size:13.5px;color:var(--ink-soft);}
+  .zone-list li{position:relative;padding-left:14px;margin:3px 0;}
+  .zone-list li::before{content:"";position:absolute;left:2px;top:.62em;width:5px;height:5px;border-radius:50%;background:var(--gold);}
+  .zone-list b{color:var(--ink);font-weight:600;}
+  .minigrid{
+    display:grid;gap:2px;background:rgba(110,74,40,.16);padding:3px;border-radius:8px;margin:10px auto 10px;
+  }
+  .minigrid .cell{aspect-ratio:1/1;border-radius:2px;background:#fdf8ec;}
+  .minigrid .cell.entry{background:#cfe2cf;}
+  .minigrid .cell.stair{background:#c7d4e2;}
+  .minigrid .cell.table{background:var(--wood);}
+  .minigrid .cell.stool{background:#d4a373;}
+  .minigrid .cell.counter{background:var(--wood-dark);}
+  .minigrid .cell.stove{background:#d97941;}
+  .minigrid .cell.bed{background:#e6d3e8;}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--ink-faint);justify-content:center;}
+  .legend span{display:inline-flex;align-items:center;gap:5px;}
+  .legend i{width:9px;height:9px;border-radius:2px;display:inline-block;}
+
+  /* 标签 chips */
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0 4px;}
+  .chip{
+    font-size:12.5px;padding:2px 10px;border-radius:999px;
+    background:rgba(47,107,94,.1);color:var(--jade);border:1px solid rgba(47,107,94,.25);
+  }
+  .chip.red{background:rgba(179,60,43,.08);color:var(--red-dark);border-color:rgba(179,60,43,.25);}
+  .chip.gold{background:rgba(169,121,44,.1);color:#7d5917;border-color:rgba(169,121,44,.3);}
+
+  /* 表格 */
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);box-shadow:var(--shadow);}
+  table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px;}
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid rgba(216,201,168,.7);vertical-align:top;}
+  th{
+    font-family:var(--serif);font-weight:700;font-size:13.5px;letter-spacing:.06em;
+    color:var(--ink-soft);background:rgba(236,224,198,.55);
+  }
+  tr:last-child td{border-bottom:none;}
+  td b{font-weight:600;}
+
+  /* 行动列表 */
+  .acts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+  .act{
+    background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;
+    border-top:3px solid var(--jade);
+  }
+  .act.red{border-top-color:var(--red);}
+  .act.gold{border-top-color:var(--gold);}
+  .act h4{margin:0 0 4px;font-family:var(--serif);font-size:16px;}
+  .act p{margin:0;font-size:13px;color:var(--ink-soft);}
+
+  /* 操作表 */
+  .keys{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;}
+  .keybox{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:12px 16px;box-shadow:var(--shadow);
+  }
+  .krow{display:flex;align-items:baseline;gap:10px;padding:5px 0;border-bottom:1px dashed rgba(216,201,168,.75);font-size:13.5px;}
+  .krow:last-child{border-bottom:none;}
+  .krow .k{flex:none;min-width:112px;display:flex;gap:4px;flex-wrap:wrap;}
+  .krow .d{color:var(--ink-soft);}
+
+  /* 提示条 */
+  .callout{
+    border-left:3px solid var(--gold);background:rgba(251,246,234,.85);
+    border-radius:0 12px 12px 0;padding:12px 16px;margin:14px 0 0;font-size:14px;color:var(--ink-soft);
+  }
+  .callout b{color:var(--ink);}
+
+  .tips{counter-reset:t;display:grid;grid-template-columns:repeat(2,1fr);gap:12px;}
+  .tip{
+    background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 16px 12px;
+    counter-increment:t;position:relative;box-shadow:var(--shadow);
+  }
+  .tip::before{
+    content:counter(t,decimal);
+    font-family:var(--serif);font-weight:700;color:#fff;background:var(--jade);
+    width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+    font-size:13px;margin-bottom:6px;
+  }
+  .tip h4{margin:0 0 4px;font-family:var(--serif);font-size:16px;}
+  .tip p{margin:0;font-size:13.5px;color:var(--ink-soft);}
+
+  footer{
+    margin-top:44px;padding:26px 0 40px;border-top:1px solid var(--line);
+    text-align:center;font-size:12.5px;color:var(--ink-faint);
+  }
+  footer .seal-mini{
+    display:inline-block;font-family:var(--serif);color:var(--red-dark);
+    border:1px solid rgba(179,60,43,.5);border-radius:5px;padding:2px 7px;font-size:11px;
+    letter-spacing:.16em;margin-bottom:8px;
+  }
+
+  @media (max-width:860px){
+    .g3{grid-template-columns:1fr;}
+    .g2{grid-template-columns:1fr;}
+    .acts{grid-template-columns:repeat(2,1fr);}
+    .timeline{grid-template-columns:1fr;gap:14px;}
+    .tl-item{display:flex;text-align:left;gap:12px;padding:0;}
+    .tl-item::before{display:none;}
+    .tl-dot{flex:none;margin:0;}
+    .keys{grid-template-columns:1fr;}
+    .tips{grid-template-columns:1fr;}
+    .navlinks{display:none;}
+    .hero{padding:42px 0 30px;}
+  }
+  @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto;}}
+  @media print{
+    .topbar{position:static;background:none;}
+    body{background:#fff;}
+    .card,.tip,.keybox,.table-wrap,.act{box-shadow:none;}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">清风客栈 <small>掌柜手册</small></div>
+    <nav class="navlinks">
+      <a href="#loop">一天怎么过</a>
+      <a href="#zones">三区布置</a>
+      <a href="#guests">客人房间</a>
+      <a href="#food">菜谱后厨</a>
+      <a href="#money">银两扩建</a>
+      <a href="#night">夜战对手</a>
+      <a href="#story">主线结局</a>
+      <a href="#keys">操作表</a>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap hero-inner">
+    <span class="seal"><i></i> 一 间 破 客 栈 · 三 块 地 · 五 章 故 事</span>
+    <h1>清风客栈</h1>
+    <p class="lede">你接手一间破店。<b>摆什么家具，决定今天接什么客、卖什么菜、赚多少钱。</b><br>三区网格布置，准备—开门—打烊，夜里还要跟对街三家抢生意。</p>
+    <div class="badges">
+      <span class="badge"><b>三区</b> 大堂 7×7 · 二楼 / 后院 5×5</span>
+      <span class="badge"><b>一局</b> 约 3 分钟 / 天</span>
+      <span class="badge"><b>主线</b> 5 章 · 3 种结局</span>
+      <span class="badge"><b>单机</b> 随时存档 · 随时重开</span>
+    </div>
+  </div>
+</div>
+
+<main class="wrap">
+
+  <!-- 30 秒上手 -->
+  <section id="start">
+    <div class="sec-head"><span class="sec-num">上手</span><h2>三十秒看懂怎么玩</h2></div>
+    <div class="grid g3">
+      <div class="card">
+        <span class="step">1</span>
+        <h3>先摆家具</h3>
+        <p class="small muted">按 <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 切换大堂 / 二楼 / 后院，按 <kbd>B</kbd> 打开家具铺。桌椅柜台归大堂，床归二楼，灶归后院。</p>
+      </div>
+      <div class="card">
+        <span class="step">2</span>
+        <h3>再定菜单、挂房牌</h3>
+        <p class="small muted">按 <kbd>J</kbd> 选今天卖 3–5 道菜（设备做不了的菜点不上）；按 <kbd>T</kbd> 给二楼客房挂上 静修 / 兵器 / 雅室 牌。</p>
+      </div>
+      <div class="card">
+        <span class="step">3</span>
+        <h3>开门营业，打烊看账</h3>
+        <p class="small muted">点底部「开门营业」，客人错峰来。每个客人都要<strong>一间挂牌房 + 一道在售菜</strong>，两样齐了才入住付钱。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 一天怎么过 -->
+  <section id="loop">
+    <div class="sec-head"><span class="sec-num">日循环</span><h2>一局的一天，分五步</h2></div>
+    <p class="sec-sub">没有倒计时催你，准备好了再开门。</p>
+    <div class="timeline">
+      <div class="tl-item">
+        <div class="tl-dot">备</div>
+        <div><div class="tl-title">准备</div><div class="tl-desc">不刷客人。买家具、布房间、定菜单、备料、雇人。</div></div>
+      </div>
+      <div class="tl-item hot">
+        <div class="tl-dot">开</div>
+        <div><div class="tl-title">开门</div><div class="tl-desc">点按钮才开始来客；经营中随时可以主动打烊。</div></div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot">结</div>
+        <div><div class="tl-title">打烊 · 日结</div><div class="tl-desc">收支、盈亏、满意度、流失原因、对街形势、委托进度。</div></div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot">夜</div>
+        <div><div class="tl-title">夜间</div><div class="tl-desc">有说书人在岗或客栈 3 级，夜里 1–2 个行动点：偷菜、造谣、收买、守夜。</div></div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot">晨</div>
+        <div><div class="tl-title">次日</div><div class="tl-desc">晨报提示昨夜动向；可能弹出势力或经营事件，选项会改你的正邪立场。</div></div>
+      </div>
+    </div>
+    <div class="callout"><b>别急着开门：</b>开门前来不及做的事，开门后往往就忘了。菜单里没有客人想吃的菜、二楼没有空房，客人到了也只能走。</div>
+  </section>
+
+  <!-- 三区布置 -->
+  <section id="zones">
+    <div class="sec-head"><span class="sec-num">空间</span><h2>三块地，各管一摊</h2></div>
+    <p class="sec-sub">数字键 <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> 切区；每件家具只能摆进允许它的区。下图是开局自带布局。</p>
+    <div class="grid g3">
+      <div class="card">
+        <div class="zone-head">
+          <div><div class="zone-name">大堂</div><div class="zone-size">7×7 → 可扩到 9×9</div></div>
+          <div class="zone-glyph" aria-hidden="true">堂</div>
+        </div>
+        <div class="minigrid" id="grid-hall" style="grid-template-columns:repeat(7,1fr);width:min(212px,72%)" aria-label="大堂 7×7 开局布局"></div>
+        <div class="legend">
+          <span><i style="background:var(--wood)"></i>桌</span>
+          <span><i style="background:#d4a373"></i>凳</span>
+          <span><i style="background:var(--wood-dark)"></i>柜台</span>
+          <span><i style="background:#cfe2cf"></i>入口</span>
+          <span><i style="background:#c7d4e2"></i>楼梯</span>
+        </div>
+        <ul class="zone-list">
+          <li><b>桌椅柜台与摆件</b>：餐位越多，一顿饭能同时接的客人越多</li>
+          <li><b>掌柜工位</b>：柜台摆在大堂，掌柜才上班</li>
+          <li>开局自带 1 桌 4 凳 1 柜台</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="zone-head">
+          <div><div class="zone-name">二楼</div><div class="zone-size">5×5 → 可扩到 7×7</div></div>
+          <div class="zone-glyph" aria-hidden="true">楼</div>
+        </div>
+        <div class="minigrid" id="grid-floor2" style="grid-template-columns:repeat(5,1fr);width:min(152px,56%)" aria-label="二楼 5×5 网格"></div>
+        <div class="legend">
+          <span><i style="background:#e6d3e8"></i>床位（自己摆）</span>
+          <span><i style="background:#c7d4e2"></i>楼梯口</span>
+        </div>
+        <ul class="zone-list">
+          <li><b>房间只认二楼的床</b>：接客上限 = 床数，一张床每天只接一位</li>
+          <li>可摆设：床、屏风、兵器架、地毯、花瓶、雕花床</li>
+          <li>二楼 5×5 很快放不下 —— 这才是真正的瓶颈</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="zone-head">
+          <div><div class="zone-name">后院</div><div class="zone-size">5×5 → 可扩到 7×7</div></div>
+          <div class="zone-glyph" aria-hidden="true">院</div>
+        </div>
+        <div class="minigrid" id="grid-yard" style="grid-template-columns:repeat(5,1fr);width:min(152px,56%)" aria-label="后院 5×5 网格"></div>
+        <div class="legend">
+          <span><i style="background:#d97941"></i>土灶（开局自带）</span>
+        </div>
+        <ul class="zone-list">
+          <li><b>后厨设备</b>：土灶 / 大灶 / 蒸笼 / 烤炉，决定能做哪几档菜</li>
+          <li><b>橱柜、货架</b>：囤货与周转</li>
+          <li><b>狗窝、灯笼</b>：夜里降低对手摸店成功率</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 客人房间 -->
+  <section id="guests">
+    <div class="sec-head"><span class="sec-num">客人</span><h2>房间不是画出来的，是摆出来的</h2></div>
+    <p class="sec-sub">一张床 + 周围 2 格内的家具，自动聚成一间房；家具组合满足条件才出现对应标签。</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>四种房型标签</h3>
+        <div class="chips">
+          <span class="chip">通衢 · 木床即可</span>
+          <span class="chip">静修 · 屏风 + 离入口远 + 房内无桌椅</span>
+          <span class="chip">兵器 · 兵器架 + 地毯</span>
+          <span class="chip gold">雅室 · 花瓶 + 雕花床</span>
+        </div>
+        <p class="small muted" style="margin-top:10px;">按 <kbd>T</kbd> 挂牌。一间房一次只能卖一个标签，吸引对应客群；有掌柜时标签房还能多收 4 两。</p>
+      </div>
+      <div class="card">
+        <h3>雇不雇掌柜，差别很大</h3>
+        <p class="small muted" style="margin-bottom:6px;"><b>没掌柜（默认）</b>：先到先住。客人住进不合心意的房，扣 5 满意度，也拿不到溢价。</p>
+        <p class="small muted"><b>有掌柜</b>（<kbd>P</kbd> 雇佣）：只给客人对得上标签的房；没有就不将就，客人走人，日结写明原因。</p>
+      </div>
+    </div>
+    <div class="grid g3" style="margin-top:14px;">
+      <div class="card"><h3>满意度</h3><p class="small muted">当日的情绪分：接待涨、住错房和等太久掉。日结高分每位入住赏钱、涨声誉，低分掉声誉。</p></div>
+      <div class="card"><h3>声誉</h3><p class="small muted">长期账：决定对街三家对手抢走你多少客流。接待 +1.5，差评 −3，闹事 −5。</p></div>
+      <div class="card"><h3>流失归因</h3><p class="small muted">客人没留下，日结会写清原因：没空房 / 没挂牌房 / 没菜可做 / 等太久。照着补短板就行。</p></div>
+    </div>
+  </section>
+
+  <!-- 菜谱后厨 -->
+  <section id="food">
+    <div class="sec-head"><span class="sec-num">菜谱</span><h2>后院有什么设备，就卖什么菜</h2></div>
+    <p class="sec-sub">菜单每天在售 3–5 道；设备不够的菜在菜单里是灰的，写了「需 XX」。</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>菜档阶梯</h3>
+        <ul class="zone-list">
+          <li><b>土灶</b>（开局自带）：只能做 3 道基础家常</li>
+          <li><b>大灶</b>：解锁硬菜与炭火烤肉</li>
+          <li><b>蒸笼</b>：解锁 2 道蒸菜（粉蒸肉 / 桂花糕）</li>
+          <li><b>烤炉</b>：解锁烤制菜，可替代大灶做炭火烤肉</li>
+        </ul>
+        <p class="small muted" style="margin-top:8px;">菜谱共 12 道静态菜：3 道土灶家常 + 3 道大灶 + 2 道蒸菜 + 4 道势力独家菜。</p>
+      </div>
+      <div class="card">
+        <h3>把菜卖得更好</h3>
+        <ul class="zone-list">
+          <li><b>火候</b>：同一道菜卖多了会升级，出菜更快（最高 3 级）</li>
+          <li><b>招牌研发</b>：60 两 + 酒肉各 2，造一道自家招牌，更贵更快更受点</li>
+          <li><b>时令菜</b>：每 6 天换一轮，过了季换下一道</li>
+          <li><b>排行客流</b>：在售菜单均价够高，第二天客流上下限会涨</li>
+        </ul>
+      </div>
+    </div>
+    <div class="callout"><b>菜单键：</b> <kbd>J</kbd> 菜单与采买 · <kbd>C</kbd> 雇 / 解雇厨子 · <kbd>K</kbd> 自己下厨。厨子不在又没人按 <kbd>K</kbd>，菜端不出来。</div>
+  </section>
+
+  <!-- 银两扩建 -->
+  <section id="money">
+    <div class="sec-head"><span class="sec-num">银两</span><h2>钱怎么来，地怎么扩</h2></div>
+    <div class="grid g3">
+      <div class="card">
+        <span class="tag">收入</span>
+        <h3>住店 + 吃饭</h3>
+        <p class="small muted">房费按夜、餐费按客，入住时才结算。委托奖励、事件选项、对街之外都是额外进项。</p>
+      </div>
+      <div class="card">
+        <span class="tag">支出</span>
+        <h3>家具 · 扩建 · 工钱</h3>
+        <p class="small muted">买家具、扩地、员工日薪、每日进货；摆错家具再卖会亏差价，<kbd>Ctrl+Z</kbd> 可撤销。</p>
+      </div>
+      <div class="card">
+        <span class="tag">账房 <kbd>Y</kbd></span>
+        <h3>升级客栈 · 钱庄借还</h3>
+        <p class="small muted">四个等级解锁高级家具、更高房费与更多客流；缺钱可借，但日息会越滚越多，记得还。</p>
+      </div>
+    </div>
+    <div class="table-wrap" style="margin-top:14px;">
+      <table>
+        <thead><tr><th>扩建当前区（<kbd>F5</kbd>）</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td><b>每区最多 2 次</b>，每次横竖各 +1 格</td><td>大堂 7×7 → 8×8 → 9×9；二楼 / 后院 5×5 → 6×6 → 7×7</td></tr>
+          <tr><td><b>价格</b>：80 两起，按三区累计次数每次 +40</td><td>依次 80 / 120 / 160 / 200 / 240 / 280 两</td></tr>
+          <tr><td><b>扩建奖励</b>：每次当日客流 +2</td><td>否则扩建只给格子、纯亏；左下方不挪，家具不用重新摆</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout"><b>开局剧本：</b>「破败路边店」150 两 / 声誉 45（默认，够买 3 张床 + 1 扇屏风）；「繁华镇店」90 两 / 声誉 60。先选剧本，再选难度。</div>
+  </section>
+
+  <!-- 员工 -->
+  <section id="staff">
+    <div class="sec-head"><span class="sec-num">伙计</span><h2>六种人手，各有各的用处</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th style="width:120px;">岗位</th><th style="width:88px;">按键</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td><b>店小二</b></td><td><kbd>H</kbd></td><td>跑堂送菜，客人不用等掌柜 / 老板亲自端</td></tr>
+          <tr><td><b>厨子</b></td><td><kbd>C</kbd></td><td>自动出菜；不雇则要你按 <kbd>K</kbd> 自己下厨</td></tr>
+          <tr><td><b>掌柜</b></td><td><kbd>P</kbd></td><td>按标签精挑客人、收标签溢价；不雇则先到先住</td></tr>
+          <tr><td><b>说书人</b></td><td>—</td><td>在岗时夜里多 1 个行动点（或客栈到 3 级也有）</td></tr>
+          <tr><td><b>护院</b></td><td>—</td><td>在岗 + 后院有兵器架，才拦得住踢馆</td></tr>
+          <tr><td><b>包打听</b></td><td>—</td><td>做完乞儿三步链后在账房免费入职；每天晨报报昨夜动向与情报</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout"><b>日薪提醒：</b>每人每天都要发工钱。人雇多了、店却没扩，日结会教你做人。</div>
+  </section>
+
+  <!-- 夜战对手 -->
+  <section id="night">
+    <div class="sec-head"><span class="sec-num">夜战</span><h2>打烊之后，才是暗战</h2></div>
+    <p class="sec-sub">日结关掉面板后入夜。偷菜 / 造谣靠成功率，硬上限 75%、下限 5%；<b>失败只扣声誉，不罚银两</b>。</p>
+    <div class="acts">
+      <div class="act red">
+        <h4>偷菜</h4>
+        <p>成功率约 35%，轻功 / 刀法每级 +10%，对手声誉越高越难得手。偷成的菜能上菜单，但占在售名额，卖得便宜些。</p>
+      </div>
+      <div class="act">
+        <h4>造谣</h4>
+        <p>成功率约 45%，说书人每级 +8%。成功压对手声誉，失败自己掉声誉。</p>
+      </div>
+      <div class="act gold">
+        <h4>收买</h4>
+        <p>花 12 两必成，压对手声誉 6 点，不反噬也不惹警觉。对手声誉掉到 10 直接关门退场。</p>
+      </div>
+      <div class="act">
+        <h4>守夜</h4>
+        <p>必定拦住今夜来摸店的对手；后院狗窝 / 灯笼还能再压摸店概率。</p>
+      </div>
+    </div>
+    <div class="grid g3" style="margin-top:14px;">
+      <div class="card">
+        <h3>悦来</h3><p class="small muted">开局声誉 70，老店底子。稳步经营，前期它分走的客流最多。</p>
+      </div>
+      <div class="card">
+        <h3>醉仙楼</h3><p class="small muted">开局 55，声誉涨得快。中期追上来的那位。</p>
+      </div>
+      <div class="card">
+        <h3>黑风栈</h3><p class="small muted">开局 40，记仇：夜里摸店概率 35%，被压声誉会反击。</p>
+      </div>
+    </div>
+    <div class="callout"><b>对手阶段：</b>声誉 ≥80「扩张」、≤25「拼命」、≤10「关门」退场。关门的不再抢客，也不值得你浪费行动点。</div>
+  </section>
+
+  <!-- 主线结局 -->
+  <section id="story">
+    <div class="sec-head"><span class="sec-num">故事</span><h2>委托、正邪与三种结局</h2></div>
+    <div class="grid g2">
+      <div class="card">
+        <h3>委托与主线</h3>
+        <p class="small muted">按 <kbd>L</kbd> 看委托：共 19 条（主线 12 条 5 章 + 支线 7 条），奖励银两、声誉、家具。<br>拿到家具奖励按 <kbd>G</kbd> 免费落位。主线章节要等前一章全部完成才解锁。</p>
+      </div>
+      <div class="card">
+        <h3>正邪与结局</h3>
+        <p class="small muted">事件里每个选项都会把「正邪值」往侠义或邪道推一点（−100 ~ +100）。<br>完成第 5 章时按正邪值裁定结局：<b>侠义 / 邪道 / 中立</b>。好感和势力账不算数，立场是你自己选出来的。</p>
+      </div>
+    </div>
+    <div class="callout"><b>其他内容：</b>按 <kbd>I</kbd> 开图鉴（见过的客人、摆过的家具）；成就 12 条在后台悄悄判定。</div>
+  </section>
+
+  <!-- 操作表 -->
+  <section id="keys">
+    <div class="sec-head"><span class="sec-num">按键</span><h2>操作速查</h2></div>
+    <div class="keys">
+      <div class="keybox">
+        <div class="krow"><span class="k"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span><span class="d">切到 大堂 / 二楼 / 后院</span></div>
+        <div class="krow"><span class="k"><kbd>WASD</kbd><kbd>QE</kbd><kbd>滚轮</kbd></span><span class="d">相机平移 / 旋转 / 缩放</span></div>
+        <div class="krow"><span class="k"><kbd>B</kbd></span><span class="d">开关家具铺</span></div>
+        <div class="krow"><span class="k"><kbd>R</kbd></span><span class="d">拖拽中旋转 90°（转不开自动夹一格）</span></div>
+        <div class="krow"><span class="k"><kbd>Delete</kbd></span><span class="d">拖拽中删除（不退款）</span></div>
+        <div class="krow"><span class="k"><kbd>Ctrl+Z</kbd><kbd>Ctrl+Y</kbd></span><span class="d">撤销 / 重做（含购买退钱）</span></div>
+        <div class="krow"><span class="k"><kbd>Esc</kbd></span><span class="d">取消拖拽 / 关栈顶面板</span></div>
+        <div class="krow"><span class="k"><kbd>J</kbd></span><span class="d">今日菜单（配菜 + 采买）</span></div>
+        <div class="krow"><span class="k"><kbd>T</kbd></span><span class="d">客房挂牌</span></div>
+        <div class="krow"><span class="k"><kbd>Y</kbd></span><span class="d">账房（升级 + 钱庄借还）</span></div>
+        <div class="krow"><span class="k"><kbd>L</kbd></span><span class="d">委托面板</span></div>
+      </div>
+      <div class="keybox">
+        <div class="krow"><span class="k"><kbd>H</kbd></span><span class="d">雇 / 解雇店小二</span></div>
+        <div class="krow"><span class="k"><kbd>C</kbd><kbd>K</kbd></span><span class="d">雇厨子 / 自己下厨</span></div>
+        <div class="krow"><span class="k"><kbd>P</kbd></span><span class="d">雇 / 解雇掌柜</span></div>
+        <div class="krow"><span class="k"><kbd>G</kbd></span><span class="d">领委托奖励家具（免费落位）</span></div>
+        <div class="krow"><span class="k"><kbd>F5</kbd></span><span class="d">扩建当前区</span></div>
+        <div class="krow"><span class="k"><kbd>F3</kbd></span><span class="d">立刻打烊结算</span></div>
+        <div class="krow"><span class="k"><kbd>F4</kbd></span><span class="d">立刻来一位客人</span></div>
+        <div class="krow"><span class="k"><kbd>F6</kbd></span><span class="d">1× / 2× / 4× 倍速</span></div>
+        <div class="krow"><span class="k"><kbd>F8</kbd></span><span class="d">重开一局（家具清空、银两归位）</span></div>
+        <div class="krow"><span class="k"><kbd>I</kbd></span><span class="d">图鉴</span></div>
+        <div class="krow"><span class="k"><kbd>M</kbd></span><span class="d">静音（音效 + BGM）</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 新手四条 -->
+  <section id="tips">
+    <div class="sec-head"><span class="sec-num">心法</span><h2>新手四条</h2></div>
+    <div class="tips">
+      <div class="tip">
+        <h4>先开门，再扩建</h4>
+        <p>开局先买 2–3 张床 + 屏风把第一天的客人接住；先扩建再营业，钱花出去了收入却没涨。</p>
+      </div>
+      <div class="tip">
+        <h4>床才是接客上限</h4>
+        <p>大堂大不大只影响餐位，接多少客人只看二楼有几张床。扩地优先扩二楼。</p>
+      </div>
+      <div class="tip">
+        <h4>先看设备再买菜谱</h4>
+        <p>后院只有土灶时只能卖 3 道家常，攒钱买大灶 / 蒸笼解锁硬菜，菜单留 1 道便宜菜兜底。</p>
+      </div>
+      <div class="tip">
+        <h4>声誉是长期账</h4>
+        <p>满意度是一天的情绪，声誉是对街抢客的依据。差评和闹事最伤声誉，宁可少接也别硬接。</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="seal-mini">清 风 客 栈</div>
+    <div>单机客栈经营原型 · 布置即决策 · 掌柜手册</div>
+  </div>
+</footer>
+
+<script>
+(function(){
+  // 三区迷你网格：左下角为逻辑原点 (0,0)，渲染时上方是 z 最大行
+  function renderGrid(el, w, h, marks){
+    if(!el) return;
+    var map = {};
+    (marks || []).forEach(function(m){ map[m.x + "," + m.z] = m.cls; });
+    var count = w * h;
+    el.style.aspectRatio = w + " / " + h;
+    var frag = document.createDocumentFragment();
+    for(var z = h - 1; z >= 0; z--){
+      for(var x = 0; x < w; x++){
+        var d = document.createElement("div");
+        var cls = map[x + "," + z];
+        d.className = "cell" + (cls ? " " + cls : "");
+        frag.appendChild(d);
+      }
+    }
+    el.appendChild(frag);
+  }
+
+  var hallMarks = [
+    {x:2, z:3, cls:"stool"}, {x:4, z:3, cls:"stool"},
+    {x:3, z:2, cls:"stool"}, {x:3, z:4, cls:"stool"},
+    {x:3, z:3, cls:"table"},
+    {x:5, z:6, cls:"counter"}, {x:6, z:6, cls:"counter"},
+    {x:0, z:0, cls:"entry"}, {x:5, z:1, cls:"stair"}
+  ];
+  renderGrid(document.getElementById("grid-hall"), 7, 7, hallMarks);
+  renderGrid(document.getElementById("grid-floor2"), 5, 5, [{x:4, z:0, cls:"stair"}]);
+  renderGrid(document.getElementById("grid-yard"), 5, 5, [{x:0, z:0, cls:"stove"}]);
+})();
+</script>
+</body>
+</html>
