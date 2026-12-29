@@ -13,13 +13,25 @@
 | `Assets/Editor/FurnitureModelCheck.cs` | 自检（菜单 `Tools/客栈/自检 家具模型`）：21 件 FBX 齐全、面数 ≥ 80、不超 `gridSize`、pivot 居中贴地、材质全是调色板材质；报告写 `Temp/furniture_model_report.txt` |
 | `doc/furniture-models-preview.png` | 总览渲染图（Cycles，1920×1200） |
 
-## 与现有「拼件方块」的关系
+## 与现有「拼件方块」的关系（已整件替换）
 
-- 项目现行玩法家具仍是 `Assets/Prefabs/Furniture/<id>.prefab`（`FurnitureShapes.json` 拼件方块，`Tools/gen_furniture_prefabs.py` 生成，`Tools/check_furniture_prefabs.py` 逐件数 MeshFilter / 子节点数）。
-- 本次**没有替换现有 prefab**，也不改任何数值 / 存档 / 占位规则 —— 全量自检保持 36/36 PASS。
-- 模型作为可用的美术资产放进了 `Assets/Models/Furniture/`：拖进场景 / 挂到任意节点即可用，材质自动对上调色板。后续若要让游戏里生效，两条路：
-  1. **整件替换**：`FurnitureGenerator` 加一个 FBX 分支（用 `Assets/Models/Furniture/<id>.fbx` 的网格替换拼件），同时改 `check_furniture_prefabs.py` 的子节点计数规则；
-  2. **并存**：prefab 加一个 `Model` 子节点挂 FBX、隐藏原拼件，等视觉验收后再删拼件。
+2026-12-29：21 件家具 prefab 已**整件替换**为 FBX 模型做视觉，玩法数值 / 存档 / 占位规则一律未动，全量自检 36/36 PASS。
+
+| 项 | 说明 |
+| :--- | :--- |
+| prefab 结构 | 根 `<id>`（原根 fileID 保留，`FurnitureData.prefab` 引用不断）+ `Collider`（BoxCollider，尺寸仍按 `FurnitureShapes.json` 包围盒算）+ `Model`（MeshFilter + MeshRenderer：`m_Mesh` 引用 `Assets/Models/Furniture/<id>.fbx`，多材质引用 `Assets/Materials/Furniture/*.mat`） |
+| 旧拼件 | 启用的 prefab 里已无内置 Cube 子节点；`FurnitureShapes.json` 仍保留，用于碰撞盒尺寸与「外观表完整性」自检，并在某件缺 FBX 时作为退回外观 |
+| 重建入口 | Unity 菜单 `客栈/刷新家具外观`，或批处理 `Unity.exe -batchMode -projectPath D:/workspace/hotel_unity -executeMethod FurnitureGenerator.RefreshPrefabs -logFile Temp/batch_refreshfurniture.log -quit`（`FurnitureGenerator.CreatePrefab` 有 FBX 走 `BuildFromModel`，用 `LoadPrefabContents` 保留根 fileID） |
+| 脚本 | `Tools/gen_furniture_prefabs.py` 改为**跳过有 FBX 的件**（只生成配色材质，不再写拼件版 prefab）；`Tools/check_furniture_prefabs.py` 按有无 FBX 分两套结构校验（当前 21 个模型版全过） |
+| 自检 | `FurnitureModelCheck` 新增「prefab 已整件替换」：模型网格引用本件 FBX、无残留内置 Cube、prefab 材质全是调色板材质、有 BoxCollider（21/21 通过） |
+| 渲染 | FBX 导入器关压缩 / 可读；材质映射由 `FurnitureModelPostprocessor` 按名对回调色板材质，改色调色板 `.mat` 即可 |
+
+批处理校验命令：
+
+```bash
+Unity.exe -batchMode -projectPath D:/workspace/hotel_unity -executeMethod FurnitureModelCheck.Run -logFile Temp/batch_modelcheck.log -quit
+python Tools/check_furniture_prefabs.py
+```
 
 ## 尺寸速查（米；占地 = 格数 × 1m）
 

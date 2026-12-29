@@ -3,6 +3,12 @@
 """
 按 Assets/Data/FurnitureShapes.json 生成家具 prefab（以及家具配色材质）。
 
+2026-12-29 起：21 件家具已有 Blender FBX 模型（Assets/Models/Furniture/<id>.fbx），
+prefab 视觉「整件替换」由 Unity 菜单「客栈/刷新家具外观」（FurnitureGenerator.RefreshPrefabs）
+生成（根 + Collider + Model，Model 引用 FBX 网格与调色板材质）。
+本脚本**跳过已有 FBX 模型的件**（不再写拼件版 prefab），只生成配色材质，
+并为没有 FBX 的新家具保留拼件版生成/校验（check_furniture_prefabs.py 也按有无 FBX 分两套规则）。
+
 为什么要这个脚本：
   prefab 的外观是「拼件」（桌板 + 四条腿 + 牙板……），手写 YAML 一百多个方块不现实；
   而 Unity 这边不能 batchmode（编辑器占用工程），所以用脚本直接产出 prefab 文本。
@@ -474,7 +480,15 @@ def main():
     total_parts = 0
     report = []
     kept = 0
+    model_skipped = 0
     for shape in shapes:
+        # 2026-12-29 整件替换：有 Blender FBX 模型的件，prefab 由 Unity 菜单「客栈/刷新家具外观」
+        # 生成（根 + Collider + Model，Model 引用 FBX 网格），这里不再写拼件版，免得把它冲掉。
+        fbx_meta = os.path.join(ROOT, "Assets/Models/Furniture", shape["id"] + ".fbx.meta")
+        if os.path.exists(fbx_meta):
+            model_skipped += 1
+            report.append((shape["id"], "FBX", "跳过"))
+            continue
         ids = legacy_root_ids(shape["id"])
         if ids:
             kept += 1
@@ -489,9 +503,11 @@ def main():
 
     print(f"{'id':16s} 拼件  YAML行")
     for pid, n, lines in report:
-        print(f"{pid:16s} {n:4d} {lines:6d}")
-    print(f"\n共 {len(shapes)} 个 prefab、{total_parts} 个拼件、{len(PALETTE)} 种配色"
-          f"、复用 {kept} 个已有根节点 fileID"
+        print(f"{pid:16s} {str(n):>4} {str(lines):>6}")
+    skipped_note = (f"、跳过 {model_skipped} 个已有 FBX 模型的 prefab"
+                    f"（视觉由 Unity 菜单「客栈/刷新家具外观」按 FBX 生成）" if model_skipped else "")
+    print(f"\n共 {len(shapes) - model_skipped} 个拼件版 prefab、{total_parts} 个拼件、{len(PALETTE)} 种配色"
+          f"、复用 {kept} 个已有根节点 fileID{skipped_note}"
           + ("（--check 未落盘）" if check_only else ""))
 
 

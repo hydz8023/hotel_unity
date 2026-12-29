@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""家具 prefab 结构自检：父子对称、引用可解析、材质存在、不出格。"""
+"""家具 prefab 结构自检：父子对称、引用可解析、材质存在、不出格。
+
+2026-12-29 起家具视觉整件替换为 Blender FBX 模型（Assets/Models/Furniture/<id>.fbx）：
+有 FBX 的件按「根 + Collider + Model」校验（Model 的 m_Mesh 引用 FBX、材质是调色板材质），
+没有 FBX 的件仍按旧「拼件方块」规则校验（留给未来新增、尚未建模的家具）。
+"""
 import json
 import os
 import re
@@ -9,6 +14,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREFAB_DIR = os.path.join(ROOT, "Assets/Prefabs/Furniture")
 MAT_DIR = os.path.join(ROOT, "Assets/Materials/Furniture")
+MODEL_DIR = os.path.join(ROOT, "Assets/Models/Furniture")
+BUILTIN_CUBE_GUID = "0000000000000000e000000000000000"
 SHAPES = json.load(open(os.path.join(ROOT, "Assets/Data/FurnitureShapes.json"), encoding="utf-8"))
 
 problems = []
@@ -38,6 +45,16 @@ for fn in os.listdir(PREFAB_DIR):
         if line.startswith("guid:"):
             prefab_guid[fn[:-len(".prefab.meta")]] = line.split(":", 1)[1].strip()
 
+def model_guid(pid):
+    meta = os.path.join(MODEL_DIR, pid + ".fbx.meta")
+    if not os.path.exists(meta):
+        return None
+    for line in open(meta, encoding="utf-8"):
+        if line.startswith("guid:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
 footprints = {}
 for fn in os.listdir(os.path.join(ROOT, "Assets/Data")):
     if not fn.endswith(".asset") or fn == "FurnitureDatabase.asset":
@@ -61,11 +78,28 @@ for shape in SHAPES["shapes"]:
     colliders = re.findall(r"--- !u!65 &(\d+)\nBoxCollider:", text)
 
     n_parts = len(shape["parts"])
-    check(go_count == n_parts + 2, f"{pid}: GameObject {go_count} != 拼件 {n_parts}+2")
-    check(len(trs) == n_parts + 2, f"{pid}: Transform 数不对 {len(trs)}")
-    check(len(meshes) == n_parts, f"{pid}: MeshFilter {len(meshes)} != {n_parts}")
-    check(len(renderers) == n_parts, f"{pid}: MeshRenderer {len(renderers)} != {n_parts}")
-    check(len(colliders) == 1, f"{pid}: BoxCollider 应正好 1 个，实际 {len(colliders)}")
+    fbx_guid = model_guid(pid)
+    if fbx_guid:
+        # 模型版（整件替换）：根 + Collider(BoxCollider) + Model(MeshFilter + MeshRenderer)
+        check(go_count == 3, f"{pid}: GameObject {go_count} != 根+Collider+Model")
+        check(len(trs) == 3, f"{pid}: Transform 数不对 {len(trs)}")
+        check(len(meshes) == 1, f"{pid}: MeshFilter {len(meshes)} != 1")
+        check(len(renderers) == 1, f"{pid}: MeshRenderer {len(renderers)} != 1")
+        check(len(colliders) == 1, f"{pid}: BoxCollider 应正好 1 个，实际 {len(colliders)}")
+        check(re.search(r"m_Name: Model\b", text) is not None, f"{pid}: 缺 Model 子节点")
+        m_mesh = re.search(r"m_Mesh: \{fileID: -?\d+, guid: (\w+), type: 3\}", text)
+        check(m_mesh is not None and m_mesh.group(1) == fbx_guid,
+              f"{pid}: m_Mesh 没有引用 {pid}.fbx（{fbx_guid}）")
+        check(BUILTIN_CUBE_GUID not in text, f"{pid}: 模型版 prefab 里还残留内置 Cube 拼件")
+        expect_kids = 2
+    else:
+        # 旧拼件版（还没有 FBX 模型的家具）
+        check(go_count == n_parts + 2, f"{pid}: GameObject {go_count} != 拼件 {n_parts}+2")
+        check(len(trs) == n_parts + 2, f"{pid}: Transform 数不对 {len(trs)}")
+        check(len(meshes) == n_parts, f"{pid}: MeshFilter {len(meshes)} != {n_parts}")
+        check(len(renderers) == n_parts, f"{pid}: MeshRenderer {len(renderers)} != {n_parts}")
+        check(len(colliders) == 1, f"{pid}: BoxCollider 应正好 1 个，实际 {len(colliders)}")
+        expect_kids = n_parts + 1
 
     # 父子对称：根 Transform 的 m_Children 与每个子 Transform 的 m_Father 互为引用
     root_tr = re.search(r"--- !u!4 &(\d+)\nTransform:(?:(?!--- !u).)*?m_Father: \{fileID: 0\}", text, re.S)
@@ -76,13 +110,15 @@ for shape in SHAPES["shapes"]:
         # Unity 重存后的 prefab 可能写成 `m_Children:`（无尾空格），两种都兼容
         listed = re.findall(r"m_Children:[ \t]*\n((?:  - \{fileID: \d+\}\n)+)", block)
         kids = re.findall(r"fileID: (\d+)", listed[0]) if listed else []
-        check(len(kids) == n_parts + 1, f"{pid}: 根 m_Children {len(kids)} != {n_parts + 1}")
+        check(len(kids) == expect_kids, f"{pid}: 根 m_Children {len(kids)} != {expect_kids}")
         for kid in kids:
             km = re.search(r"--- !u!4 &" + kid + r"\nTransform:(?:(?!--- !u).)*?m_Father: \{fileID: (\d+)\}", text, re.S)
             check(km is not None and km.group(1) == rtid, f"{pid}: 子 Transform {kid} 的 m_Father 不是根")
 
-    # 材质引用都存在
-    for guid in re.findall(r"m_Materials:\n  - \{fileID: 2100000, guid: (\w+), type: 2\}", text):
+    # 材质引用都存在（模型版一个 MeshRenderer 挂多行材质，逐行找）
+    mat_refs = re.findall(r"- \{fileID: 2100000, guid: (\w+), type: 2\}", text)
+    check(len(mat_refs) >= 1, f"{pid}: prefab 里没有任何材质引用")
+    for guid in mat_refs:
         check(guid in mat_guids, f"{pid}: 材质 guid {guid} 在 Assets/Materials/Furniture 里找不到")
 
     # 不出格、不埋地、不飘
@@ -122,10 +158,11 @@ for shape in SHAPES["shapes"]:
     else:
         check(False, f"{pid}: 缺 Assets/Data/{pid}.asset")
 
-print(f"检查 {len(SHAPES['shapes'])} 个 prefab、{sum(len(s['parts']) for s in SHAPES['shapes'])} 个拼件")
+modeled = sum(1 for s in SHAPES["shapes"] if model_guid(s["id"]))
+print(f"检查 {len(SHAPES['shapes'])} 个 prefab（FBX 模型版 {modeled} 个 / 拼件版 {len(SHAPES['shapes']) - modeled} 个）")
 if problems:
     print(f"\n发现 {len(problems)} 个问题：")
     for p in problems:
         print("  -", p)
     sys.exit(1)
-print("全部通过：父子对称、材质可解析、拼件不出格不埋地")
+print("全部通过：父子对称、材质可解析、模型引用可解析、不出格不埋地")

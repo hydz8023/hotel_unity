@@ -20,6 +20,8 @@ public static class FurnitureGenerator
     private const string DatabasePath = "Assets/Data/FurnitureDatabase.asset";
     private const string ShapePath = "Assets/Data/FurnitureShapes.json";
     private const string MaterialFolder = "Assets/Materials/Furniture";
+    /// <summary>Blender 导出的家具模型（整件替换拼件外观）。缺 <id>.fbx 时退回拼件。</summary>
+    private const string ModelFolder = "Assets/Models/Furniture";
 
     /// <summary>碰撞盒最小尺寸：薄片（地毯）和细杆（花瓶）太小会点不中。</summary>
     private const float MinColliderXZ = 0.4f;
@@ -115,7 +117,7 @@ public static class FurnitureGenerator
         AssetDatabase.Refresh();
 
         int repaired = RepairPrefabReferences();
-        Debug.Log($"[FurnitureGenerator] 已按外观表重建 {FurnitureIds.Length} 个家具 prefab（未改动家具数值）"
+        Debug.Log($"[FurnitureGenerator] 已重建 {FurnitureIds.Length} 个家具 prefab（有 FBX 模型的整件替换、缺模型的按拼件表；未改动家具数值）"
                   + (repaired > 0 ? $"，并修复了 {repaired} 个空引用。" : "。"));
     }
 
@@ -329,17 +331,49 @@ public static class FurnitureGenerator
 
     private static void CreatePrefab(string id, Spec spec)
     {
-        // 根节点 pivot 贴地：所有拼件的位置都是「离地米数」，root 本身永远是 0
-        GameObject root = new GameObject(id);
+        string path = $"{PrefabFolder}/{id}.prefab";
+        bool hasModel = AssetDatabase.LoadAssetAtPath<GameObject>($"{ModelFolder}/{id}.fbx") != null;
 
-        if (LoadShapes().TryGetValue(id, out ShapeEntry shape) && shape.parts != null && shape.parts.Length > 0)
+        // 已有 prefab 用 LoadPrefabContents 打开再存回：根节点 fileID 不变，
+        // FurnitureData.prefab 的「GUID + 根 fileID」引用不断；新件才新建根。
+        GameObject root;
+        bool loaded = false;
+        if (AssetDatabase.LoadAssetAtPath<GameObject>(path) != null)
+        {
+            root = PrefabUtility.LoadPrefabContents(path);
+            loaded = true;
+            // 清空旧内容（拼件 / 上一版模型 / 碰撞体），只留根
+            for (int i = root.transform.childCount - 1; i >= 0; i--)
+            {
+                Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
+            }
+            foreach (Component c in root.GetComponents<Component>())
+            {
+                if (!(c is Transform))
+                {
+                    Object.DestroyImmediate(c);
+                }
+            }
+        }
+        else
+        {
+            root = new GameObject(id);
+        }
+
+        // 根节点 pivot 贴地：拼件/模型本身都以占地中心地面为原点，root 永远是 0
+        if (hasModel)
+        {
+            // 整件替换：FBX 模型做视觉（2026-12-29 起 21 件都有模型）
+            BuildFromModel(root, id);
+        }
+        else if (LoadShapes().TryGetValue(id, out ShapeEntry shape) && shape.parts != null && shape.parts.Length > 0)
         {
             BuildFromShape(root, shape);
         }
         else
         {
-            // 外观表缺这一件时退回一个方块：宁可难看，也不要生成空 prefab（商店里会变成隐形家具）
-            Debug.LogWarning($"[FurnitureGenerator] 外观表缺 {id}，退回方块外观。");
+            // 外观表和模型都缺这一件时退回一个方块：宁可难看，也不要生成空 prefab（商店里会变成隐形家具）
+            Debug.LogWarning($"[FurnitureGenerator] 外观表与模型都缺 {id}，退回方块外观。");
             GameObject mesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
             mesh.name = "Mesh";
             mesh.transform.SetParent(root.transform, false);
@@ -347,8 +381,123 @@ public static class FurnitureGenerator
             mesh.transform.localScale = spec.scale;
         }
 
-        PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabFolder}/{id}.prefab");
-        Object.DestroyImmediate(root);
+        PrefabUtility.SaveAsPrefabAsset(root, path);
+        if (loaded)
+        {
+            PrefabUtility.UnloadPrefabContents(root);
+        }
+        else
+        {
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    /// <summary>
+    /// 按 Blender 模型（Assets/Models/Furniture/&lt;id&gt;.fbx）整件搭一个家具：
+    /// - Collider 子物体：按外观表包围盒（和拼件路径同一口径；缺表则读模型渲染器包围盒）
+    /// - Model 子物体：MeshFilter + MeshRenderer，直接引用 FBX 里的网格和它的多材质
+    ///   （材质由 FurnitureModelPostprocessor 映射回调色板 Assets/Materials/Furniture/*.mat）
+    /// </summary>
+    private static void BuildFromModel(GameObject root, string id)
+    {
+        string modelPath = $"{ModelFolder}/{id}.fbx";
+        GameObject model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+        MeshFilter[] filters = model.GetComponentsInChildren<MeshFilter>(true);
+        if (filters.Length == 0)
+        {
+            Debug.LogWarning($"[FurnitureGenerator] {modelPath} 里没有网格，退回拼件/方块。");
+            if (LoadShapes().TryGetValue(id, out ShapeEntry fallback) && fallback.parts != null && fallback.parts.Length > 0)
+            {
+                BuildFromShape(root, fallback);
+            }
+            return;
+        }
+
+        float minX, maxX, maxY, minZ, maxZ;
+        if (!TryShapeBounds(id, out minX, out maxX, out maxY, out minZ, out maxZ))
+        {
+            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+            minX = minZ = float.MaxValue;
+            maxX = maxZ = maxY = float.MinValue;
+            foreach (Renderer r in renderers)
+            {
+                Bounds b = r.localBounds;
+                Vector3 c = b.center;
+                minX = Mathf.Min(minX, c.x - b.extents.x);
+                maxX = Mathf.Max(maxX, c.x + b.extents.x);
+                minZ = Mathf.Min(minZ, c.z - b.extents.z);
+                maxZ = Mathf.Max(maxZ, c.z + b.extents.z);
+                maxY = Mathf.Max(maxY, c.y + b.extents.y);
+            }
+        }
+        AddCollider(root, minX, maxX, maxY, minZ, maxZ);
+
+        for (int i = 0; i < filters.Length; i++)
+        {
+            MeshFilter src = filters[i];
+            if (src.sharedMesh == null)
+            {
+                continue;
+            }
+
+            GameObject go = new GameObject(filters.Length == 1 ? "Model" : "Model_" + i);
+            go.transform.SetParent(root.transform, false);
+            // 模型内网格相对 FBX 根的变换（当前导出都是单网格且变换为单位阵）
+            Matrix4x4 local = model.transform.worldToLocalMatrix * src.transform.localToWorldMatrix;
+            go.transform.localPosition = local.GetColumn(3);
+            go.transform.localRotation = local.rotation;
+            go.transform.localScale = local.lossyScale;
+
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = src.sharedMesh;
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            MeshRenderer srcRenderer = src.GetComponent<MeshRenderer>();
+            mr.sharedMaterials = srcRenderer != null ? srcRenderer.sharedMaterials : new Material[0];
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            mr.receiveShadows = true;
+        }
+    }
+
+    /// <summary>按外观表算拼件包围盒（供碰撞盒用）。表里没有该 id 返回 false。</summary>
+    private static bool TryShapeBounds(string id, out float minX, out float maxX, out float maxY,
+                                       out float minZ, out float maxZ)
+    {
+        minX = float.MaxValue;
+        maxX = float.MinValue;
+        maxY = 0f;
+        minZ = float.MaxValue;
+        maxZ = float.MinValue;
+        if (!LoadShapes().TryGetValue(id, out ShapeEntry shape) || shape.parts == null || shape.parts.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (ShapePart part in shape.parts)
+        {
+            Vector3 p = ToVector(part.pos);
+            Vector3 s = ToVector(part.size);
+            minX = Mathf.Min(minX, p.x - s.x * 0.5f);
+            maxX = Mathf.Max(maxX, p.x + s.x * 0.5f);
+            minZ = Mathf.Min(minZ, p.z - s.z * 0.5f);
+            maxZ = Mathf.Max(maxZ, p.z + s.z * 0.5f);
+            maxY = Mathf.Max(maxY, p.y + s.y * 0.5f);
+        }
+        return true;
+    }
+
+    private static void AddCollider(GameObject root, float minX, float maxX, float maxY, float minZ, float maxZ)
+    {
+        Vector3 center = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
+        Vector3 size = new Vector3(
+            Mathf.Max(MinColliderXZ, maxX - minX),
+            Mathf.Max(MinColliderY, maxY),
+            Mathf.Max(MinColliderXZ, maxZ - minZ));
+
+        GameObject colliderGo = new GameObject("Collider");
+        colliderGo.transform.SetParent(root.transform, false);
+        BoxCollider box = colliderGo.AddComponent<BoxCollider>();
+        box.size = size;
+        box.center = new Vector3(center.x, size.y * 0.5f, center.z);
     }
 
     /// <summary>
@@ -373,17 +522,7 @@ public static class FurnitureGenerator
             maxY = Mathf.Max(maxY, p.y + s.y * 0.5f);
         }
 
-        Vector3 center = new Vector3((minX + maxX) * 0.5f, 0f, (minZ + maxZ) * 0.5f);
-        Vector3 size = new Vector3(
-            Mathf.Max(MinColliderXZ, maxX - minX),
-            Mathf.Max(MinColliderY, maxY),
-            Mathf.Max(MinColliderXZ, maxZ - minZ));
-
-        GameObject colliderGo = new GameObject("Collider");
-        colliderGo.transform.SetParent(root.transform, false);
-        BoxCollider box = colliderGo.AddComponent<BoxCollider>();
-        box.size = size;
-        box.center = new Vector3(center.x, size.y * 0.5f, center.z);
+        AddCollider(root, minX, maxX, maxY, minZ, maxZ);
 
         foreach (ShapePart part in shape.parts)
         {

@@ -10,7 +10,8 @@ using UnityEngine;
 /// 1) 每件家具都有对应 FBX，且能加载出网格、面数像件真模型（≥ 80 三角形，不是单块方块）；
 /// 2) 占地不超出 FurnitureData.gridSize（允许 6cm 余量）；
 /// 3) pivot 居中贴地：包围盒 XZ 中心 ±0.25m 内、底面在 y=0 ±0.03m；
-/// 4) 材质全部是 Assets/Materials/Furniture 下的调色板材质（不是 FBX 里嵌的灰色默认材质）。
+/// 4) 材质全部是 Assets/Materials/Furniture 下的调色板材质（不是 FBX 里嵌的灰色默认材质）；
+/// 5) 整件替换已生效：FurnitureData.prefab 的视觉网格引用本件 FBX，没有残留的内置 Cube 拼件。
 /// 全绿才写「通过」；报告固定写到 Temp/furniture_model_report.txt（批处理可读）。
 /// </summary>
 public static class FurnitureModelCheck
@@ -60,8 +61,12 @@ public static class FurnitureModelCheck
                 string problem = Validate(id, instance, data);
                 if (problem == null)
                 {
+                    problem = ValidatePrefab(id, data);
+                }
+                if (problem == null)
+                {
                     passed++;
-                    lines.Add($"✓ {id}：{model.GetComponentsInChildren<MeshFilter>().Length} 网格 / {data.gridSize.x}×{data.gridSize.y} 格");
+                    lines.Add($"✓ {id}：{model.GetComponentsInChildren<MeshFilter>().Length} 网格 / {data.gridSize.x}×{data.gridSize.y} 格 / prefab 已整件替换");
                 }
                 else
                 {
@@ -91,6 +96,80 @@ public static class FurnitureModelCheck
         {
             Debug.LogError(sb.ToString());
         }
+    }
+
+    /// <summary>
+    /// 整件替换校验：FurnitureData.prefab 的视觉是否来自本件 FBX（不是拼件方块）。
+    /// 约定结构：根 + Collider(BoxCollider) + Model(MeshFilter + MeshRenderer，网格引用 FBX 资产)。
+    /// </summary>
+    private static string ValidatePrefab(string id, FurnitureData data)
+    {
+        GameObject prefab = data.prefab != null
+            ? data.prefab
+            : AssetDatabase.LoadAssetAtPath<GameObject>($"Assets/Prefabs/Furniture/{id}.prefab");
+        if (prefab == null)
+        {
+            return "FurnitureData.prefab 为空（商店点了没反应）";
+        }
+
+        string fbxPath = $"{ModelFolder}/{id}.fbx";
+        MeshFilter[] filters = prefab.GetComponentsInChildren<MeshFilter>(true);
+        if (filters.Length == 0)
+        {
+            return "prefab 里没有网格";
+        }
+
+        bool fromModel = false;
+        int staleParts = 0;
+        for (int i = 0; i < filters.Length; i++)
+        {
+            Mesh mesh = filters[i].sharedMesh;
+            if (mesh == null)
+            {
+                continue;
+            }
+            if (AssetDatabase.GetAssetPath(mesh) == fbxPath)
+            {
+                fromModel = true;
+            }
+            else
+            {
+                staleParts++;
+            }
+        }
+        if (!fromModel)
+        {
+            return $"prefab 还没整件替换（{filters.Length} 个网格都不是 {fbxPath}）";
+        }
+        if (staleParts > 0)
+        {
+            return $"prefab 里还残留 {staleParts} 个旧拼件网格";
+        }
+
+        MeshRenderer[] renderers = prefab.GetComponentsInChildren<MeshRenderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Material[] mats = renderers[i].sharedMaterials;
+            for (int m = 0; m < mats.Length; m++)
+            {
+                Material mat = mats[m];
+                if (mat == null)
+                {
+                    return "prefab 模型有空材质";
+                }
+                string matPath = AssetDatabase.GetAssetPath(mat);
+                if (string.IsNullOrEmpty(matPath) || !matPath.StartsWith(MaterialFolder))
+                {
+                    return $"prefab 模型材质 {mat.name} 不是调色板材质（{matPath}）";
+                }
+            }
+        }
+
+        if (prefab.GetComponentInChildren<BoxCollider>(true) == null)
+        {
+            return "prefab 缺 BoxCollider";
+        }
+        return null;
     }
 
     private static string Validate(string id, GameObject instance, FurnitureData data)
