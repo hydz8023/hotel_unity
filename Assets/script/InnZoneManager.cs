@@ -7,10 +7,13 @@ using UnityEngine;
 /// 记住「当前正在操作哪一区」，并负责切区（相机、显隐、交互取消都从这里发出去）。
 ///
 /// 布局约定（场景不需要手动摆三份网格，Awake 里按下面参数建；环境预制体里的
-/// `SecondFloor` / `Courtyard` 根节点偏移必须与这里一致，见 InnZoneDefaults）：
+/// `SecondFloor` / `Courtyard` 根节点偏移必须与这里一致）：
 /// - 大堂 = 场景里原有的 GridSystem（Plane），BaseY=0、中心 (0,0)；
 /// - 二楼 = 建在大堂正上方（BaseY=3.2，水平中心同为 (0,0)）；
-/// - 后院 = 建在大堂后面（BaseY=0，中心 (0,8)）。
+/// - 后院 = 紧贴大堂后墙（BaseY=0、中心 (-2, 0, 7.87)）：前墙外沿与大堂背墙外沿齐平（z=4.93），
+///   院门 (1,0) 与大堂后门 (1,8) 在世界 x 上对齐（都在 -3.5 ~ -2.5），同屏看成一座连着的客栈。
+/// 三区同屏、不按区隐藏（见 InnZones.IsSecondFloorShown：二楼只在操作二楼时展开）。
+/// 点选切区走 <see cref="TryPickZoneCell"/>：点哪块地 / 哪件家具就切哪一区做当前可摆区。
 ///
 /// 只有大堂的网格参与老系统（客人寻路 / 导演 / 扩建）：那些地方仍拿 `InnZoneManager.HallGrid`。
 /// </summary>
@@ -19,14 +22,21 @@ public class InnZoneManager : MonoBehaviour
     /// <summary>二楼根节点相对大堂中心的偏移。环境预制体里 SecondFloor 子根同此值。</summary>
     public static readonly Vector3 DefaultSecondFloorOrigin = new Vector3(0f, 3.2f, 0f);
 
-    /// <summary>后院根节点相对大堂中心的偏移。环境预制体里 Courtyard 子根同此值。</summary>
-    public static readonly Vector3 DefaultCourtyardOrigin = new Vector3(0f, 0f, 8f);
+    /// <summary>
+    /// 后院根节点相对大堂中心的偏移。环境预制体里 Courtyard 子根同此值。
+    /// 2026-12 合体：不再留墙缝——后院前墙外沿贴住大堂背墙外沿（4.93），x 左移 2 m 让院门 (1,0)
+    /// 与大堂后门 (1,8) 世界对齐（都在 x -3.5 ~ -2.5）。z = 4.93 + (2.5 + 0.30 + 0.14) ≈ 7.87。
+    /// </summary>
+    public static readonly Vector3 DefaultCourtyardOrigin = new Vector3(-2f, 0f, 7.87f);
 
-    /// <summary>大堂初建尺寸（Phase 6 起 7×7；场景里 GridSystem.gridSize 应与之一致，环境预制体按它烘焙）。</summary>
-    public static readonly Vector2Int DefaultHallGridSize = new Vector2Int(7, 7);
+    /// <summary>大堂初建尺寸（9×9；场景里 GridSystem.gridSize 应与之一致，环境预制体按它烘焙）。</summary>
+    public static readonly Vector2Int DefaultHallGridSize = new Vector2Int(9, 9);
 
-    /// <summary>二楼 / 后院初建尺寸（5×5）。大堂尺寸看 <see cref="DefaultHallGridSize"/> / 场景主网格。</summary>
-    public static readonly Vector2Int DefaultZoneGridSize = new Vector2Int(5, 5);
+    /// <summary>二楼初建尺寸（9×9，V2 扩成 5 间房位 + 走廊）。</summary>
+    public static readonly Vector2Int DefaultSecondFloorSize = new Vector2Int(9, 9);
+
+    /// <summary>后院初建尺寸（5×5，保持不变）。</summary>
+    public static readonly Vector2Int DefaultCourtyardSize = new Vector2Int(5, 5);
 
     public static InnZoneManager Instance { get; private set; }
 
@@ -35,8 +45,8 @@ public class InnZoneManager : MonoBehaviour
 
     [Header("分区位置与尺寸（运行时按此建立二/三区网格；大堂用场景原有 GridSystem）")]
     [SerializeField] private Vector3 secondFloorOrigin = new Vector3(0f, 3.2f, 0f);
-    [SerializeField] private Vector3 courtyardOrigin = new Vector3(0f, 0f, 8f);
-    [SerializeField] private Vector2Int secondFloorSize = new Vector2Int(5, 5);
+    [SerializeField] private Vector3 courtyardOrigin = new Vector3(-2f, 0f, 7.87f);
+    [SerializeField] private Vector2Int secondFloorSize = new Vector2Int(9, 9);
     [SerializeField] private Vector2Int courtyardSize = new Vector2Int(5, 5);
 
     private readonly List<InnZone> zones = new List<InnZone>();
@@ -79,31 +89,8 @@ public class InnZoneManager : MonoBehaviour
         }
     }
 
-    private void Update()
-    {
-        if (!GameInputGate.AllowsWorldInput)
-        {
-            return;
-        }
-
-        if (UIManager.Instance == null || !UIManager.Instance.IsOpen<HUDPanel>())
-        {
-            return;
-        }
-
-        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1))
-        {
-            Switch(InnZoneId.Hall);
-        }
-        else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2))
-        {
-            Switch(InnZoneId.SecondFloor);
-        }
-        else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3))
-        {
-            Switch(InnZoneId.Courtyard);
-        }
-    }
+    // 页签与数字键 1/2/3 已删：切区只走「点哪块地 / 哪件家具就切哪一区」（FurniturePlacer.HandleGroundClick /
+    // TrySelectFurniture、PlacementPreview 悬停自动切区），以及点楼梯上下楼。
 
     /// <summary>
     /// 建立三区（幂等）。Awake 自动调用；自检在编辑器非 Play 下也可以直接调。
@@ -138,6 +125,7 @@ public class InnZoneManager : MonoBehaviour
         hall.displayName = "大堂";
         hall.grid = hallGrid;
         hall.cameraOffset = CameraController.DefaultOffset;
+        hallGrid.zoneIndex = (int)InnZoneId.Hall;
         zones.Add(hall);
         current = hall;
 
@@ -157,6 +145,7 @@ public class InnZoneManager : MonoBehaviour
         // gridOrigin 是世界中心（XZ）；高度由根节点 Y 给（BaseY）
         grid.gridOrigin = new Vector2(worldPos.x, worldPos.z);
         grid.entryCell = Vector2Int.zero;
+        grid.zoneIndex = (int)id;
 
         InnZone zone = go.AddComponent<InnZone>();
         zone.zoneId = id;
@@ -190,8 +179,31 @@ public class InnZoneManager : MonoBehaviour
         return GetGrid((InnZoneId)zoneIndex);
     }
 
-    /// <summary>切到指定区。已经在当前区时返回 false（不重复发事件、不重置相机）。</summary>
-    public bool Switch(InnZoneId id)
+    /// <summary>
+    /// 把环境风格同步给三区网格（决定 <see cref="InnReservedCells"/> 的固定占位表是否生效）。
+    /// 由 <see cref="InnEnvironmentManager"/> 在实例化环境后调用：0 = 清风（无预留）/ 1 = 同福。
+    /// </summary>
+    public void SetReservedStyle(int style)
+    {
+        if (hallGrid != null)
+        {
+            hallGrid.reservedStyle = style;
+        }
+
+        for (int i = 0; i < zones.Count; i++)
+        {
+            if (zones[i] != null && zones[i].grid != null)
+            {
+                zones[i].grid.reservedStyle = style;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 切到指定区。已经在当前区时返回 false（不重复发事件、不重置相机）。
+    /// focusCamera=false：只改当前可摆区（放置预览在 大堂/后院 之间静默切换用，不搬相机）。
+    /// </summary>
+    public bool Switch(InnZoneId id, bool focusCamera = true)
     {
         if (!built)
         {
@@ -214,7 +226,7 @@ public class InnZoneManager : MonoBehaviour
         }
 
         // 只在运行中动场景相机：编辑器自检也会调 Switch，不能把开发中的场景机位改掉
-        if (Application.isPlaying && Camera.main != null)
+        if (focusCamera && Application.isPlaying && Camera.main != null)
         {
             CameraController camera = Camera.main.GetComponent<CameraController>();
             if (camera != null)
@@ -234,6 +246,58 @@ public class InnZoneManager : MonoBehaviour
     public bool Switch(int zoneIndex)
     {
         return Switch((InnZoneId)zoneIndex);
+    }
+
+    /// <summary>
+    /// 屏幕射线落在哪一区哪一格（点选切区 / 放置预览共用）。
+    /// 大堂与后院永远在场景里可点；二楼只在当前正在操作二楼时（已展开）可点，剖掉时不挡着点楼下。
+    /// 返回 false 表示射线没落到任何一区的格子里（比如点到墙外）。
+    /// </summary>
+    public bool TryPickZoneCell(Ray ray, out InnZoneId zoneId, out Vector2Int cell)
+    {
+        zoneId = CurrentZoneId;
+        cell = default;
+        bool found = false;
+        float best = float.MaxValue;
+        bool upstairs = InnZones.IsSecondFloorShown((int)CurrentZoneId);
+
+        for (int i = 0; i < zones.Count; i++)
+        {
+            InnZone zone = zones[i];
+            if (zone == null || zone.grid == null)
+            {
+                continue;
+            }
+
+            if (zone.zoneId == InnZoneId.SecondFloor && !upstairs)
+            {
+                continue;
+            }
+
+            Plane plane = new Plane(Vector3.up, new Vector3(0f, zone.grid.BaseY, 0f));
+            if (!plane.Raycast(ray, out float enter))
+            {
+                continue;
+            }
+
+            Vector3 point = ray.GetPoint(enter);
+            Vector2Int picked = zone.grid.WorldToCell(point);
+            if (picked.x < 0 || picked.x >= zone.grid.gridSize.x
+                || picked.y < 0 || picked.y >= zone.grid.gridSize.y)
+            {
+                continue;
+            }
+
+            if (enter < best)
+            {
+                best = enter;
+                found = true;
+                zoneId = zone.zoneId;
+                cell = picked;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>

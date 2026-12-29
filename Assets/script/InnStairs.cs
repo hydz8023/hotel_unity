@@ -1,13 +1,14 @@
 using UnityEngine;
 
 /// <summary>
-/// 大堂 ↔ 二楼楼梯口约定（Phase 4；Phase 6 起按区给格坐标）。
+/// 大堂 ↔ 二楼楼梯口约定（Phase 4；Phase 6 起按区给格坐标；V2 起两区统一 (7,1)）。
 ///
 /// 两区楼梯口在**世界 XZ 上是同一个点**，只差每一区自己的 BaseY；「上下楼」就是关掉 agent
-/// 把 y 换到另一区再启用。但三区网格各自以 (0,0) 为中心，初建尺寸不同（大堂 7×7、二楼 5×5），
-/// 同一个世界格落在大堂与二楼的格索引不一样：
-/// - 二楼 5×5（角 (-2.5,-2.5)）的 (4,0) 中心 = 世界 (2.0, -2.0)（最右前一格）；
-/// - 大堂 7×7（角 (-3.5,-3.5)）的 (5,1) 中心 = 同一个世界 (2.0, -2.0)。
+/// 把 y 换到另一区再启用。V2 基准下大堂 9×9 与二楼 9×9 同尺寸同中心（角 (-4.5,-4.5)），
+/// 所以同一格索引在世界 XZ 上自然重合：
+/// - 大堂楼梯占 (7,1)(7,2) 两格，上楼点 (7,1) 中心 = 世界 (3.0, -3.0)；
+/// - 二楼楼梯口占 (7,1)(7,2) 两格，到达点 (7,1) = 同一个世界点。
+/// - 贴 +X 右墙靠前（右边贴墙的是第 8 列，楼梯在第 7 列，第 8 列留作通行）。
 ///
 /// 为什么写死格坐标而不是 (gridSize.x - 1, 0)：<see cref="GridSystem.Expand"/> 往右上长、
 /// 左下角世界坐标与旧格索引都不变，写死的格在扩建后还是同一格、世界位置也不动；
@@ -15,22 +16,22 @@ using UnityEngine;
 /// </summary>
 public static class InnStairs
 {
-    /// <summary>大堂里的上楼点格（初建 7×7 时的 (5,1)）。</summary>
-    public const int HallCellX = 5;
+    /// <summary>大堂里的上楼点格（9×9 的 (7,1)）。</summary>
+    public const int HallCellX = 7;
     public const int HallCellZ = 1;
 
-    /// <summary>二楼里的到达点格（初建 5×5 时的 (4,0)，最右前一格）。</summary>
-    public const int SecondFloorCellX = 4;
-    public const int SecondFloorCellZ = 0;
+    /// <summary>二楼里的到达点格（9×9 的 (7,1)，与大堂楼梯格重合）。</summary>
+    public const int SecondFloorCellX = 7;
+    public const int SecondFloorCellZ = 1;
 
-    /// <summary>旧名（Phase 4 只有 5×5 时两区同格）：给「二楼到达点」保留，(4,0)。</summary>
+    /// <summary>旧名（给「二楼到达点」保留的别名），= (7,1)。</summary>
     public const int CellX = SecondFloorCellX;
     public const int CellZ = SecondFloorCellZ;
 
-    /// <summary>二楼到达点格（同旧 <see cref="Cell"/>）。</summary>
+    /// <summary>二楼到达点格。</summary>
     public static Vector2Int Cell => new Vector2Int(SecondFloorCellX, SecondFloorCellZ);
 
-    /// <summary>该区的楼梯格：二楼 (4,0)；大堂（与后院，未用）(5,1)。两区中心在世界 XZ 对齐。</summary>
+    /// <summary>该区的楼梯格：两区都是 (7,1)（同一世界 XZ）。</summary>
     public static Vector2Int CellFor(InnZoneId zone)
     {
         return zone == InnZoneId.SecondFloor
@@ -49,5 +50,25 @@ public static class InnStairs
     public static bool InBounds(int gridWidth, int gridHeight)
     {
         return InBounds(InnZoneId.SecondFloor, gridWidth, gridHeight);
+    }
+
+    /// <summary>
+    /// 该格是否是本区的楼梯格（(7,1) 或 (7,2) 两格之一）：点楼梯格 = 上楼 / 下楼。
+    /// 后院没有楼梯，恒 false。
+    /// </summary>
+    public static bool IsStairCell(InnZoneId zone, Vector2Int cell)
+    {
+        if (zone != InnZoneId.Hall && zone != InnZoneId.SecondFloor)
+        {
+            return false;
+        }
+
+        Vector2Int origin = CellFor(zone);
+        return cell.x == origin.x && (cell.y == origin.y || cell.y == origin.y + 1);
+    }
+
+    public static bool IsStairCell(InnZoneId zone, int x, int z)
+    {
+        return IsStairCell(zone, new Vector2Int(x, z));
     }
 }

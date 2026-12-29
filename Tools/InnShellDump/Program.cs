@@ -4,13 +4,18 @@ using System.Text.Json;
 // 把 InnShellLayout 的零件表 dump 成 JSON，供 Tools/bake_inn_shell_environment.py 烘焙环境预制体、
 // Tools/preview_inn_shell.py 画等距预览。
 // 两边读同一张表：预制体烘焙（静态 YAML）与运行时扩建共用这份几何。
-// 三区：parts = 大堂；zones = 二楼 / 后院（尺寸默认 5×5，与 InnZoneManager.DefaultZoneGridSize 一致）。
+// 三区：parts = 大堂；zones = 二楼 / 后院。尺寸与风格按参数传：
+//   args: w h outPath [secondW secondH courtW courtH style]
+// 默认 9×9 大堂 + 9×9 二楼 + 5×5 后院、style=0（清风），与 InnZoneManager.Default*Size 一致。
 
-int w = args.Length > 0 ? int.Parse(args[0]) : 5;
-int h = args.Length > 1 ? int.Parse(args[1]) : 5;
+int w = args.Length > 0 ? int.Parse(args[0]) : 9;
+int h = args.Length > 1 ? int.Parse(args[1]) : 9;
 string outPath = args.Length > 2 ? args[2] : "inn_shell.json";
-int zoneW = args.Length > 3 ? int.Parse(args[3]) : 5;
-int zoneH = args.Length > 4 ? int.Parse(args[4]) : 5;
+int secondW = args.Length > 3 ? int.Parse(args[3]) : 9;
+int secondH = args.Length > 4 ? int.Parse(args[4]) : 9;
+int courtW = args.Length > 5 ? int.Parse(args[5]) : 5;
+int courtH = args.Length > 6 ? int.Parse(args[6]) : 5;
+int style = args.Length > 7 ? int.Parse(args[7]) : 0;
 
 static List<Dictionary<string, object>> Dump(List<ShellPart> parts)
 {
@@ -30,19 +35,20 @@ static List<Dictionary<string, object>> Dump(List<ShellPart> parts)
     return list;
 }
 
-var hall = InnShellLayout.Build(w, h, 1f);
-var second = InnShellLayout.BuildSecondFloor(zoneW, zoneH, 1f);
-var courtyard = InnShellLayout.BuildCourtyard(zoneW, zoneH, 1f);
+var hall = InnShellLayout.BuildFor(style, 0, w, h, 1f);
+var second = InnShellLayout.BuildFor(style, 1, secondW, secondH, 1f);
+var courtyard = InnShellLayout.BuildFor(style, 2, courtW, courtH, 1f);
 
 var doc = new Dictionary<string, object>
 {
+    ["style"] = style,
     ["gridW"] = w,
     ["gridH"] = h,
     ["parts"] = Dump(hall),
     ["zones"] = new List<Dictionary<string, object>>
     {
-        new Dictionary<string, object> { ["name"] = "SecondFloor", ["zoneIndex"] = 1, ["w"] = zoneW, ["h"] = zoneH, ["parts"] = Dump(second) },
-        new Dictionary<string, object> { ["name"] = "Courtyard", ["zoneIndex"] = 2, ["w"] = zoneW, ["h"] = zoneH, ["parts"] = Dump(courtyard) },
+        new Dictionary<string, object> { ["name"] = "SecondFloor", ["zoneIndex"] = 1, ["w"] = secondW, ["h"] = secondH, ["parts"] = Dump(second) },
+        new Dictionary<string, object> { ["name"] = "Courtyard", ["zoneIndex"] = 2, ["w"] = courtW, ["h"] = courtH, ["parts"] = Dump(courtyard) },
     },
 };
 

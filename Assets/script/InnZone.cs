@@ -30,6 +30,15 @@ public static class InnZones
     {
         return Label((int)id);
     }
+
+    /// <summary>
+    /// 同屏剖层：二楼叠在大堂正上方（楼板会盖住大堂），只有当前操作二楼时才展开；
+    /// 操作大堂 / 后院时把二楼当剖层收掉。大堂与后院同层，始终同时显示且相连。
+    /// </summary>
+    public static bool IsSecondFloorShown(int activeZoneIndex)
+    {
+        return activeZoneIndex == (int)InnZoneId.SecondFloor;
+    }
 }
 
 /// <summary>

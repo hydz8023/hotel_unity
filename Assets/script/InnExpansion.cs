@@ -3,7 +3,7 @@ using UnityEngine;
 /// <summary>
 /// 扩建（Phase 6 起按区）：付银两把**当前分区**的网格向外扩（X/Z 各 +expandStep 格）。
 ///
-/// - 每区各有基准尺寸与次数上限：大堂 7×7→9×9、二楼 5×5→7×7、后院 5×5→7×7，各 2 次（<see cref="InnConfig.expandMaxTimes"/>）；
+/// - 每区各有基准尺寸与次数上限：大堂 9×9→11×11、二楼 9×9→11×11、后院 5×5→7×7，各 2 次（<see cref="InnConfig.expandMaxTimes"/>）；
 /// - 价格按**三区累计**扩建次数递增（expandCost + 次数 × expandCostGrowth），越往后每扩一格越贵；
 /// - 网格左下角世界坐标保持不变，已放置家具、入口格、客人路径都不需要迁移；
 /// - 网格尺寸随布局一起存档（三区各自一份，见 <see cref="InnLayoutData"/>），重开读档后仍保留；
@@ -25,8 +25,9 @@ public class InnExpansion : MonoBehaviour
     [Tooltip("钱包（留空取 PlayerWallet.Instance）；显式引用留给编辑器自检注入")]
     [SerializeField] private PlayerWallet wallet;
 
-    private static readonly Vector2Int FallbackHallSize = new Vector2Int(7, 7);
+    private static readonly Vector2Int FallbackHallSize = new Vector2Int(9, 9);
     private static readonly Vector2Int FallbackSideSize = new Vector2Int(5, 5);
+    private static readonly Vector2Int FallbackSecondSize = new Vector2Int(9, 9);
 
     /// <summary>当前操作分区（没有分区管理器时按大堂算）。HUD 等外部调用用这个静态入口。</summary>
     public static InnZoneId CurrentZone
@@ -68,13 +69,14 @@ public class InnExpansion : MonoBehaviour
         }
     }
 
-    /// <summary>该区基准尺寸（未扩建时的初建尺寸）：大堂 7×7、二楼/后院 5×5。</summary>
+    /// <summary>该区基准尺寸（未扩建时的初建尺寸）：大堂 9×9、二楼 9×9、后院 5×5。</summary>
     public Vector2Int BaseSize(InnZoneId zone)
     {
         InnConfig cfg = EnsureConfig();
         if (cfg == null)
         {
-            return zone == InnZoneId.Hall ? FallbackHallSize : FallbackSideSize;
+            if (zone == InnZoneId.Hall) return FallbackHallSize;
+            return zone == InnZoneId.SecondFloor ? FallbackSecondSize : FallbackSideSize;
         }
 
         switch (zone)

@@ -17,6 +17,9 @@ public class InnEnvironmentCatalog : ScriptableObject
         public string id;
         public string displayName;
         public GameObject prefab;
+
+        [Tooltip("风格号：0 清风（Default，无固定占位）/ 1 同福（InnReservedCells 预留格生效；与预制体 InnShell.layoutStyle 一致）")]
+        public int style;
     }
 
     public string defaultId = "Default";

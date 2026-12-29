@@ -5,7 +5,7 @@ using UnityEngine.UI;
 /// <summary>
 /// HUD 底部的经营条（Phase 3）：准备行（预估来客 / 固定支出 / 时令菜 / 昨夜情报）+
 /// 大按钮「开门营业」（营业态变「打烊」）+ 打烊确认弹窗。
-/// HUD 预制体里没有这些节点，由 <see cref="HUDPanel"/> 在 Awake 时用代码挂在 HUD 层（全屏，非 HUD 面板卡片）下，同 InnZoneTabBar 的做法；
+/// HUD 预制体里没有这些节点，由 <see cref="HUDPanel"/> 在 Awake 时用代码挂在 HUD 层（全屏，非 HUD 面板卡片）下，由代码按需挂载；
 /// 挂全屏层才能用右下角锚定避开左上角的 HUD 卡片，确认蒙层也才盖得住整屏。
 /// 这里只做表现与确认交互：真正开门 / 打烊一律调 <see cref="InnDirector.ToggleBusiness"/>，
 /// 按钮文案与可点状态全部读 <see cref="InnHudState"/>（判定真源在 InnDayFlow）。

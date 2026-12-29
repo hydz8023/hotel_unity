@@ -93,12 +93,16 @@ public class InnEnvironmentManager : MonoBehaviour
         }
     }
 
-    /// <summary>切区后只显示当前区的建筑壳（二楼在大堂正上方，不隐藏会悬在半空）。</summary>
+    /// <summary>切区后刷新剖层显隐（大堂 + 后院始终在场；二楼只在操作二楼时展开）。</summary>
     private void HandleZoneChanged(InnZone zone)
     {
         ApplyZoneVisibility();
     }
 
+    /// <summary>
+    /// 同屏剖层显隐：大堂与后院是同一层，永远同时显示且相连（不再按区隐藏）；
+    /// 二楼叠在大堂上方（楼板会盖住大堂），只在当前操作二楼时展开，其余时候收掉。
+    /// </summary>
     public void ApplyZoneVisibility()
     {
         if (current == null)
@@ -107,9 +111,10 @@ public class InnEnvironmentManager : MonoBehaviour
         }
 
         InnZoneId active = zones != null ? zones.CurrentZoneId : InnZoneId.Hall;
-        SetShellActive(HallShellName, active == InnZoneId.Hall);
-        SetShellActive(SecondFloorName, active == InnZoneId.SecondFloor);
-        SetShellActive(CourtyardName, active == InnZoneId.Courtyard);
+        bool upstairs = InnZones.IsSecondFloorShown((int)active);
+        SetShellActive(HallShellName, true);
+        SetShellActive(CourtyardName, true);
+        SetShellActive(SecondFloorName, upstairs);
     }
 
     private void SetShellActive(string zoneRootName, bool active)
@@ -199,6 +204,17 @@ public class InnEnvironmentManager : MonoBehaviour
 
         current = instance;
         currentId = entry.id;
+
+        // 风格 → 三区网格的固定占位表（同福：楼梯 / 井 / 灶棚等预留格不可摆家具）
+        if (zones != null)
+        {
+            zones.SetReservedStyle(entry.style);
+        }
+        else if (gridSystem != null)
+        {
+            gridSystem.reservedStyle = entry.style;
+        }
+
         ApplyZoneVisibility();
 
         if (OnEnvironmentShown != null)

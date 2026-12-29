@@ -27,7 +27,7 @@ public struct StarterPlacement
 /// 开局自带家具（Phase 2，设计稿 doc/zone-prep-redesign.md §2.3）：
 /// 大堂 1 张木桌 + 4 张板凳 + 1 个柜台，共 7 格、5 个餐位（木桌 1 + 板凳 4 × 1）。
 /// 位置用**格坐标**描述（左下角为 0,0），世界坐标由 <see cref="BuildLayout"/> 按当前网格换算；
-/// Phase 6 大堂基准改成 7×7 后，格子整体搬到 7×7 的中间与后右角（桌 (3,3)、柜台 (5,6)-(6,6)），
+/// V2 大堂基准改成 9×9 后，格子搬到 9×9 的左前桌位与后右角（桌 (2,2)、四凳 (1,2)(3,2)(2,1)(2,3)、柜台 (7,8)-(8,8)），
 /// 不用碰世界坐标，也不用改 <see cref="BuildLayout"/>。
 ///
 /// Phase 5 追加：**后院自带一口土灶**（stove_01，格 (0,0)）—— 没有它连白粥都煮不了，
@@ -48,18 +48,19 @@ public static class InnStarterLayout
     public const string StoveId = "stove_01";
 
     /// <summary>
-    /// 初始配置（格坐标 = 家具左下角所在格）。布局在 7×7 大堂里：
-    /// 桌在正中 (3,3)，四张板凳围在上下左右；柜台 2×1 贴着后墙最右角 (5,6)-(6,6)。
-    /// 顺序无关紧要，但不能互相重叠（自检会验）。
+    /// 初始配置（格坐标 = 家具左下角所在格）。V2 布局在 9×9 大堂里：
+    /// 桌在左前桌位 (2,2)，四张板凳围在上下左右；柜台 2×1 贴着背墙最右角 (7,8)-(8,8)。
+    /// （桌面五组桌位见 doc/tongfu-inn-layout.md：其余 4 组是玩家自己加桌的空间。）
+    /// 顺序无关紧要，但不能互相重叠（自检会验），也不能压固定占位（楼梯 (7,1)(7,2)、后门 (1,8)）。
     /// </summary>
     public static readonly StarterPlacement[] Items =
     {
-        new StarterPlacement(TableId, 3, 3),
-        new StarterPlacement(StoolId, 2, 3),
-        new StarterPlacement(StoolId, 4, 3),
+        new StarterPlacement(TableId, 2, 2),
+        new StarterPlacement(StoolId, 1, 2),
         new StarterPlacement(StoolId, 3, 2),
-        new StarterPlacement(StoolId, 3, 4),
-        new StarterPlacement(CounterId, 5, 6),
+        new StarterPlacement(StoolId, 2, 1),
+        new StarterPlacement(StoolId, 2, 3),
+        new StarterPlacement(CounterId, 7, 8),
         // Phase 5：后院自带一口土灶（1×2，占 (0,0)-(0,1)）；不摆它新局一道菜都做不了
         new StarterPlacement(StoveId, 0, 0, 0f, (int)InnZoneId.Courtyard),
     };

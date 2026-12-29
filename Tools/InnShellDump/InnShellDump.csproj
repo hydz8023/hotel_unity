@@ -14,5 +14,6 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="../../Assets/script/InnShellLayout.cs" />
+    <Compile Include="../../Assets/script/InnShellLayoutTongfu.cs" />
   </ItemGroup>
 </Project>

@@ -21,11 +21,11 @@ public class InnConfig : ScriptableObject
     [Tooltip("每扩建一次，每日客流上下限各增加多少位。扩建同时给格子与客流，才有正回报")]
     public int expandGuestBonus = 2;
 
-    [Header("空间（Phase 6：大堂 7×7，二楼 / 后院 5×5，按区各自扩建）")]
-    [Tooltip("大堂初始网格尺寸（7×7）；仅作大堂扩建次数的计算基准，实际尺寸看场景 GridSystem")]
-    public Vector2Int gridSize = new Vector2Int(7, 7);
-    [Tooltip("二楼初始网格尺寸（5×5）；运行时网格尺寸看 InnZoneManager.secondFloorSize")]
-    public Vector2Int secondFloorGridSize = new Vector2Int(5, 5);
+    [Header("空间（V2：大堂 9×9，二楼 9×9，后院 5×5，按区各自扩建）")]
+    [Tooltip("大堂初始网格尺寸（9×9）；场景 GridSystem 与 InnConfig.asset 必须一致")]
+    public Vector2Int gridSize = new Vector2Int(9, 9);
+    [Tooltip("二楼初始网格尺寸（9×9）；运行时网格尺寸看 InnZoneManager.secondFloorSize")]
+    public Vector2Int secondFloorGridSize = new Vector2Int(9, 9);
     [Tooltip("后院初始网格尺寸（5×5）；运行时网格尺寸看 InnZoneManager.courtyardSize")]
     public Vector2Int courtyardGridSize = new Vector2Int(5, 5);
     [Tooltip("每次扩建在 X/Z 方向各增加的格数（每区各自 +1 格，左下角不动）")]

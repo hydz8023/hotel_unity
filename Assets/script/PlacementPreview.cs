@@ -68,7 +68,21 @@ public class PlacementPreview : MonoBehaviour
     {
         if (!isPlacing) return;
         if (!GameInputGate.AllowsWorldInput) return;
-        
+        if (Camera.main == null) return;
+
+        Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
+
+        // 同屏剖层后点哪区摆哪区：大堂 / 后院同屏，鼠标悬到哪一区（且这件家具允许摆那里）
+        // 就把当前区静默切过去（不搬相机），预览 / 落位都按那一区的网格算。
+        InnZoneManager zones = InnZoneManager.Instance;
+        if (zones != null
+            && zones.TryPickZoneCell(ray, out InnZoneId hoverZone, out _)
+            && hoverZone != zones.CurrentZoneId
+            && InnBuildRules.AllowedInZone(pendingFurniture, (int)hoverZone))
+        {
+            zones.Switch(hoverZone, false);
+        }
+
         // 预览跟随鼠标（地面高度按当前分区，二楼是抬高的）
         GridSystem grid = ResolveGrid();
         if (grid == null)
@@ -76,8 +90,7 @@ public class PlacementPreview : MonoBehaviour
             return;
         }
 
-        // 放置中切到不允许摆这件家具的分区（按 1/2/3 或点页签）：取消预览，委托奖励会由
-        // Cancelled 回调塞回待领队列，不会丢
+        // 当前区不能摆这件家具：取消预览，委托奖励会由 Cancelled 回调塞回待领队列，不会丢
         int zone = CurrentZoneIndex();
         if (!InnBuildRules.AllowedInZone(pendingFurniture, zone))
         {
@@ -87,7 +100,6 @@ public class PlacementPreview : MonoBehaviour
             return;
         }
 
-        Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
         Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, grid.BaseY, 0f));
         
         if (groundPlane.Raycast(ray, out float enter))
@@ -148,6 +160,7 @@ public class PlacementPreview : MonoBehaviour
 
         // Phase 2：区域不对时先自动切到允许摆的分区（委托奖励可能给床/灶台，玩家这时可能在大堂）；
         // 没有分区管理器或切不过去就拒绝开始，不让玩家进入「怎么放都红」的预览
+        // （同屏后页签/数字键已删：家具只许摆某一区时换区靠这里自动切 + 楼梯点击）
         int zone = CurrentZoneIndex();
         if (!InnBuildRules.AllowedInZone(furniture, zone))
         {

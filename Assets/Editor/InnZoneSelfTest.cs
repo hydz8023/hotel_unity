@@ -12,13 +12,14 @@ using UnityEngine.UI;
 /// 2) 存档 v12 的 zone / y 往返，撤销栈克隆与判等要把 zone/y 一起比；
 /// 3) GridSystem.BaseY：抬高后的网格吸附、取格、入口、占用校验都得落在分区地面；
 /// 4) InnZoneManager.BuildZones：三区位置 / 尺寸 / 网格独立，Switch 的返回值与事件；
-/// 5) HUD 区域页签：三个按钮、点了能切区；
+/// 5) 合体（A 方案）后页签已删：点选网格单元 / 楼梯格能切区，二楼未展开时不参与点选；
 /// 6) 环境预制体里 SecondFloor / Courtyard 子根的位置与 InnShell 分区号；
 /// 7) Phase 2：家具 allowedZoneMask（区域过滤）、开局配置 1 桌 4 凳 1 柜台 = 5 餐位、starter 不可拆。
 /// </summary>
 public static class InnZoneSelfTest
 {
     private const string PrefabPath = "Assets/Prefabs/Environments/InnEnvironment_Default.prefab";
+    private const string TongfuPrefabPath = "Assets/Prefabs/Environments/InnEnvironment_Tongfu.prefab";
 
     private static readonly List<string> failures = new List<string>();
     private static int passed;
@@ -39,6 +40,7 @@ public static class InnZoneSelfTest
         CheckStarterLayout();
         CheckStarterCannotBeRemoved();
         CheckZoneExpansionDefaults();
+        CheckTongfuEnvironment();
 
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("=== 三区自检 ===");
@@ -196,16 +198,16 @@ public static class InnZoneSelfTest
             Check("后院地面 y = 0", Mathf.Approximately(yard.FloorY, 0f));
             Check("二楼中心 (0, 3.2, 0)",
                 (second.CenterWorld - new Vector3(0f, 3.2f, 0f)).sqrMagnitude < 1e-6f);
-            Check("后院中心 (0, 0, 8)",
-                (yard.CenterWorld - new Vector3(0f, 0f, 8f)).sqrMagnitude < 1e-6f);
+            Check("后院中心 (-2, 0, 7.87)",
+                (yard.CenterWorld - new Vector3(-2f, 0f, 7.87f)).sqrMagnitude < 1e-6f);
             Check("三区网格互相独立",
                 hall.grid != null && second.grid != null && yard.grid != null
                 && hall.grid != second.grid && second.grid != yard.grid && hall.grid != yard.grid);
-            Check("分区网格尺寸 5×5、格子 1 米",
-                second.grid.gridSize == new Vector2Int(5, 5) && yard.grid.gridSize == new Vector2Int(5, 5)
+            Check("分区网格尺寸：二楼 9×9 / 后院 5×5、格子 1 米",
+                second.grid.gridSize == new Vector2Int(9, 9) && yard.grid.gridSize == new Vector2Int(5, 5)
                 && Mathf.Approximately(second.grid.cellSize, 1f) && Mathf.Approximately(yard.grid.cellSize, 1f));
-            Check("后院网格原点世界 XZ = (0, 8)",
-                second.grid.gridOrigin == Vector2.zero && yard.grid.gridOrigin == new Vector2(0f, 8f));
+            Check("分区网格原点世界 XZ：二楼 (0, 0) / 后院 (-2, 7.87)",
+                second.grid.gridOrigin == Vector2.zero && yard.grid.gridOrigin == new Vector2(-2f, 7.87f));
             Check("二楼与后院网格挂在管理器下",
                 second.grid.transform.parent == managerGo.transform
                 && yard.grid.transform.parent == managerGo.transform);
@@ -222,20 +224,38 @@ public static class InnZoneSelfTest
             Check("非法分区号不改当前区", !manager.Switch(99) && manager.CurrentZoneId == InnZoneId.Courtyard);
             Check("切回大堂", manager.Switch(InnZoneId.Hall) && manager.CurrentZoneId == InnZoneId.Hall && events == 3);
 
-            // HUD 区域页签（代码搭建，无预制体）
-            InnZoneTabBar bar = InnZoneTabBar.Attach(hudGo.transform, manager);
-            Check("区域页签挂到 HUD 下", bar != null && hudGo.transform.Find("ZoneTabBar") != null);
-            Button[] buttons = hudGo.GetComponentsInChildren<Button>(true);
-            Check("页签按钮 3 个（大堂 / 二楼 / 后院）", buttons.Length == 3);
-            if (buttons.Length == 3)
+            // 合体后页签/数字键已删：切区靠点选网格 / 楼梯格 / 放置预览悬停
+            Check("HUD 下没有区域页签", hudGo.transform.Find("ZoneTabBar") == null
+                && GameObject.Find("ZoneTabBar") == null);
+
+            Ray Down(Vector3 world)
             {
-                buttons[1].onClick.Invoke();
-                Check("点二楼页签切到二楼", manager.CurrentZoneId == InnZoneId.SecondFloor);
-                buttons[2].onClick.Invoke();
-                Check("点后院页签切到后院", manager.CurrentZoneId == InnZoneId.Courtyard);
-                buttons[0].onClick.Invoke();
-                Check("点大堂页签切回大堂", manager.CurrentZoneId == InnZoneId.Hall);
+                return new Ray(world + Vector3.up * 8f, Vector3.down);
             }
+
+            Check("大堂状态：点大堂格命中大堂 (2, 2)",
+                manager.TryPickZoneCell(Down(hall.grid.CellToWorld(new Vector2Int(2, 2))),
+                    out InnZoneId pickZone, out Vector2Int pickCell)
+                && pickZone == InnZoneId.Hall && pickCell == new Vector2Int(2, 2));
+            Check("大堂状态：点后院格命中后院 (1, 1)",
+                manager.TryPickZoneCell(Down(yard.grid.CellToWorld(new Vector2Int(1, 1))),
+                    out pickZone, out pickCell)
+                && pickZone == InnZoneId.Courtyard && pickCell == new Vector2Int(1, 1));
+
+            manager.Switch(InnZoneId.SecondFloor);
+            Check("二楼展开状态：点二楼格命中二楼 (2, 2)",
+                manager.TryPickZoneCell(Down(second.grid.CellToWorld(new Vector2Int(2, 2))),
+                    out pickZone, out pickCell)
+                && pickZone == InnZoneId.SecondFloor && pickCell == new Vector2Int(2, 2));
+            manager.Switch(InnZoneId.Hall);
+
+            Check("楼梯格：大堂 (7,1)/(7,2) 是楼梯，(1,8) 不是",
+                InnStairs.IsStairCell(InnZoneId.Hall, 7, 1)
+                && InnStairs.IsStairCell(InnZoneId.Hall, 7, 2)
+                && !InnStairs.IsStairCell(InnZoneId.Hall, 1, 8));
+            Check("楼梯格：后院没有楼梯格",
+                !InnStairs.IsStairCell(InnZoneId.Courtyard, 7, 1)
+                && !InnStairs.IsStairCell(InnZoneId.Courtyard, 7, 2));
         }
         finally
         {
@@ -269,7 +289,7 @@ public static class InnZoneSelfTest
 
         Check("SecondFloor 局部位置 (0, 3.2, 0)",
             (second.localPosition - InnZoneManager.DefaultSecondFloorOrigin).sqrMagnitude < 1e-6f);
-        Check("Courtyard 局部位置 (0, 0, 8)",
+        Check("Courtyard 局部位置 (-2, 0, 7.87)",
             (yard.localPosition - InnZoneManager.DefaultCourtyardOrigin).sqrMagnitude < 1e-6f);
 
         InnShell secondShell = second.GetComponent<InnShell>();
@@ -278,11 +298,11 @@ public static class InnZoneSelfTest
         Check("Courtyard 挂 InnShell(zone=2)", yardShell != null && yardShell.ZoneIndex == 2);
         Check("两区都烘了 Shell 子节点",
             second.Find("Shell") != null && yard.Find("Shell") != null);
-        Check("大堂烘焙尺寸 = 7×7（Phase 6）",
+        Check("大堂烘焙尺寸 = 9×9",
             prefab.GetComponent<InnShell>().BakedSize == InnZoneManager.DefaultHallGridSize);
-        Check("二楼 / 后院烘焙尺寸 = 5×5",
-            (secondShell == null || secondShell.BakedSize == InnZoneManager.DefaultZoneGridSize)
-            && (yardShell == null || yardShell.BakedSize == InnZoneManager.DefaultZoneGridSize));
+        Check("二楼烘焙尺寸 = 9×9 / 后院烘焙尺寸 = 5×5",
+            (secondShell == null || secondShell.BakedSize == InnZoneManager.DefaultSecondFloorSize)
+            && (yardShell == null || yardShell.BakedSize == InnZoneManager.DefaultCourtyardSize));
     }
 
 
@@ -479,7 +499,7 @@ public static class InnZoneSelfTest
         Check("土灶带 Kitchen 标签", stove != null && stove.providesTags.Contains(FurnitureTag.Kitchen));
         Check("土灶只许摆后院", stove != null && stove.allowedZoneMask == FurnitureData.ZoneMaskCourtyard);
 
-        // 落位：7×7 大堂 + 5×5 后院各自互不重叠、不出界、带对分区（Phase 6 大堂改 7×7）
+        // 落位：9×9 大堂 + 5×5 后院各自互不重叠、不出界、带对分区（V2 大堂 9×9）
         GameObject hallGo = new GameObject("StarterLayoutTest_HallGrid");
         GameObject yardGo = new GameObject("StarterLayoutTest_YardGrid");
         try
@@ -492,8 +512,8 @@ public static class InnZoneSelfTest
 
             GridSystem yard = yardGo.AddComponent<GridSystem>();
             yard.cellSize = 1f;
-            yard.gridOrigin = new Vector2(0f, 8f);
-            yard.gridSize = new Vector2Int(5, 5);
+            yard.gridOrigin = new Vector2(InnZoneManager.DefaultCourtyardOrigin.x, InnZoneManager.DefaultCourtyardOrigin.z);
+            yard.gridSize = InnZoneManager.DefaultCourtyardSize;
             yard.entryCell = Vector2Int.zero;
 
             List<PlacedFurniture> layout = InnStarterLayout.BuildLayout(hall, yard);
@@ -538,7 +558,7 @@ public static class InnZoneSelfTest
             }
 
             Check("初始家具带对分区（大堂/后院）", zoneOk);
-            Check("初始家具全部落在各自网格内（大堂 7×7 / 后院 5×5）", inBounds);
+            Check("初始家具全部落在各自网格内（大堂 9×9 / 后院 5×5）", inBounds);
             Check("大堂初始家具互不重叠（占用表冲突 = 0）", hall.RebuildOccupancy(hallOcc) == 0);
             Check("后院初始家具互不重叠（占用表冲突 = 0）", yard.RebuildOccupancy(yardOcc) == 0);
             Check("只传大堂网格时跳过后院件（返回 6 件）", InnStarterLayout.BuildLayout(hall, null).Count == 6);
@@ -560,16 +580,16 @@ public static class InnZoneSelfTest
             return;
         }
 
-        Check("大堂基准尺寸 7×7", config.gridSize == InnZoneManager.DefaultHallGridSize);
-        Check("二楼基准尺寸 5×5", config.secondFloorGridSize == InnZoneManager.DefaultZoneGridSize);
-        Check("后院基准尺寸 5×5", config.courtyardGridSize == InnZoneManager.DefaultZoneGridSize);
-        Check("每区最多扩建 2 次（大堂 7→9 / 二楼 5→7 / 后院 5→7）", config.expandMaxTimes == 2);
+        Check("大堂基准尺寸 9×9", config.gridSize == InnZoneManager.DefaultHallGridSize);
+        Check("二楼基准尺寸 9×9", config.secondFloorGridSize == InnZoneManager.DefaultSecondFloorSize);
+        Check("后院基准尺寸 5×5", config.courtyardGridSize == InnZoneManager.DefaultCourtyardSize);
+        Check("每区最多扩建 2 次（大堂 9→11 / 二楼 9→11 / 后院 5→7）", config.expandMaxTimes == 2);
         Check("每次扩建 +1 格", config.expandStep == 1);
 
         GridSystem hall = InnZoneManager.ResolveHallGrid();
-        Check("场景大堂网格 = 7×7", hall != null && hall.gridSize == InnZoneManager.DefaultHallGridSize);
+        Check("场景大堂网格 = 9×9", hall != null && hall.gridSize == InnZoneManager.DefaultHallGridSize);
 
-        // 楼梯：两区格索引不同（大堂 7×7 的 (5,1) / 二楼 5×5 的 (4,0)），但中心世界 XZ 对齐在 (2, -2)
+        // 楼梯：V2 两区同一格 (7,1)，世界 XZ 对齐在 (3, -3)
         GameObject hallGo = new GameObject("ZoneExpansionTest_HallGrid");
         GameObject secondGo = new GameObject("ZoneExpansionTest_SecondGrid");
         try
@@ -582,20 +602,20 @@ public static class InnZoneSelfTest
             GridSystem secondGrid = secondGo.AddComponent<GridSystem>();
             secondGrid.cellSize = 1f;
             secondGrid.gridOrigin = Vector2.zero;
-            secondGrid.gridSize = InnZoneManager.DefaultZoneGridSize;
+            secondGrid.gridSize = InnZoneManager.DefaultSecondFloorSize;
 
             Vector3 hallStair = hallGrid.CellToWorld(InnStairs.CellFor(InnZoneId.Hall));
             Vector3 secondStair = secondGrid.CellToWorld(InnStairs.CellFor(InnZoneId.SecondFloor));
-            Check("大堂楼梯格 (5,1)", InnStairs.CellFor(InnZoneId.Hall) == new Vector2Int(5, 1));
-            Check("二楼楼梯格 (4,0)", InnStairs.CellFor(InnZoneId.SecondFloor) == new Vector2Int(4, 0));
-            Check("两区楼梯口世界 XZ 对齐 (2, -2)",
+            Check("大堂楼梯格 (7,1)", InnStairs.CellFor(InnZoneId.Hall) == new Vector2Int(7, 1));
+            Check("二楼楼梯格 (7,1)", InnStairs.CellFor(InnZoneId.SecondFloor) == new Vector2Int(7, 1));
+            Check("两区楼梯口世界 XZ 对齐 (3, -3)",
                 Mathf.Abs(hallStair.x - secondStair.x) < 1e-4f
                 && Mathf.Abs(hallStair.z - secondStair.z) < 1e-4f
-                && Mathf.Abs(hallStair.x - 2f) < 1e-4f
-                && Mathf.Abs(hallStair.z + 2f) < 1e-4f);
-            Check("二楼楼梯格在 5×5 内", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 5));
-            Check("大堂楼梯格不在 5×5 内（7×7 才放得下 (5,1)）",
-                !InnStairs.InBounds(InnZoneId.Hall, 5, 5) && InnStairs.InBounds(InnZoneId.Hall, 7, 7));
+                && Mathf.Abs(hallStair.x - 3f) < 1e-4f
+                && Mathf.Abs(hallStair.z + 3f) < 1e-4f);
+            Check("二楼楼梯格在 9×9 内", InnStairs.InBounds(InnZoneId.SecondFloor, 9, 9));
+            Check("大堂楼梯格不在 7×7 内（9×9 才放得下 (7,1)）",
+                !InnStairs.InBounds(InnZoneId.Hall, 7, 7) && InnStairs.InBounds(InnZoneId.Hall, 9, 9));
         }
         finally
         {
@@ -632,6 +652,143 @@ public static class InnZoneSelfTest
             Object.DestroyImmediate(itemGo);
             Object.DestroyImmediate(host);
         }
+    }
+
+    // ── V2：同福客栈环境 + 固定占位表 ────────────────
+    private static void CheckTongfuEnvironment()
+    {
+        InnEnvironmentCatalog catalog = Resources.Load<InnEnvironmentCatalog>(InnEnvironmentManager.CatalogResourcePath);
+        Check("环境目录存在", catalog != null);
+        if (catalog == null)
+        {
+            return;
+        }
+
+        InnEnvironmentCatalog.Entry tongfu = catalog.Find("Tongfu");
+        Check("环境目录有 Tongfu 条目", tongfu != null && tongfu.prefab != null);
+        Check("Tongfu 风格号 = 1", tongfu != null && tongfu.style == InnReservedCells.StyleTongfu);
+        InnEnvironmentCatalog.Entry def = catalog.Find("Default");
+        Check("Default 风格号 = 0（defaultId 仍是 Default）", def != null && def.style == 0 && catalog.defaultId == "Default");
+
+        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(TongfuPrefabPath);
+        Check("同福预制体存在", prefab != null);
+        if (prefab != null)
+        {
+            InnShell root = prefab.GetComponent<InnShell>();
+            Check("同福预制体根 InnShell 风格 = 1 且分区 0", root != null && root.LayoutStyle == 1 && root.ZoneIndex == 0);
+            Check("同福大堂烘了 Shell 且尺寸 9×9",
+                prefab.transform.Find("Shell") != null && root != null && root.BakedSize == InnZoneManager.DefaultHallGridSize);
+            Transform secondRoot = prefab.transform.Find("SecondFloor");
+            Transform yard = prefab.transform.Find("Courtyard");
+            InnShell secondShell = secondRoot != null ? secondRoot.GetComponent<InnShell>() : null;
+            InnShell yardShell = yard != null ? yard.GetComponent<InnShell>() : null;
+            Check("同福二楼子根（zone=1 / style=1 / 9×9）",
+                secondShell != null && secondShell.ZoneIndex == 1 && secondShell.LayoutStyle == 1
+                && secondShell.BakedSize == InnZoneManager.DefaultSecondFloorSize);
+            Check("同福后院子根（zone=2 / style=1 / 5×5）",
+                yardShell != null && yardShell.ZoneIndex == 2 && yardShell.LayoutStyle == 1
+                && yardShell.BakedSize == InnZoneManager.DefaultCourtyardSize);
+        }
+
+        Check("同福大堂预留楼梯两格 (7,1)(7,2)",
+            InnReservedCells.IsReserved(1, InnZoneId.Hall, 7, 1) && InnReservedCells.IsReserved(1, InnZoneId.Hall, 7, 2)
+            && !InnReservedCells.IsReserved(1, InnZoneId.Hall, 6, 1));
+        Check("清风无预留格", !InnReservedCells.IsReserved(0, InnZoneId.Hall, 7, 1));
+        Check("同福后院预留灶棚/井/磨/院门 7 格",
+            InnReservedCells.TongfuCourtyard.Length == 7
+            && InnReservedCells.IsReserved(1, InnZoneId.Courtyard, 3, 3)
+            && InnReservedCells.IsReserved(1, InnZoneId.Courtyard, 4, 4)
+            && InnReservedCells.IsReserved(1, InnZoneId.Courtyard, 4, 2)
+            && InnReservedCells.IsReserved(1, InnZoneId.Courtyard, 0, 4)
+            && InnReservedCells.IsReserved(1, InnZoneId.Courtyard, 1, 0));
+
+        GameObject go = new GameObject("TongfuReservedTest_Grid");
+        try
+        {
+            GridSystem grid = go.AddComponent<GridSystem>();
+            grid.cellSize = 1f;
+            grid.gridOrigin = Vector2.zero;
+            grid.gridSize = InnZoneManager.DefaultHallGridSize;
+            grid.entryCell = Vector2Int.zero;
+            grid.zoneIndex = (int)InnZoneId.Hall;
+
+            // IsPositionAvailable 吃的是格角吸附点（SnapToGrid），不是格心 CellToWorld
+            System.Func<int, int, Vector3> corner = (cx, cz) => grid.SnapToGrid(
+                new Vector3(-grid.gridSize.x * 0.5f + cx, 0f, -grid.gridSize.y * 0.5f + cz));
+
+            grid.reservedStyle = 0;
+            Check("清风：楼梯格可摆家具", grid.IsPositionAvailable(corner(7, 1), Vector2Int.one));
+            grid.reservedStyle = InnReservedCells.StyleTongfu;
+            Check("同福：大堂楼梯格 (7,1)(7,2) 不可摆",
+                !grid.IsPositionAvailable(corner(7, 1), Vector2Int.one)
+                && !grid.IsPositionAvailable(corner(7, 2), Vector2Int.one));
+            Check("同福：楼梯邻格 (6,1)/(7,0) 仍可摆",
+                grid.IsPositionAvailable(corner(6, 1), Vector2Int.one)
+                && grid.IsPositionAvailable(corner(7, 0), Vector2Int.one));
+            Check("同福：大厅其它格 (2,2) 可摆", grid.IsPositionAvailable(corner(2, 2), Vector2Int.one));
+        }
+        finally
+        {
+            Object.DestroyImmediate(go);
+        }
+
+        string[] labels = { "同福大堂", "同福二楼", "同福后院" };
+        int[] zoneIdx = { 0, 1, 2 };
+        Vector2Int[] sizes =
+        {
+            InnZoneManager.DefaultHallGridSize,
+            InnZoneManager.DefaultSecondFloorSize,
+            InnZoneManager.DefaultCourtyardSize,
+        };
+        HashSet<string> palette = new HashSet<string>(InnShell.PaletteKeys);
+        for (int z = 0; z < 3; z++)
+        {
+            List<ShellPart> parts = InnShellLayout.BuildFor(InnShellLayout.StyleTongfu, zoneIdx[z], sizes[z].x, sizes[z].y, 1f);
+            HashSet<string> names = new HashSet<string>();
+            bool unique = true, colorOk = true, aboveGround = true;
+            string plaque = null;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                ShellPart p = parts[i];
+                if (!names.Add(p.name)) unique = false;
+                if (p.color == "text") plaque = p.text;
+                else if (!palette.Contains(p.color)) colorOk = false;
+                if (!p.name.StartsWith("floor_") && p.y - p.sy * 0.5f < -0.012f) aboveGround = false;
+            }
+
+            Check($"{labels[z]}零件名唯一", unique);
+            Check($"{labels[z]}配色都在 PaletteKeys 里", colorOk);
+            Check($"{labels[z]}除地板外不埋地", aboveGround);
+            if (zoneIdx[z] == 0)
+            {
+                Check("同福匾额写「同福客栈」", plaque == "同福客栈");
+            }
+        }
+
+        List<ShellPart> hall = InnShellLayout.BuildFor(InnShellLayout.StyleTongfu, 0, 9, 9, 1f);
+        bool hasStairs = false, hasCurtain = false, hasMenu = false, hasShrine = false;
+        for (int i = 0; i < hall.Count; i++)
+        {
+            string n = hall[i].name;
+            if (n.StartsWith("stairs_")) hasStairs = true;
+            if (n == "backdoor_curtain") hasCurtain = true;
+            if (n == "menu_board") hasMenu = true;
+            if (n == "shrine_robe") hasShrine = true;
+        }
+        Check("同福大堂有楼梯", hasStairs);
+        Check("同福大堂有后门帘", hasCurtain);
+        Check("同福大堂有菜单牌", hasMenu);
+        Check("同福大堂有关公像", hasShrine);
+
+        List<ShellPart> second = InnShellLayout.BuildFor(InnShellLayout.StyleTongfu, 1, 9, 9, 1f);
+        bool hasHole = false, hasPartition = false;
+        for (int i = 0; i < second.Count; i++)
+        {
+            if (second[i].name == "stairwell_hole") hasHole = true;
+            if (second[i].name.StartsWith("part2_")) hasPartition = true;
+        }
+        Check("同福二楼有楼梯口", hasHole);
+        Check("同福二楼有客房隔断", hasPartition);
     }
 
     private static void Check(string label, bool ok)

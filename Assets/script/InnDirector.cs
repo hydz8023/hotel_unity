@@ -4620,7 +4620,7 @@ public class InnDirector : MonoBehaviour
             furniturePlacer.ClearAll();
         }
 
-        // Phase 6：扩建按区算 —— 三区各自缩回基准尺寸（大堂 7×7 / 二楼 5×5 / 后院 5×5）
+        // Phase 6：扩建按区算 —— 三区各自缩回基准尺寸（V2：大堂 9×9 / 二楼 9×9 / 后院 5×5）
         // Expand 支持负增量：从扩建后的尺寸缩回基准，左下角世界坐标同样保持不变
         if (InnZoneManager.Instance != null)
         {

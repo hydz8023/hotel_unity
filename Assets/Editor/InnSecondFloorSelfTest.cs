@@ -9,7 +9,7 @@ using UnityEngine.AI;
 /// 只查脱离场景也能钉死的口径：
 /// 1) 房间只认二楼床、同区家具才归房（大堂地毯不算二楼床头上）；
 /// 2) 房间 key 带分区（大堂沿用旧格式，二楼 "1_x_z"），挂牌导出/导入带 zone 往返；
-/// 3) 楼梯格固定 (4, 0)，扩建不跟着跑；
+/// 3) 楼梯格固定 (7, 1)（V2 起两区同格、同一世界 XZ (3,-3)），扩建不跟着跑；
 /// 4) 二楼 NavMesh 烘焙资产存在且顶面在二楼地面高度（客人上楼寻路的前提）。
 /// 真正的上下楼动画（走楼梯 → 传送 → 床上躺下 → 下楼离店）靠编辑器实跑验证。
 /// </summary>
@@ -169,19 +169,19 @@ public static class InnSecondFloorSelfTest
 
     private static void CheckStairs()
     {
-        // Phase 6：大堂 7×7 与二楼 5×5 的格索引不同（世界 XZ 对齐在 (2,-2)）
-        Check("二楼楼梯格 x = 4", InnStairs.CellX, 4);
-        Check("二楼楼梯格 z = 0", InnStairs.CellZ, 0);
-        Check("二楼楼梯格坐标", InnStairs.Cell, new Vector2Int(4, 0));
-        Check("二楼楼梯格 = CellFor(SecondFloor)", InnStairs.CellFor(InnZoneId.SecondFloor), new Vector2Int(4, 0));
-        Check("大堂楼梯格 = (5,1)（7×7 同世界位置）", InnStairs.CellFor(InnZoneId.Hall), new Vector2Int(5, 1));
-        Check("二楼楼梯格在初建 5×5 内", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 5), true);
-        Check("网格宽 4 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 4, 5), false);
-        Check("网格高 0 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 0), false);
-        Check("二楼楼梯格取初建 5×5 最右前一格",
-            InnStairs.SecondFloorCellX, InnZoneManager.DefaultZoneGridSize.x - 1);
-        Check("大堂楼梯格在初建 7×7 内", InnStairs.InBounds(InnZoneId.Hall, 7, 7), true);
-        Check("大堂楼梯格不在 5×5 内", InnStairs.InBounds(InnZoneId.Hall, 5, 5), false);
+        // V2（基准 9×9）：大堂与二楼楼梯格统一 (7,1)，世界 XZ 对齐在 (3,-3)
+        Check("二楼楼梯格 x = 7", InnStairs.CellX, 7);
+        Check("二楼楼梯格 z = 1", InnStairs.CellZ, 1);
+        Check("二楼楼梯格坐标", InnStairs.Cell, new Vector2Int(7, 1));
+        Check("二楼楼梯格 = CellFor(SecondFloor)", InnStairs.CellFor(InnZoneId.SecondFloor), new Vector2Int(7, 1));
+        Check("大堂楼梯格 = (7,1)（两区同格）", InnStairs.CellFor(InnZoneId.Hall), new Vector2Int(7, 1));
+        Check("二楼楼梯格在初建 9×9 内", InnStairs.InBounds(InnZoneId.SecondFloor, 9, 9), true);
+        Check("网格宽 7 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 7, 9), false);
+        Check("网格高 1 时二楼楼梯越界", InnStairs.InBounds(InnZoneId.SecondFloor, 9, 1), false);
+        Check("二楼楼梯格不在 5×5 内", InnStairs.InBounds(InnZoneId.SecondFloor, 5, 5), false);
+        Check("大堂楼梯格在初建 9×9 内（基准尺寸 - 2）",
+            InnStairs.InBounds(InnZoneId.Hall, InnZoneManager.DefaultHallGridSize.x, InnZoneManager.DefaultHallGridSize.y), true);
+        Check("大堂楼梯格不在 7×7 内", InnStairs.InBounds(InnZoneId.Hall, 7, 7), false);
     }
 
     // ── 4. 二楼 NavMesh 烘焙资产 ───────────────────────
@@ -211,12 +211,12 @@ public static class InnSecondFloorSelfTest
                 Check("二楼 NavMesh 顶面高度 = 二楼地面", Mathf.Abs(hit.position.y - floorY) < 0.05f, true);
             }
 
-            // 楼梯格（二楼到达点）也必须在面上。Phase 6：二楼网格 5×5 居中 (0,0)，楼梯格按二楼的格索引算
+            // 楼梯格（二楼到达点）也必须在面上。V2：二楼网格 9×9 居中 (0,0)，楼梯格按二楼的格索引算
             GridSystem hall = Object.FindObjectOfType<GridSystem>();
             if (hall != null)
             {
                 float cell = hall.cellSize;
-                Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+                Vector2Int zoneSize = InnZoneManager.DefaultSecondFloorSize;
                 Vector2Int stairCell = InnStairs.CellFor(InnZoneId.SecondFloor);
                 Vector2 corner = new Vector2(
                     -zoneSize.x * cell * 0.5f,

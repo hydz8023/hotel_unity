@@ -29,7 +29,7 @@ public class FurniturePlacer : MonoBehaviour
     private List<GameObject> placedFurnitures = new List<GameObject>();
     private GridSystem dragGrid;            // 当前拖动家具所在分区的网格（大堂以外区域不共用主网格）
     private int dragZone = 0;
-    private InnZoneManager zoneManager;     // 切区时按 FurnitureItem.zone 显隐家具，避免二楼家具悬在大堂上方
+    private InnZoneManager zoneManager;     // 切区时刷新家具显隐（同屏剖层：二楼家具随二楼一起收放）
 
     // 撤销/重做：只认布局快照，见 InnLayoutHistory 的说明
     private readonly LayoutHistory history = new LayoutHistory();
@@ -149,12 +149,13 @@ public class FurniturePlacer : MonoBehaviour
     }
 
     /// <summary>
-    /// 只显示当前区的家具（二楼就在大堂正上方，不隐藏的话切回大堂会看见家具悬在半空）。
+    /// 同屏剖层：大堂与后院的家具永远显示（同层、同屏）；二楼家具随二楼一起展开/收掉
+    /// （二楼叠在大堂正上方，不隐藏会看见家具悬在大堂半空）。
     /// 隐藏只关对象显隐，家具仍在 placedFurnitures 里，占用表 / 存档 / 经营快照照常读得到。
     /// </summary>
     public void RefreshZoneVisibility()
     {
-        int active = CurrentZoneIndex;
+        bool upstairs = InnZones.IsSecondFloorShown(CurrentZoneIndex);
         for (int i = 0; i < placedFurnitures.Count; i++)
         {
             GameObject furniture = placedFurnitures[i];
@@ -165,7 +166,7 @@ public class FurniturePlacer : MonoBehaviour
 
             FurnitureItem item = furniture.GetComponent<FurnitureItem>();
             int zone = item != null ? NormalizeZone(item.zone) : 0;
-            bool show = zone == active;
+            bool show = zone != (int)InnZoneId.SecondFloor || upstairs;
             if (furniture.activeSelf != show)
             {
                 furniture.SetActive(show);
@@ -227,7 +228,11 @@ public class FurniturePlacer : MonoBehaviour
 
         if (Input.GetMouseButtonDown(0))
         {
-            TrySelectFurniture();
+            // 点中家具就拖它（跨区会自动切过去）；点空地则按落点自动切当前区 / 点楼梯上下楼
+            if (!TrySelectFurniture())
+            {
+                HandleGroundClick();
+            }
         }
         else if (Input.GetMouseButton(0) && isDragging)
         {
@@ -284,10 +289,56 @@ public class FurniturePlacer : MonoBehaviour
     }
     
     /// <summary>
-    /// 选中家具
+    /// 点空地：按落点自动切当前可摆区（大堂 / 后院同屏，点哪区就是哪区）；
+    /// 点楼梯格 = 上二楼 / 从二楼楼梯口回大堂。放置预览进行中交给 PlacementPreview 处理，不在这里切。
     /// </summary>
-    void TrySelectFurniture()
+    void HandleGroundClick()
     {
+        if (Camera.main == null)
+        {
+            return;
+        }
+
+        PlacementPreview preview = FindObjectOfType<PlacementPreview>();
+        if (preview != null && preview.IsPlacing)
+        {
+            return;
+        }
+
+        InnZoneManager zones = InnZoneManager.Instance;
+        if (zones == null || !zones.TryPickZoneCell(Camera.main.ScreenPointToRay(Input.mousePosition),
+                out InnZoneId zoneId, out Vector2Int cell))
+        {
+            return;
+        }
+
+        if (InnStairs.IsStairCell(zoneId, cell))
+        {
+            InnZoneId dest = zoneId == InnZoneId.SecondFloor ? InnZoneId.Hall : InnZoneId.SecondFloor;
+            if (zones.Switch(dest))
+            {
+                UIToast.Show(dest == InnZoneId.SecondFloor ? "上二楼" : "回大堂", 1.5f);
+            }
+            return;
+        }
+
+        if (zoneId != zones.CurrentZoneId)
+        {
+            zones.Switch(zoneId);
+        }
+    }
+
+    /// <summary>
+    /// 选中家具；返回 true 表示点中了家具（已进入拖拽/选中）。
+    /// 跨区（大堂 ↔ 后院同屏）点中家具会自动把当前区切过去，不再拦着不让点。
+    /// </summary>
+    bool TrySelectFurniture()
+    {
+        if (Camera.main == null)
+        {
+            return false;
+        }
+
         Ray ray = Camera.main.ScreenPointToRay(Input.mousePosition);
         RaycastHit hit;
         
@@ -298,18 +349,17 @@ public class FurniturePlacer : MonoBehaviour
             FurnitureItem furnitureItem = hit.collider.GetComponentInParent<FurnitureItem>();
             if (furnitureItem != null)
             {
-                // 只允许操作当前分区的家具：在二楼视角点到大堂的家具（反之亦然）不该拖走
                 dragZone = NormalizeZone(furnitureItem.zone);
                 InnZoneManager zones = InnZoneManager.Instance;
                 if (zones != null && dragZone != (int)zones.CurrentZoneId)
                 {
-                    return;
+                    zones.Switch((InnZoneId)dragZone);
                 }
 
                 dragGrid = GridForZone(dragZone);
                 if (dragGrid == null)
                 {
-                    return;
+                    return false;
                 }
 
                 currentDraggingFurniture = furnitureItem.gameObject;
@@ -330,8 +380,11 @@ public class FurniturePlacer : MonoBehaviour
                 // 家具动起来的那一刻就把它的 NavMesh 洞关掉：carveOnlyStationary 在物体移动期间
                 // 不会更新洞的位置，不关的话客人/跑堂会从家具"将要"占的地方穿过去
                 InnObstacle.SetCarving(currentDraggingFurniture, false);
+                return true;
             }
         }
+
+        return false;
     }
     
     /// <summary>
@@ -1138,7 +1191,7 @@ public class FurniturePlacer : MonoBehaviour
         history.Clear();
     }
 
-    /// <summary>某分区的基准网格尺寸（Phase 6：大堂 7×7、二楼/后院 5×5；配置缺失时兜底）。</summary>
+    /// <summary>某分区的基准网格尺寸（V2：大堂 9×9、二楼 9×9、后院 5×5；配置缺失时兜底）。</summary>
     private Vector2Int ZoneBaseSize(InnZoneId zone)
     {
         if (config == null)
@@ -1148,7 +1201,8 @@ public class FurniturePlacer : MonoBehaviour
 
         if (config == null)
         {
-            return zone == InnZoneId.Hall ? new Vector2Int(7, 7) : new Vector2Int(5, 5);
+            if (zone == InnZoneId.Hall) return InnZoneManager.DefaultHallGridSize;
+            return zone == InnZoneId.SecondFloor ? InnZoneManager.DefaultSecondFloorSize : InnZoneManager.DefaultCourtyardSize;
         }
 
         switch (zone)

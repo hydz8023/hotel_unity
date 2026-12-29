@@ -48,8 +48,9 @@ public static class InnShellBaker
             return;
         }
 
-        Vector2Int size = grid.gridSize;
-        Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+        Vector2Int hallSize = InnZoneManager.DefaultHallGridSize;
+        Vector2Int secondSize = InnZoneManager.DefaultSecondFloorSize;
+        Vector2Int courtSize = InnZoneManager.DefaultCourtyardSize;
         Vector3 secondFloorPos = InnZoneManager.DefaultSecondFloorOrigin;
         Vector3 courtyardPos = InnZoneManager.DefaultCourtyardOrigin;
         float cell = grid.cellSize;
@@ -71,26 +72,27 @@ public static class InnShellBaker
             {
                 InnShell shell = root.GetComponent<InnShell>();
                 shell.SetZone(0);
+                int style = shell.LayoutStyle;
                 Material[] palette = ReadPalette(shell);
                 Mesh cube = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
 
                 // 大堂
                 int removed = DestroyOldShell(shell.transform, ShellName);
-                BuildShellNode(shell.transform, ShellName, shell, size, cell, palette, cube,
+                BuildShellNode(shell.transform, ShellName, shell, hallSize, cell, palette, cube,
                     out int cubes, out int texts, out int lights);
-                shell.MarkBaked(size, cell);
+                shell.MarkBaked(hallSize, cell);
 
-                // 二楼 / 后院：子根各挂一个 InnShell（材质表照抄根节点），下面再挂 Shell
+                // 二楼 / 后院：子根各挂一个 InnShell（材质表与风格照抄根节点），下面再挂 Shell
                 int zoneCubes = 0;
                 int zoneLights = 0;
-                BuildZoneRoot(root.transform, SecondFloorName, 1, secondFloorPos, zoneSize, cell,
+                BuildZoneRoot(root.transform, SecondFloorName, 1, secondFloorPos, secondSize, cell, style,
                     shell, palette, cube, ref zoneCubes, ref zoneLights, ref removed);
-                BuildZoneRoot(root.transform, CourtyardName, 2, courtyardPos, zoneSize, cell,
+                BuildZoneRoot(root.transform, CourtyardName, 2, courtyardPos, courtSize, cell, style,
                     shell, palette, cube, ref zoneCubes, ref zoneLights, ref removed);
 
                 PrefabUtility.SaveAsPrefabAsset(root, paths[i]);
                 baked++;
-                Debug.Log($"[InnShellBaker] 已烘焙 {paths[i]}（大堂 {size.x}×{size.y} + 二楼/后院 {zoneSize.x}×{zoneSize.y}）：" +
+                Debug.Log($"[InnShellBaker] 已烘焙 {paths[i]}（风格 {style}；大堂 {hallSize.x}×{hallSize.y} + 二楼 {secondSize.x}×{secondSize.y} + 后院 {courtSize.x}×{courtSize.y}）：" +
                           $"清理旧对象 {removed} 个，大堂方块 {cubes}、匾额 {texts}、灯 {lights}；分区方块 {zoneCubes}、灯 {zoneLights}。");
             }
             finally
@@ -120,7 +122,9 @@ public static class InnShellBaker
             return;
         }
 
-        Vector2Int zoneSize = InnZoneManager.DefaultZoneGridSize;
+        Vector2Int hallSize = InnZoneManager.DefaultHallGridSize;
+        Vector2Int secondSize = InnZoneManager.DefaultSecondFloorSize;
+        Vector2Int courtSize = InnZoneManager.DefaultCourtyardSize;
         bool allOk = true;
         for (int i = 0; i < paths.Length; i++)
         {
@@ -133,11 +137,12 @@ public static class InnShellBaker
                 continue;
             }
 
-            bool ok = VerifyShell(paths[i], "大堂", shell, grid.gridSize, grid.cellSize);
+            bool ok = VerifyShell(paths[i], "大堂", shell, hallSize, grid.cellSize);
             if (ok)
             {
                 string[] zoneNames = { SecondFloorName, CourtyardName };
                 int[] zoneIds = { 1, 2 };
+                Vector2Int[] zoneSizes = { secondSize, courtSize };
                 for (int z = 0; z < zoneNames.Length && ok; z++)
                 {
                     Transform zoneRoot = asset.transform.Find(zoneNames[z]);
@@ -148,8 +153,14 @@ public static class InnShellBaker
                         ok = false;
                         break;
                     }
+                    if (zoneShell.LayoutStyle != shell.LayoutStyle)
+                    {
+                        Debug.LogError($"[InnShellBaker] 校验失败：{paths[i]} 的 {zoneNames[z]} 风格 {zoneShell.LayoutStyle} 与根节点 {shell.LayoutStyle} 不一致。");
+                        ok = false;
+                        break;
+                    }
 
-                    ok = VerifyShell(paths[i], zoneNames[z], zoneShell, zoneSize, grid.cellSize);
+                    ok = VerifyShell(paths[i], zoneNames[z], zoneShell, zoneSizes[z], grid.cellSize);
                 }
             }
 
@@ -178,7 +189,7 @@ public static class InnShellBaker
             return false;
         }
 
-        List<ShellPart> parts = InnShellLayout.BuildFor(shell.ZoneIndex, size.x, size.y, cell);
+        List<ShellPart> parts = InnShellLayout.BuildFor(shell.LayoutStyle, shell.ZoneIndex, size.x, size.y, cell);
         int expectLights = 0;
         for (int p = 0; p < parts.Count; p++)
         {
@@ -203,7 +214,7 @@ public static class InnShellBaker
     }
 
     private static void BuildZoneRoot(Transform parent, string name, int zoneIndex, Vector3 localPos,
-        Vector2Int size, float cell, InnShell source, Material[] palette, Mesh cube,
+        Vector2Int size, float cell, int style, InnShell source, Material[] palette, Mesh cube,
         ref int cubes, ref int lights, ref int removed)
     {
         Transform old = parent.Find(name);
@@ -220,6 +231,7 @@ public static class InnShellBaker
 
         InnShell zoneShell = zoneGo.AddComponent<InnShell>();
         zoneShell.SetZone(zoneIndex);
+        zoneShell.SetLayoutStyle(style);
         CopyAppearance(source, zoneShell);
         BuildShellNode(zoneShell.transform, ShellName, zoneShell, size, cell, palette, cube,
             out int c, out int t, out int l);
@@ -236,7 +248,7 @@ public static class InnShellBaker
         shellRoot.layer = IgnoreRaycastLayer;
         shellRoot.transform.SetParent(host, false);
 
-        List<ShellPart> parts = InnShellLayout.BuildFor(shell.ZoneIndex, size.x, size.y, cell);
+        List<ShellPart> parts = InnShellLayout.BuildFor(shell.LayoutStyle, shell.ZoneIndex, size.x, size.y, cell);
         cubes = 0;
         texts = 0;
         for (int p = 0; p < parts.Count; p++)
@@ -273,6 +285,9 @@ public static class InnShellBaker
                     srcPalette.GetArrayElementAtIndex(i).objectReferenceValue;
             }
         }
+
+        SerializedProperty style = src.FindProperty("layoutStyle");
+        if (style != null) dst.FindProperty("layoutStyle").intValue = style.intValue;
 
         SerializedProperty cast = src.FindProperty("castShadows");
         SerializedProperty lantern = src.FindProperty("lanternLights");

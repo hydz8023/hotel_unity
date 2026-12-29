@@ -595,7 +595,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   cellSize: 1
   gridOrigin: {x: 0, y: 0}
-  gridSize: {x: 7, y: 7}
+  gridSize: {x: 9, y: 9}
   entryCell: {x: 0, y: 0}
 --- !u!1 &1949271248
 GameObject:
@@ -948,8 +948,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   hallGrid: {fileID: 1794730179}
   secondFloorOrigin: {x: 0, y: 3.2, z: 0}
-  courtyardOrigin: {x: 0, y: 0, z: 8}
-  secondFloorSize: {x: 5, y: 5}
+  courtyardOrigin: {x: -2, y: 0, z: 7.87}
+  secondFloorSize: {x: 9, y: 9}
   courtyardSize: {x: 5, y: 5}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:

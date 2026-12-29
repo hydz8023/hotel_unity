@@ -17,3 +17,8 @@ MonoBehaviour:
   - id: Default
     displayName: "\u521D\u59CB\u5BA2\u6808"
     prefab: {fileID: 1850000002, guid: 416d05af45db4e54b662bc848baa2997, type: 3}
+    style: 0
+  - id: Tongfu
+    displayName: "\u540C\u798F\u5BA2\u6808"
+    prefab: {fileID: 1850000002, guid: f868513797d0cffdd0e705725838ca6b, type: 3}
+    style: 1

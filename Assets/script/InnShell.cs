@@ -10,7 +10,7 @@ using UnityEngine.UI;
 /// **Tools/客栈/烘焙客栈建筑到环境预制体** 写入），运行时由 <see cref="InnEnvironmentManager"/>
 /// 进入游戏后实例化。本组件平时什么都不做，
 /// 只有在**栅格扩建**（gridSize 与 <see cref="bakedSize"/> 不一致）时才清掉旧建筑重搭一遍 ——
-/// 静态摆好的墙没法跟着 5×5 → 9×9 自己外扩，这一步必须留。
+/// 静态摆好的墙没法跟着 9×9 → 11×11 自己外扩，这一步必须留。
 ///
 /// 约定：
 /// - 所有零件**不挂 Collider**：选家具的射线按 `furnitureLayer` 过滤，多一层碰撞体只会添乱；
@@ -32,6 +32,9 @@ public class InnShell : MonoBehaviour
 
     [Header("分区（0 大堂 / 1 二楼 / 2 后院，与 InnZoneId 同值）")]
     [SerializeField] private int zoneIndex;
+
+    [Header("风格（0 清风 Default / 1 同福 Tongfu，与 InnEnvironmentCatalog.Entry.style 一致）")]
+    [SerializeField] private int layoutStyle;
 
     [Header("预制体烘焙（由烘焙工具写入，不要手改）")]
     [Tooltip("预制体里已经摆好的建筑对应的栅格尺寸；与 GridSystem 一致时启动不重建。")]
@@ -82,6 +85,18 @@ public class InnShell : MonoBehaviour
     public void SetZone(int index)
     {
         zoneIndex = index;
+    }
+
+    /// <summary>本组件用哪套零件表：0 清风（InnShellLayout）/ 1 同福（InnShellLayoutTongfu）。</summary>
+    public int LayoutStyle
+    {
+        get { return layoutStyle; }
+    }
+
+    /// <summary>烘焙器写入风格号。</summary>
+    public void SetLayoutStyle(int style)
+    {
+        layoutStyle = style;
     }
 
     private void Start()
@@ -144,7 +159,7 @@ public class InnShell : MonoBehaviour
         builtCell = gridSystem.cellSize;
         shellRoot = EnsureRoot();
 
-        List<ShellPart> parts = InnShellLayout.BuildFor(zoneIndex, builtSize.x, builtSize.y, builtCell);
+        List<ShellPart> parts = InnShellLayout.BuildFor(layoutStyle, zoneIndex, builtSize.x, builtSize.y, builtCell);
         Material[] materials = ResolvePalette();
 
         for (int i = 0; i < parts.Count; i++)

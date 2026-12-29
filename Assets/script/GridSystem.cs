@@ -30,6 +30,12 @@ public class GridSystem : MonoBehaviour
     [Tooltip("入口所在格子（左下角为 0,0），静修需求按到该格的曼哈顿距离判定")]
     public Vector2Int entryCell = Vector2Int.zero;
 
+    [Header("环境占位（由 InnZoneManager / InnEnvironmentManager 同步，一般不用手改）")]
+    [Tooltip("分区编号：0 大堂 / 1 二楼 / 2 后院；查固定占位表用")]
+    [HideInInspector] public int zoneIndex;
+    [Tooltip("环境占位风格：0 清风（无预留）/ 1 同福（按 InnReservedCells 预留格）")]
+    [HideInInspector] public int reservedStyle;
+
     private bool[,] occupiedGrid;  // 占用标记
 
     /// <summary>
@@ -156,6 +162,9 @@ public class GridSystem : MonoBehaviour
         {
             if (cell.x < 0 || cell.x >= gridSize.x || cell.y < 0 || cell.y >= gridSize.y)
                 return false;  // 超出边界
+
+            if (InnReservedCells.IsReserved(reservedStyle, zoneIndex, cell.x, cell.y))
+                return false;  // 固定布景占位（同福环境的楼梯 / 井 / 灶棚等）
 
             if (occupiedGrid[cell.x, cell.y] && !ContainsCell(ignoreCells, cell))
                 return false;  // 被占用

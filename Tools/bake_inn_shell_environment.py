@@ -10,8 +10,8 @@
   不会跟着 5×5 → 9×9 自己外扩，这一步必须留。
 
 用法：
-    python Tools/bake_inn_shell_environment.py                 # 大堂 7×7（二楼/后院各 5×5），写回默认环境预制体
-    python Tools/bake_inn_shell_environment.py --grid 9 9      # 按 9×9 烘焙
+    python Tools/bake_inn_shell_environment.py                 # 烘焙 Default + Tongfu（基准 9×9 大堂 / 9×9 二楼 / 5×5 后院）
+    python Tools/bake_inn_shell_environment.py --prefab Tongfu # 只烘焙同福客栈环境预制体
     python Tools/bake_inn_shell_environment.py --check         # 只核对预制体，不写
     python Tools/bake_inn_shell_environment.py --preview       # 顺带重画 Tools/inn_shell_preview.svg
 
@@ -20,6 +20,7 @@
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -28,8 +29,22 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCENE = os.path.join(ROOT, "Assets", "Prefabs", "Environments", "InnEnvironment_Default.prefab")
+ENV_DIR = os.path.join(ROOT, "Assets", "Prefabs", "Environments")
+DEFAULT_PREFAB = os.path.join(ENV_DIR, "InnEnvironment_Default.prefab")
+TONGFU_PREFAB = os.path.join(ENV_DIR, "InnEnvironment_Tongfu.prefab")
+TIME_SHELL_SCRIPT = os.path.join(ROOT, "Assets", "script", "InnShell.cs.meta")
 DUMP_PROJECT = os.path.join(ROOT, "Tools", "InnShellDump")
+
+# 环境预制体 → 风格号（与 InnEnvironmentCatalog.Entry.style / InnShell.layoutStyle 一致）
+PREFAB_SPECS = [
+    ("Default", DEFAULT_PREFAB, 0),
+    ("Tongfu", TONGFU_PREFAB, 1),
+]
+
+# 三区基准尺寸（与 InnZoneManager.Default*Size 一致）
+HALL_SIZE = (9, 9)
+SECOND_SIZE = (9, 9)
+COURT_SIZE = (5, 5)
 MATERIAL_DIR = os.path.join(ROOT, "Assets", "Materials")
 FONT_META = os.path.join(ROOT, "Assets", "Resources", "Fonts", "NotoSansCJKsc-Regular.otf.meta")
 
@@ -479,10 +494,13 @@ def light_block(cid, go, color, intensity, light_range):
 
 
 # ── 主流程 ────────────────────────────────────────────────
-def run_dump(grid):
+def run_dump(grid, style):
     """调 Tools/InnShellDump 拿零件表；Unity 打不开时也能烘焙。"""
     out = os.path.join(os.environ.get("TEMP", "/tmp"), "inn_shell_bake.json")
-    cmd = ["dotnet", "run", "--project", DUMP_PROJECT, "--", str(grid[0]), str(grid[1]), out]
+    cmd = ["dotnet", "run", "--project", DUMP_PROJECT, "--",
+           str(grid[0]), str(grid[1]), out,
+           str(SECOND_SIZE[0]), str(SECOND_SIZE[1]),
+           str(COURT_SIZE[0]), str(COURT_SIZE[1]), str(style)]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit("[错误] 导出零件表失败：\n%s\n%s" % (proc.stdout, proc.stderr))
@@ -501,8 +519,8 @@ def load_materials():
 
 
 ZONE_ROOT_SPECS = [
-    ("SecondFloor", 1, (0.0, 3.2, 0.0)),   # 与 InnZoneManager.DefaultSecondFloorOrigin 一致
-    ("Courtyard", 2, (0.0, 0.0, 8.0)),     # 与 InnZoneManager.DefaultCourtyardOrigin 一致
+    ("SecondFloor", 1, (0.0, 3.2, 0.0)),     # 与 InnZoneManager.DefaultSecondFloorOrigin 一致
+    ("Courtyard", 2, (-2.0, 0.0, 7.87)),     # 与 InnZoneManager.DefaultCourtyardOrigin 一致（贴大堂背墙、院门对齐）
 ]
 
 
@@ -520,18 +538,19 @@ def child_named(scene, parent_tr, name):
     return None
 
 
-def rewrite_shell_body(body, fid, go, zone_index, grid, cell):
-    """改写一份 InnShell 组件块：换 fileID / 所属 GO，写入分区号与烘焙尺寸。"""
+def rewrite_shell_body(body, fid, go, zone_index, grid, cell, style):
+    """改写一份 InnShell 组件块：换 fileID / 所属 GO，写入分区号、风格号与烘焙尺寸。"""
     body = re.sub(r"^--- !u!114 &\d+", "--- !u!114 &%d" % fid, body, count=1, flags=re.M)
     body = re.sub(r"  m_GameObject: \{fileID: \d+\}",
                   "  m_GameObject: {fileID: %d}" % go, body, count=1)
     body = re.sub(r"  zoneIndex: -?\d+\n", "", body)
+    body = re.sub(r"  layoutStyle: -?\d+\n", "", body)
     body = re.sub(r"  bakedSize: \{x: \d+, y: \d+\}\n", "", body)
     body = re.sub(r"  bakedCell: [\d.]+\n", "", body)
     body = body.replace(
         "  castShadows:",
-        "  zoneIndex: %d\n  bakedSize: {x: %d, y: %d}\n  bakedCell: %s\n  castShadows:"
-        % (zone_index, grid[0], grid[1], num(cell)),
+        "  zoneIndex: %d\n  layoutStyle: %d\n  bakedSize: {x: %d, y: %d}\n  bakedCell: %s\n  castShadows:"
+        % (zone_index, style, grid[0], grid[1], num(cell)),
         1,
     )
     return body
@@ -645,8 +664,8 @@ def build_text(part, shell_tr, ids, font_guid):
     ], canvas_tr
 
 
-def bake(scene, grid):
-    data = run_dump(grid)
+def bake(scene, grid, style):
+    data = run_dump(grid, style)
     materials = load_materials()
     font_guid = guid_of(FONT_META)
     shell_script = guid_of(os.path.join(ROOT, "Assets", "script", "InnShell.cs.meta"))
@@ -664,6 +683,10 @@ def bake(scene, grid):
             break
     if host_mb is None:
         raise SystemExit("[错误] InnEnvironment 根节点上没有 InnShell 组件")
+    host_body = scene.body(host_mb)
+    host_body = re.sub(r"  zoneIndex: -?\d+\n", "", host_body)
+    host_body = re.sub(r"  layoutStyle: -?\d+\n", "", host_body)
+    scene.blocks[host_mb] = (114, host_body)
 
     # 1) 删掉上一次烘焙的 Shell 与两个分区根（整棵子树）
     removed = drop_children_named(scene, host_tr,
@@ -688,7 +711,7 @@ def bake(scene, grid):
         zgo, ztr, zmb = ids.next(), ids.next(), ids.next()
         zshell_tr, zchunks = build_shell_subtree(ztr, zdata["parts"], ids, materials, font_guid)
         zbody = rewrite_shell_body(scene.body(host_mb), zmb, zgo, zone_index,
-                                   (zdata["w"], zdata["h"]), 1.0)
+                                   (zdata["w"], zdata["h"]), 1.0, style)
         chunks.extend([
             go_block(zgo, name, IGNORE_RAYCAST_LAYER, [ztr, zmb]),
             transform_block(ztr, zgo, vec3(*pos), quat_str(0, 0, 0),
@@ -701,20 +724,19 @@ def bake(scene, grid):
     append_chunks(scene, chunks)
     scene.set_children(host_tr, root_children)
 
-    # 4) 根节点 InnShell 写回烘焙尺寸，并补上 zoneIndex: 0
-    set_baked(scene, host_go, grid, 1.0)
+    # 4) 根节点 InnShell 写回烘焙尺寸、风格号，并补上 zoneIndex: 0
+    set_baked(scene, host_go, grid, 1.0, style)
 
     total = len(data["parts"]) + sum(len(z["parts"]) for z in data.get("zones", []))
     return data, removed, total
 
 
-def set_baked(scene, host_go, grid, cell):
-    script = guid_of(os.path.join(ROOT, "Assets", "script", "InnShell.cs.meta"))
+def set_baked(scene, host_go, grid, cell, style):
     for cid in scene.components(host_go):
         cls, body = scene.blocks.get(cid, (0, ""))
-        if cls != 114 or script not in body:
+        if cls != 114 or "guid: %s" % guid_of(TIME_SHELL_SCRIPT) not in body:
             continue
-        scene.blocks[cid] = (114, rewrite_shell_body(body, cid, host_go, 0, grid, cell))
+        scene.blocks[cid] = (114, rewrite_shell_body(body, cid, host_go, 0, grid, cell, style))
         return
     raise SystemExit("[错误] InnEnvironment 上找不到 InnShell 组件")
 
@@ -759,8 +781,8 @@ def verify_shell(scene, label, shell_tr, parts, known_materials, problems):
     print("  %s：方块 %d · 匾额 %d · 灯 %d" % (label, cubes, texts, lights))
 
 
-def verify(scene, data, grid):
-    """烘焙后自检：三区对象数、父子、材质引用、fileID 唯一。"""
+def verify(scene, data, grid, style):
+    """烘焙后自检：三区对象数、父子、材质引用、fileID 唯一、风格号一致。"""
     problems = []
 
     fids = scene.order
@@ -788,6 +810,8 @@ def verify(scene, data, grid):
     else:
         if "zoneIndex: 0" not in hall_body:
             problems.append("InnEnvironment 的 InnShell 缺 zoneIndex: 0")
+        if ("layoutStyle: %d" % style) not in hall_body:
+            problems.append("InnEnvironment 的 layoutStyle 应为 %d" % style)
         if "bakedSize: {x: %d, y: %d}" % (grid[0], grid[1]) not in hall_body:
             problems.append("InnEnvironment 烘焙尺寸不是 %d×%d" % (grid[0], grid[1]))
 
@@ -816,6 +840,8 @@ def verify(scene, data, grid):
         else:
             if ("zoneIndex: %d" % zone_index) not in body:
                 problems.append("%s 的 zoneIndex 应为 %d" % (name, zone_index))
+            if ("layoutStyle: %d" % style) not in body:
+                problems.append("%s 的 layoutStyle 应为 %d" % (name, style))
             if "bakedSize: {x: %d, y: %d}" % (zdata["w"], zdata["h"]) not in body:
                 problems.append("%s 烘焙尺寸不是 %d×%d" % (name, zdata["w"], zdata["h"]))
 
@@ -831,46 +857,85 @@ def verify(scene, data, grid):
     return problems
 
 
+def ensure_prefab(path, style):
+    """同福预制体不存在时从默认预制体裁一份，给新 guid（预制体根结构一样，烘焙会重写 Shell）。"""
+    if os.path.exists(path):
+        return False
+    if not os.path.exists(DEFAULT_PREFAB):
+        raise SystemExit("[错误] 缺少默认环境预制体 %s" % DEFAULT_PREFAB)
+    with open(DEFAULT_PREFAB, encoding="utf-8") as handle:
+        text = handle.read()
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    name = os.path.splitext(os.path.basename(path))[0]
+    guid = hashlib.md5(name.encode("utf-8")).hexdigest()
+    with open(path + ".meta", "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(
+            "fileFormatVersion: 2\n"
+            "guid: %s\n"
+            "PrefabImporter:\n"
+            "  externalObjects: {}\n"
+            "  userData: \n"
+            "  assetBundleName: \n"
+            "  assetBundleVariant: \n" % guid
+        )
+    print("新建预制体 %s（guid %s，风格 %d）" % (os.path.relpath(path, ROOT), guid, style))
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="把客栈建筑烘焙进环境预制体")
-    parser.add_argument("--grid", nargs=2, type=int, default=[7, 7], metavar=("W", "H"))
+    parser.add_argument("--grid", nargs=2, type=int, default=list(HALL_SIZE), metavar=("W", "H"))
+    parser.add_argument("--prefab", default="all", choices=["all", "Default", "Tongfu"])
+    parser.add_argument("--style", type=int, default=None, help="覆盖写入的风格号（默认按预制体：Default=0 / Tongfu=1）")
     parser.add_argument("--check", action="store_true", help="只校验已有烘焙，不重新生成")
     parser.add_argument("--preview", action="store_true", help="顺带重画等距预览图")
     args = parser.parse_args()
 
-    with open(SCENE, encoding="utf-8") as handle:
-        text = handle.read()
-    scene = Scene(text)
+    targets = [s for s in PREFAB_SPECS if args.prefab == "all" or s[0] == args.prefab]
+    exit_code = 0
+    for name, path, default_style in targets:
+        style = default_style if args.style is None else args.style
+        if not os.path.exists(path):
+            if args.check:
+                print("[%s] 预制体不存在：%s" % (name, os.path.relpath(path, ROOT)))
+                exit_code = 1
+                continue
+            ensure_prefab(path, style)
 
-    data = run_dump(tuple(args.grid))
-    print("零件表：%d 件（%d×%d）" % (len(data["parts"]), args.grid[0], args.grid[1]))
+        with open(path, encoding="utf-8") as handle:
+            scene = Scene(handle.read())
 
-    if args.check:
-        problems = verify(scene, data, args.grid)
-        print("校验：" + ("通过" if not problems else "失败"))
+        data = run_dump(tuple(args.grid), style)
+        print("[%s] 风格 %d，零件表：%d 件（大堂 %d×%d，二楼 %s，后院 %s）" % (
+            name, style, len(data["parts"]), args.grid[0], args.grid[1],
+            "×".join(str(z["w"]) for z in data["zones"] if z["name"] == "SecondFloor") + "×" +
+            "".join(str(z["h"]) for z in data["zones"] if z["name"] == "SecondFloor"),
+            "%d×%d" % (next(z["w"] for z in data["zones"] if z["name"] == "Courtyard"),
+                       next(z["h"] for z in data["zones"] if z["name"] == "Courtyard"))))
+
+        if not args.check:
+            data, removed, added = bake(scene, tuple(args.grid), style)
+            print("  清理旧烘焙 %d 个对象，新建 %d 个零件" % (removed, added))
+
+        problems = verify(scene, data, tuple(args.grid), style)
+        print("  校验：" + ("通过" if not problems else "失败"))
         for p in problems:
             print("  ✗ " + p)
-        return 1 if problems else 0
+        if problems:
+            exit_code = 1
+            continue
 
-    data, removed, added = bake(scene, tuple(args.grid))
-    print("清理旧烘焙 %d 个对象，新建 %d 个零件" % (removed, added))
+        if not args.check:
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(scene.text())
+            print("  已写回 %s（%d 个对象）" % (os.path.relpath(path, ROOT), len(scene.order)))
 
-    problems = verify(scene, data, args.grid)
-    if problems:
-        print("校验失败，未写盘：")
-        for p in problems:
-            print("  ✗ " + p)
-        return 1
-
-    with open(SCENE, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(scene.text())
-    print("已写回 %s（%d 个对象）" % (os.path.relpath(SCENE, ROOT), len(scene.order)))
-
-    if args.preview:
+    if exit_code == 0 and args.preview and not args.check:
         subprocess.run([sys.executable, os.path.join(ROOT, "Tools", "preview_inn_shell.py"),
                         os.path.join(os.environ.get("TEMP", "/tmp"), "inn_shell_bake.json")],
                        cwd=ROOT, check=False)
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":
