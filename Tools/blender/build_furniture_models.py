@@ -707,6 +707,16 @@ def main():
     except Exception as exc:  # noqa: BLE001
         print("[render] 跳过：", exc)
 
+    # 3) FBX 导完直接让 Unity 刷新（重建家具 prefab），不用手动跑菜单
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "Tools"))
+        import unity_refresh
+        unity_refresh.run_unity_method(
+            "FurnitureGenerator.RefreshPrefabs", "batch_refreshfurniture.log",
+            title="重建家具 prefab（FBX 整件替换）")
+    except Exception as exc:  # noqa: BLE001
+        print("[刷新] 跳过：", exc)
+
 
 if __name__ == "__main__":
     main()

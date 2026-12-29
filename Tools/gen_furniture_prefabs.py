@@ -510,6 +510,14 @@ def main():
           f"、复用 {kept} 个已有根节点 fileID{skipped_note}"
           + ("（--check 未落盘）" if check_only else ""))
 
+    # 写盘后自动让 Unity 刷新（重导入材质 + 重建 prefab），不用手动点菜单
+    if not check_only and "--no-refresh" not in sys.argv:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import unity_refresh
+        unity_refresh.run_unity_method(
+            "FurnitureGenerator.RefreshPrefabs", "batch_refreshfurniture.log",
+            title="重建家具 prefab")
+
 
 if __name__ == "__main__":
     main()

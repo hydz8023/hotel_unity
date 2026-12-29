@@ -342,11 +342,6 @@ public static class FurnitureGenerator
         {
             root = PrefabUtility.LoadPrefabContents(path);
             loaded = true;
-            // 清空旧内容（拼件 / 上一版模型 / 碰撞体），只留根
-            for (int i = root.transform.childCount - 1; i >= 0; i--)
-            {
-                Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
-            }
             foreach (Component c in root.GetComponents<Component>())
             {
                 if (!(c is Transform))
@@ -363,17 +358,20 @@ public static class FurnitureGenerator
         // 根节点 pivot 贴地：拼件/模型本身都以占地中心地面为原点，root 永远是 0
         if (hasModel)
         {
-            // 整件替换：FBX 模型做视觉（2026-12-29 起 21 件都有模型）
+            // 整件替换：FBX 模型做视觉（2026-12-29 起 21 件都有模型）。
+            // 子节点（Collider / Model）按名字复用：重复刷新时 prefab 内容不变，git 不会每次全红
             BuildFromModel(root, id);
         }
         else if (LoadShapes().TryGetValue(id, out ShapeEntry shape) && shape.parts != null && shape.parts.Length > 0)
         {
+            ClearChildren(root);
             BuildFromShape(root, shape);
         }
         else
         {
             // 外观表和模型都缺这一件时退回一个方块：宁可难看，也不要生成空 prefab（商店里会变成隐形家具）
             Debug.LogWarning($"[FurnitureGenerator] 外观表与模型都缺 {id}，退回方块外观。");
+            ClearChildren(root);
             GameObject mesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
             mesh.name = "Mesh";
             mesh.transform.SetParent(root.transform, false);
@@ -408,9 +406,20 @@ public static class FurnitureGenerator
             Debug.LogWarning($"[FurnitureGenerator] {modelPath} 里没有网格，退回拼件/方块。");
             if (LoadShapes().TryGetValue(id, out ShapeEntry fallback) && fallback.parts != null && fallback.parts.Length > 0)
             {
+                ClearChildren(root);
                 BuildFromShape(root, fallback);
             }
             return;
+        }
+
+        // 旧拼件子节点清掉，只留 Collider 与 Model*（后面按名字复用）
+        for (int i = root.transform.childCount - 1; i >= 0; i--)
+        {
+            Transform child = root.transform.GetChild(i);
+            if (child.name != "Collider" && !child.name.StartsWith("Model"))
+            {
+                Object.DestroyImmediate(child.gameObject);
+            }
         }
 
         float minX, maxX, maxY, minZ, maxZ;
@@ -432,6 +441,21 @@ public static class FurnitureGenerator
         }
         AddCollider(root, minX, maxX, maxY, minZ, maxZ);
 
+        // 期望的 Model 子节点名；多余的旧 Model_* 删掉，缺的/已有的复用同名节点
+        string[] modelNames = new string[filters.Length];
+        for (int i = 0; i < filters.Length; i++)
+        {
+            modelNames[i] = filters.Length == 1 ? "Model" : "Model_" + i;
+        }
+        for (int i = root.transform.childCount - 1; i >= 0; i--)
+        {
+            Transform child = root.transform.GetChild(i);
+            if (child.name.StartsWith("Model") && System.Array.IndexOf(modelNames, child.name) < 0)
+            {
+                Object.DestroyImmediate(child.gameObject);
+            }
+        }
+
         for (int i = 0; i < filters.Length; i++)
         {
             MeshFilter src = filters[i];
@@ -440,21 +464,41 @@ public static class FurnitureGenerator
                 continue;
             }
 
-            GameObject go = new GameObject(filters.Length == 1 ? "Model" : "Model_" + i);
-            go.transform.SetParent(root.transform, false);
+            Transform existing = root.transform.Find(modelNames[i]);
+            GameObject go = existing != null ? existing.gameObject : new GameObject(modelNames[i]);
+            if (existing == null)
+            {
+                go.transform.SetParent(root.transform, false);
+            }
             // 模型内网格相对 FBX 根的变换（当前导出都是单网格且变换为单位阵）
             Matrix4x4 local = model.transform.worldToLocalMatrix * src.transform.localToWorldMatrix;
             go.transform.localPosition = local.GetColumn(3);
             go.transform.localRotation = local.rotation;
             go.transform.localScale = local.lossyScale;
 
-            MeshFilter mf = go.AddComponent<MeshFilter>();
+            MeshFilter mf = go.GetComponent<MeshFilter>();
+            if (mf == null)
+            {
+                mf = go.AddComponent<MeshFilter>();
+            }
             mf.sharedMesh = src.sharedMesh;
-            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            MeshRenderer mr = go.GetComponent<MeshRenderer>();
+            if (mr == null)
+            {
+                mr = go.AddComponent<MeshRenderer>();
+            }
             MeshRenderer srcRenderer = src.GetComponent<MeshRenderer>();
             mr.sharedMaterials = srcRenderer != null ? srcRenderer.sharedMaterials : new Material[0];
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             mr.receiveShadows = true;
+        }
+    }
+
+    private static void ClearChildren(GameObject root)
+    {
+        for (int i = root.transform.childCount - 1; i >= 0; i--)
+        {
+            Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
         }
     }
 
@@ -493,9 +537,18 @@ public static class FurnitureGenerator
             Mathf.Max(MinColliderY, maxY),
             Mathf.Max(MinColliderXZ, maxZ - minZ));
 
-        GameObject colliderGo = new GameObject("Collider");
-        colliderGo.transform.SetParent(root.transform, false);
-        BoxCollider box = colliderGo.AddComponent<BoxCollider>();
+        // 已有 Collider 子节点直接复用（重复刷新时 prefab 内容保持稳定）
+        Transform existing = root.transform.Find("Collider");
+        GameObject colliderGo = existing != null ? existing.gameObject : new GameObject("Collider");
+        if (existing == null)
+        {
+            colliderGo.transform.SetParent(root.transform, false);
+        }
+        BoxCollider box = colliderGo.GetComponent<BoxCollider>();
+        if (box == null)
+        {
+            box = colliderGo.AddComponent<BoxCollider>();
+        }
         box.size = size;
         box.center = new Vector3(center.x, size.y * 0.5f, center.z);
     }

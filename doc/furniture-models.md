@@ -21,7 +21,7 @@
 | :--- | :--- |
 | prefab 结构 | 根 `<id>`（原根 fileID 保留，`FurnitureData.prefab` 引用不断）+ `Collider`（BoxCollider，尺寸仍按 `FurnitureShapes.json` 包围盒算）+ `Model`（MeshFilter + MeshRenderer：`m_Mesh` 引用 `Assets/Models/Furniture/<id>.fbx`，多材质引用 `Assets/Materials/Furniture/*.mat`） |
 | 旧拼件 | 启用的 prefab 里已无内置 Cube 子节点；`FurnitureShapes.json` 仍保留，用于碰撞盒尺寸与「外观表完整性」自检，并在某件缺 FBX 时作为退回外观 |
-| 重建入口 | Unity 菜单 `客栈/刷新家具外观`，或批处理 `Unity.exe -batchMode -projectPath D:/workspace/hotel_unity -executeMethod FurnitureGenerator.RefreshPrefabs -logFile Temp/batch_refreshfurniture.log -quit`（`FurnitureGenerator.CreatePrefab` 有 FBX 走 `BuildFromModel`，用 `LoadPrefabContents` 保留根 fileID） |
+| 重建入口 | Unity 菜单 `客栈/刷新家具外观`，或批处理 `Unity.exe -batchMode -projectPath D:/workspace/hotel_unity -executeMethod FurnitureGenerator.RefreshPrefabs -logFile Temp/batch_refreshfurniture.log -quit`（`FurnitureGenerator.CreatePrefab` 有 FBX 走 `BuildFromModel`，用 `LoadPrefabContents` 保留根 fileID；`Collider`/`Model` 按名字复用，重复刷新 prefab 内容不变）。**脚本 `Tools/blender/build_furniture_models.py` 与 `Tools/gen_furniture_prefabs.py` 写完盘会自动调这个刷新，不用手动触发**（公共入口 `Tools/unity_refresh.py`，Unity 编辑器开着时自动跳过等它导入） |
 | 脚本 | `Tools/gen_furniture_prefabs.py` 改为**跳过有 FBX 的件**（只生成配色材质，不再写拼件版 prefab）；`Tools/check_furniture_prefabs.py` 按有无 FBX 分两套结构校验（当前 21 个模型版全过） |
 | 自检 | `FurnitureModelCheck` 新增「prefab 已整件替换」：模型网格引用本件 FBX、无残留内置 Cube、prefab 材质全是调色板材质、有 BoxCollider（21/21 通过） |
 | 渲染 | FBX 导入器关压缩 / 可读；材质映射由 `FurnitureModelPostprocessor` 按名对回调色板材质，改色调色板 `.mat` 即可 |

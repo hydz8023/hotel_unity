@@ -890,6 +890,8 @@ def main():
     parser.add_argument("--style", type=int, default=None, help="覆盖写入的风格号（默认按预制体：Default=0 / Tongfu=1）")
     parser.add_argument("--check", action="store_true", help="只校验已有烘焙，不重新生成")
     parser.add_argument("--preview", action="store_true", help="顺带重画等距预览图")
+    parser.add_argument("--no-refresh", action="store_true",
+                        help="写盘后不自动调 Unity 刷新（默认会自动运行 AssetRefreshRunner.Refresh）")
     args = parser.parse_args()
 
     targets = [s for s in PREFAB_SPECS if args.prefab == "all" or s[0] == args.prefab]
@@ -935,6 +937,13 @@ def main():
         subprocess.run([sys.executable, os.path.join(ROOT, "Tools", "preview_inn_shell.py"),
                         os.path.join(os.environ.get("TEMP", "/tmp"), "inn_shell_bake.json")],
                        cwd=ROOT, check=False)
+
+    # 写盘后自动让 Unity 重新导入（不用手动切回编辑器 / 点刷新）
+    if exit_code == 0 and not args.check and not args.no_refresh:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import unity_refresh
+        unity_refresh.run_unity_method("AssetRefreshRunner.Refresh", "batch_assetrefresh.log",
+                                       title="Unity 重新导入烘焙后的环境预制体")
     return exit_code
 
 

@@ -25,6 +25,7 @@
 用法：python Tools/gen_build_ui_prefabs.py
 """
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI_DIR = os.path.join(ROOT, "Assets", "Prefabs", "UI")
@@ -915,6 +916,13 @@ def main():
         )
     print("BuildPanel.prefab 已生成：%d 字节" % len(prefab))
     patch_hud_prefab()
+
+    # 写盘后自动让 Unity 重新导入（不用手动切回编辑器 / 点刷新）
+    if "--no-refresh" not in sys.argv:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import unity_refresh
+        unity_refresh.run_unity_method("AssetRefreshRunner.Refresh", "batch_assetrefresh.log",
+                                       title="Unity 重新导入 UI 预制体")
 
 
 if __name__ == "__main__":
