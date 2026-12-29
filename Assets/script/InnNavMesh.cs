@@ -25,9 +25,7 @@ public static class InnNavMesh
 
     private static NavMeshDataInstance instance;
     private static NavMeshDataInstance secondFloorInstance;
-    private static bool attempted;
     private static bool missing;
-    private static bool secondAttempted;
     private static bool secondMissing;
 
     /// <summary>大堂 NavMesh 是否已就绪。跑堂与寻路在这之前不能碰 NavMeshAgent。</summary>
@@ -65,8 +63,6 @@ public static class InnNavMesh
             return false;
         }
 
-        attempted = true;
-
         NavMeshData data = Resources.Load<NavMeshData>(ResourcePath);
         if (data == null)
         {
@@ -98,8 +94,6 @@ public static class InnNavMesh
         {
             return false;
         }
-
-        secondAttempted = true;
 
         NavMeshData data = Resources.Load<NavMeshData>(SecondFloorResourcePath);
         if (data == null)
@@ -133,9 +127,7 @@ public static class InnNavMesh
 
         instance = default;
         secondFloorInstance = default;
-        attempted = false;
         missing = false;
-        secondAttempted = false;
         secondMissing = false;
     }
 
