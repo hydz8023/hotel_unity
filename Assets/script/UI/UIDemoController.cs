@@ -129,7 +129,7 @@ public class UIDemoController : MonoBehaviour
             InnDirector.Instance.OpenNightPanel();
         }
 
-        // L：委托面板（Popup，暂停玩法；再按一次合上）。不用 Q —— Q 是相机左旋
+        // L：委托面板（Popup，暂停玩法；再按一次合上）
         if (Pressed(InnKeyAction.Quest))
         {
             if (UIManager.Instance.IsOpen<QuestPanel>())

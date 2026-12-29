@@ -83,7 +83,7 @@ public static class InnSettings
     }
 
     /// <summary>相机与玩法键不开放重绑；只让大写单字母里的"空闲字母"可绑。</summary>
-    private const string ReservedLetters = "WASDQERGHCPJKTZ";
+    private const string ReservedLetters = "WASDRGHCPJKTZ";
 
     public static bool IsRebindable(string key)
     {

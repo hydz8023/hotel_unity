@@ -4,7 +4,7 @@ using UnityEngine.UI;
 
 /// <summary>
 /// HUD 上的区域页签（大堂 / 二楼 / 后院）：切区入口之一（另一个是数字键 1/2/3，见 <see cref="InnZoneManager"/>）。
-/// HUD 预制体里没有这三个按钮，由 <see cref="HUDPanel"/> 在 Awake 时用代码挂在 HUD 根节点下（顶部居中）；
+/// HUD 预制体里没有这三个按钮，由 <see cref="HUDPanel"/> 在 Awake 时用代码挂在 HUD 层（全屏）顶部居中；
 /// 按钮只调 <see cref="InnZoneManager.Switch(InnZoneId)"/>，当前区高亮跟随 OnZoneChanged。
 /// </summary>
 public class InnZoneTabBar : MonoBehaviour
@@ -44,6 +44,7 @@ public class InnZoneTabBar : MonoBehaviour
         root.layer = LayerMask.NameToLayer("UI");
         root.transform.SetParent(hudRoot, false);
 
+        // 挂在 HUD 层（全屏）顶部居中；别挂进 HUD 面板卡片（左上 480×240），会压住银两与日阶段
         RectTransform rect = (RectTransform)root.transform;
         rect.anchorMin = new Vector2(0.5f, 1f);
         rect.anchorMax = new Vector2(0.5f, 1f);

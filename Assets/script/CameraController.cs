@@ -8,12 +8,6 @@ public class CameraController : MonoBehaviour
     [Header("Move")]
     public float moveSpeed = 8f;
 
-    [Header("Rotate")]
-    public float rotateSpeed = 180f; // 度/秒
-
-    [Header("Rotate Pivot")]
-    public float pivotPlaneY = 0f;
-
     [Header("Zoom")]
     public float zoomSpeed = 20f;
     public float minHeight = 3f;
@@ -26,8 +20,8 @@ public class CameraController : MonoBehaviour
     // 相机离焦点的最小距离，防止贴脸到穿模。
     public float minFocusDistance = 1.4f;
 
-    private Vector3 rotatePivot;
-    private bool isRotatingLastFrame;
+    /// <summary>视线落点所在的水平面高度（当前分区的网格地面），遮挡解算用。</summary>
+    private float pivotPlaneY;
 
     /// <summary>
     /// 玩家"想要"的机位。实际位置在 LateUpdate 里按房间边界解算。
@@ -47,7 +41,6 @@ public class CameraController : MonoBehaviour
             grid = zones.CurrentGrid;
             pivotPlaneY = grid.BaseY;
         }
-        rotatePivot = GetViewCenterPointOnPlane();
     }
 
     /// <summary>
@@ -63,14 +56,12 @@ public class CameraController : MonoBehaviour
 
         grid = zone.grid;
         pivotPlaneY = zone.FloorY;
-        isRotatingLastFrame = false;
 
         Vector3 center = zone.CenterWorld;
         Vector3 position = zone.CameraPosition;
         transform.position = position;
         transform.rotation = Quaternion.LookRotation(center - position);
         desiredPosition = position;
-        rotatePivot = center;
     }
 
     private void Update()
@@ -81,7 +72,6 @@ public class CameraController : MonoBehaviour
         }
 
         HandleMove();
-        HandleRotate();
         HandleZoom();
     }
 
@@ -114,35 +104,6 @@ public class CameraController : MonoBehaviour
         desiredPosition += moveDir * moveSpeed * Time.deltaTime;
     }
 
-    private void HandleRotate()
-    {
-        float rotateInput = 0f;
-        if (Input.GetKey(KeyCode.Q)) rotateInput -= 1f;
-        if (Input.GetKey(KeyCode.E)) rotateInput += 1f;
-
-        bool isRotatingNow = Mathf.Abs(rotateInput) > 0.01f;
-
-        // 开始旋转时锁定一次视角中心，避免旋转过程中枢轴抖动
-        if (isRotatingNow && !isRotatingLastFrame)
-        {
-            rotatePivot = GetViewCenterPointOnPlane();
-        }
-
-        if (isRotatingNow)
-        {
-            float deltaYaw = rotateInput * rotateSpeed * Time.deltaTime;
-
-            Vector3 offset = desiredPosition - rotatePivot;
-            offset = Quaternion.Euler(0f, deltaYaw, 0f) * offset;
-            desiredPosition = rotatePivot + offset;
-
-            transform.Rotate(Vector3.up, deltaYaw, Space.World);
-        }
-
-        isRotatingLastFrame = isRotatingNow;
-    }
-
-
     private void HandleZoom()
     {
         float scroll = Input.GetAxis("Mouse ScrollWheel");
@@ -151,9 +112,20 @@ public class CameraController : MonoBehaviour
             return;
         }
 
-        Vector3 target = desiredPosition + transform.forward * (scroll * zoomSpeed);
-        target.y = Mathf.Clamp(target.y, minHeight, maxHeight);
-        desiredPosition = target;
+        // 沿视线推拉（保持俯角不变），高度夹在 [minHeight, maxHeight]。
+        // 夹取的是"沿视线走多远"，不是单独改 y：只把 y 夹住会让相机横向滑走，缩放变成平移。
+        float forwardY = transform.forward.y;
+        float distance = scroll * zoomSpeed;
+        if (Mathf.Abs(forwardY) > 1e-4f)
+        {
+            float atMinHeight = (minHeight - desiredPosition.y) / forwardY;
+            float atMaxHeight = (maxHeight - desiredPosition.y) / forwardY;
+            float lower = Mathf.Min(atMinHeight, atMaxHeight);
+            float upper = Mathf.Max(atMinHeight, atMaxHeight);
+            distance = Mathf.Clamp(distance, lower, upper);
+        }
+
+        desiredPosition += transform.forward * distance;
     }
 
     /// <summary>
@@ -262,28 +234,5 @@ public class CameraController : MonoBehaviour
         }
 
         return exit;
-    }
-
-    private Vector3 GetViewCenterPointOnPlane()
-    {
-        Camera cam = GetComponent<Camera>();
-        if (cam == null)
-        {
-            cam = Camera.main;
-        }
-
-        if (cam == null)
-        {
-            return new Vector3(transform.position.x, pivotPlaneY, transform.position.z);
-        }
-
-        Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-        Plane plane = new Plane(Vector3.up, new Vector3(0f, pivotPlaneY, 0f));
-        if (plane.Raycast(ray, out float enter))
-        {
-            return ray.GetPoint(enter);
-        }
-
-        return new Vector3(transform.position.x, pivotPlaneY, transform.position.z);
     }
 }

@@ -89,15 +89,20 @@ public class HUDPanel : HUDPanelBase
         if (buildButton != null)
             buildButton.onClick.AddListener(OnBuildClicked);
 
+        // 区域页签 / 经营条挂在 HUD 层（全屏 RectTransform）而不是 HUD 面板卡片里：
+        // 卡片只是左上角 480×240 的小矩形（银两/日阶段/客人/按钮已摆满），挂进卡片必与卡片内容重叠，
+        // 确认蒙层也铺不满全屏。面板被实例化到 HUDLayer 下，取父节点即可；无父节点时退回自身。
+        Transform hudLayer = transform.parent != null ? transform.parent : transform;
+
         // 区域页签（大堂 / 二楼 / 后院）：HUD 预制体里没有，代码挂在顶部居中；没有分区管理器就跳过
         InnZoneManager zoneManager = InnZoneManager.Instance != null
             ? InnZoneManager.Instance
             : FindObjectOfType<InnZoneManager>();
         if (zoneManager != null)
-            InnZoneTabBar.Attach(transform, zoneManager);
+            InnZoneTabBar.Attach(hudLayer, zoneManager);
 
-        // Phase 3：底部经营条（准备行 + 开门营业/打烊大按钮 + 打烊确认弹窗），同样代码搭、后挂保证盖在上面
-        businessBar = InnBusinessBar.Attach(transform);
+        // Phase 3：右下角经营条（准备行 + 开门营业/打烊大按钮 + 打烊确认弹窗），同样代码搭、后挂保证盖在上面
+        businessBar = InnBusinessBar.Attach(hudLayer);
     }
 
     private void OnEnable()
