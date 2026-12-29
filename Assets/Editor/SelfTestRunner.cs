@@ -103,6 +103,7 @@ public static class SelfTestRunner
             "InnSecondFloorSelfTest",
             "InnKitchenStationSelfTest",
             "InnZoneExpansionSelfTest",
+            "InnCharacterSelfTest",
         };
 
         List<KeyValuePair<LogType, string>> curLogs = new List<KeyValuePair<LogType, string>>();

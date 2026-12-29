@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.EventSystems;
@@ -98,16 +99,16 @@ public class Guest : MonoBehaviour
     private Vector3 leaveSettleTo;
     private bool lyingVisual;
 
-    // ── 第 22 周：程序化动作（四肢 + 姿态计时）──
-    private Transform bodyTransform;
-    private Transform headTransform;
-    private Transform armLeft;
-    private Transform armRight;
-    private Transform legLeft;
-    private Transform legRight;
+    // ── 第 22 周：程序化动作（姿态采样驱动整个人物模型）──
+    /// <summary>当前客型挂的人物模型根（char_guest_&lt;客型&gt;；池化复用换客型时替换）。</summary>
+    private Transform modelTransform;
+    private string visualTypeId;
+    private Renderer markerRenderer;   // 脚下需求标签色环（模型本体保持调色板配色，不再整身染色）
     private float stateElapsed;
     private int lastStepCount;
     private bool seated;
+    /// <summary>等待/待接待时面向画面（相机在 -X/-Z 侧），让玩家看清来的是哪类客。</summary>
+    private static readonly Vector3 WaitFacing = new Vector3(-0.64f, 0f, -0.77f).normalized;
 
     /// <summary>客人所在层（Ignore Raycast）。点击检测必须显式用这个 mask，否则射线打不中他。</summary>
     private const int GuestLayer = 2;
@@ -211,15 +212,13 @@ public class Guest : MonoBehaviour
         }
         gameObject.name = data != null ? $"Guest_{data.guestTypeId}" : "Guest";
 
-        // 几何只在第一次生成；复用只换颜色，省掉 6 次 CreatePrimitive
-        if (renderers == null)
+        // 骨架只建一次；真实人物模型按客型挂（同客型复用不重建，换客型才换模型）
+        if (markerRenderer == null)
         {
             BuildVisual();
         }
-        else
-        {
-            SetBodyColor(StateColor(data));
-        }
+        RefreshVisualForType(data);
+        FaceWalkingDirection();
 
         BuildBubble();
         RefreshZoneVisibility(true);
@@ -282,7 +281,7 @@ public class Guest : MonoBehaviour
         float t = Mathf.Clamp01(walkElapsed / walkDuration);
         float eased = t * t * (3f - 2f * t);
         Vector3 pos = Vector3.Lerp(spawnPosition, waitPosition, eased);
-        pos.y = Mathf.Abs(Mathf.Sin((walkElapsed + bobSeed) * 8f)) * 0.08f;
+        pos.y = Mathf.Abs(Mathf.Sin((walkElapsed + bobSeed) * 8f)) * 0.05f;
         transform.position = pos;
 
         if (t >= 1f)
@@ -331,7 +330,7 @@ public class Guest : MonoBehaviour
             sit ? Mathf.Max(0f, stateElapsed - InnGuestMotion.SitAfterSeconds) : stateElapsed);
     }
 
-    /// <summary>把纯函数姿态换算成四肢旋转与身体高度（占位几何，无 Animator/资源文件）。</summary>
+    /// <summary>把纯函数姿态换算成人物模型的位移/倾角（单网格模型无骨骼，整件位移 + 微倾）。</summary>
     private void ApplyPose(InnGuestPose pose, float elapsed)
     {
         if (pose == InnGuestPose.Lie)
@@ -345,104 +344,66 @@ public class Guest : MonoBehaviour
             RestoreUprightVisual();
         }
 
-        InnGuestPoseSample sample = InnGuestMotion.Sample(pose, elapsed);
+        if (modelTransform == null)
+        {
+            return;
+        }
 
-        if (armLeft != null)
+        InnGuestPoseSample sample = InnGuestMotion.Sample(pose, elapsed);
+        float drop = sample.bodyDrop * 0.16f;
+        float leanX = 0f;
+        float swayZ = 0f;
+        float bob = 0f;
+
+        switch (pose)
         {
-            armLeft.localRotation = Quaternion.Euler(0f, 0f, sample.armSwing * 38f);
+            case InnGuestPose.Walk:
+            case InnGuestPose.Leave:
+                bob = Mathf.Abs(sample.armSwing) * 0.03f;
+                swayZ = sample.armSwing * 4f;
+                break;
+            case InnGuestPose.Sit:
+                leanX = 4f;
+                break;
+            case InnGuestPose.EatSit:
+                leanX = 5f;
+                bob = sample.chew * 0.012f;
+                break;
+            case InnGuestPose.Eat:
+                leanX = 5f;
+                bob = sample.chew * 0.015f;
+                break;
         }
-        if (armRight != null)
-        {
-            armRight.localRotation = Quaternion.Euler(0f, 0f, -sample.armSwing * 38f);
-        }
-        if (legLeft != null)
-        {
-            legLeft.localRotation = Quaternion.Euler(sample.legSwing * 34f, 0f, 0f);
-        }
-        if (legRight != null)
-        {
-            legRight.localRotation = Quaternion.Euler(-sample.legSwing * 34f, 0f, 0f);
-        }
-        if (bodyTransform != null)
-        {
-            bodyTransform.localPosition = new Vector3(0f,
-                0.46f - sample.bodyDrop * 0.12f,
-                sample.bodyDrop * 0.08f + sample.chew * 0.015f);
-        }
-        if (headTransform != null)
-        {
-            headTransform.localPosition = new Vector3(0f,
-                1f - sample.bodyDrop * 0.13f + sample.chew * 0.03f,
-                sample.bodyDrop * 0.06f);
-        }
+
+        modelTransform.localPosition = new Vector3(0f, -drop + bob, 0f);
+        modelTransform.localRotation = Quaternion.Euler(leanX, 0f, swayZ);
     }
 
     /// <summary>
-    /// 躺姿（v1.1 方向九）：把占位几何放平 —— 身体绕 X 转 82° 沿朝向躺下、头在前端、四肢贴在身侧。
+    /// 躺姿（v1.1 方向九）：整件模型绕 X 轴 -90° 放平（头朝 -Z 枕在床头一侧、面朝上），抬到床垫高度。
     /// 只在床上有意义，下一次切回别的姿态时由 <see cref="RestoreUprightVisual"/> 还原。
     /// </summary>
     private void ApplyLyingVisual()
     {
         lyingVisual = true;
-        if (bodyTransform != null)
+        if (modelTransform == null)
         {
-            bodyTransform.localPosition = new Vector3(0f, 0.24f, 0.12f);
-            bodyTransform.localRotation = Quaternion.Euler(82f, 0f, 0f);
+            return;
         }
-        if (headTransform != null)
-        {
-            headTransform.localPosition = new Vector3(0f, 0.32f, 0.62f);
-        }
-        if (armLeft != null)
-        {
-            armLeft.localPosition = new Vector3(-0.24f, 0.24f, 0.16f);
-            armLeft.localRotation = Quaternion.Euler(85f, 0f, 0f);
-        }
-        if (armRight != null)
-        {
-            armRight.localPosition = new Vector3(0.24f, 0.24f, 0.16f);
-            armRight.localRotation = Quaternion.Euler(85f, 0f, 0f);
-        }
-        if (legLeft != null)
-        {
-            legLeft.localPosition = new Vector3(-0.11f, 0.24f, -0.48f);
-            legLeft.localRotation = Quaternion.Euler(88f, 0f, 0f);
-        }
-        if (legRight != null)
-        {
-            legRight.localPosition = new Vector3(0.11f, 0.24f, -0.48f);
-            legRight.localRotation = Quaternion.Euler(88f, 0f, 0f);
-        }
+
+        // 床垫顶面约 0.70 m（bed_01/bed_02）；脚底 pivot 绕 X 转 -90° 后身体沿 -Z 展开（头顶朝床头）
+        modelTransform.localPosition = new Vector3(0f, 0.78f, 0.86f);
+        modelTransform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
     }
 
-    /// <summary>把躺姿改过的部位还原成站姿几何（BuildVisual 里的初始位置）。</summary>
+    /// <summary>把躺姿/坐姿改过的模型局部变换还原成站姿（贴地、单位旋转）。</summary>
     private void RestoreUprightVisual()
     {
         lyingVisual = false;
-        if (bodyTransform != null)
+        if (modelTransform != null)
         {
-            bodyTransform.localPosition = new Vector3(0f, 0.46f, 0f);
-            bodyTransform.localRotation = Quaternion.identity;
-        }
-        if (headTransform != null)
-        {
-            headTransform.localPosition = new Vector3(0f, 1f, 0f);
-        }
-        if (armLeft != null)
-        {
-            armLeft.localPosition = new Vector3(-0.29f, 0.56f, 0f);
-        }
-        if (armRight != null)
-        {
-            armRight.localPosition = new Vector3(0.29f, 0.56f, 0f);
-        }
-        if (legLeft != null)
-        {
-            legLeft.localPosition = new Vector3(-0.13f, 0.12f, 0f);
-        }
-        if (legRight != null)
-        {
-            legRight.localPosition = new Vector3(0.13f, 0.12f, 0f);
+            modelTransform.localPosition = Vector3.zero;
+            modelTransform.localRotation = Quaternion.identity;
         }
     }
 
@@ -468,8 +429,10 @@ public class Guest : MonoBehaviour
         remainingPatience -= Time.deltaTime;
         UpdateSeatedPose();
 
+        transform.rotation = Quaternion.Slerp(transform.rotation,
+            Quaternion.LookRotation(WaitFacing), Time.deltaTime * 6f);
         Vector3 pos = waitPosition;
-        pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.04f;
+        pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.015f;
         transform.position = pos;
 
         if (Time.time >= nextCheckTime)
@@ -523,8 +486,10 @@ public class Guest : MonoBehaviour
         remainingPatience -= Time.deltaTime;
         UpdateSeatedPose();
 
+        transform.rotation = Quaternion.Slerp(transform.rotation,
+            Quaternion.LookRotation(WaitFacing), Time.deltaTime * 6f);
         Vector3 pos = waitPosition;
-        pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.04f;
+        pos.y = Mathf.Sin((Time.time + bobSeed) * 2f) * 0.015f;
         transform.position = pos;
 
         HandleReadyClick();
@@ -1362,7 +1327,7 @@ public class Guest : MonoBehaviour
     /// <summary>建头顶气泡；多人同时排队时用不同高度错开，否则在门口叠成一坨。</summary>
     private void BuildBubble()
     {
-        float height = 1.55f + NextBubbleSlot() * 0.42f;
+        float height = 2.0f + NextBubbleSlot() * 0.42f;
 
         if (bubble == null)
         {
@@ -1447,7 +1412,7 @@ public class Guest : MonoBehaviour
         finishDuration = duration;
         finishRise = rise;
         finishStart = transform.position;
-        SetBodyColor(color);
+        SetMarkerColor(color);
         NotifyFinished();
     }
 
@@ -1529,86 +1494,124 @@ public class Guest : MonoBehaviour
         }
     }
 
-    /// <summary>运行时拼一个占位小人（胶囊身体 + 球形头），颜色按需求标签区分。</summary>
+    /// <summary>
+    /// 搭建客人的视觉骨架：点击碰撞盒 + 脚下需求标签色环（真实人物模型在 RefreshVisualForType 里按客型挂）。
+    /// 全部放在 Ignore Raycast 层：家具层掩码为 Default，客人不能挡住选家具的射线。
+    /// </summary>
     private void BuildVisual()
     {
-        // 放到 Ignore Raycast 层：家具层掩码为 Default，客人不能挡住选家具的射线
-        const int ignoreRaycastLayer = 2;
-        gameObject.layer = ignoreRaycastLayer;
+        gameObject.layer = GuestLayer;
 
-        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        body.name = "Body";
-        body.layer = ignoreRaycastLayer;
-        body.transform.SetParent(transform, false);
-        body.transform.localScale = new Vector3(0.34f, 0.44f, 0.34f);
-        body.transform.localPosition = new Vector3(0f, 0.46f, 0f);
+        // 点击碰撞盒：点客人 = 手动接待（HandleReadyClick 用 GuestClickMask 射线打它）
+        GameObject clickBox = new GameObject("ClickBox");
+        clickBox.layer = GuestLayer;
+        clickBox.transform.SetParent(transform, false);
+        BoxCollider box = clickBox.AddComponent<BoxCollider>();
+        box.center = new Vector3(0f, 0.95f, 0f);
+        box.size = new Vector3(0.60f, 1.90f, 0.60f);
 
-        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        head.name = "Head";
-        head.layer = ignoreRaycastLayer;
-        head.transform.SetParent(transform, false);
-        head.transform.localScale = Vector3.one * 0.32f;
-        head.transform.localPosition = new Vector3(0f, 1.0f, 0f);
-
-        // 四肢是第 22 周的动作载体。仍是无 Animator/无资源文件的占位几何：
-        //  rotations 由 InnGuestMotion 的纯函数给，换真模型只要把这几个引用改挂到骨骼上。
-        armLeft = CreateLimb("ArmL", ignoreRaycastLayer, -0.29f, 0.56f);
-        armRight = CreateLimb("ArmR", ignoreRaycastLayer, 0.29f, 0.56f);
-        legLeft = CreateLimb("LegL", ignoreRaycastLayer, -0.13f, 0.12f);
-        legRight = CreateLimb("LegR", ignoreRaycastLayer, 0.13f, 0.12f);
-        bodyTransform = body.transform;
-        headTransform = head.transform;
-
-        renderers = new Renderer[]
+        // 脚下色环：沿用旧版「按需求标签上色」的读法（模型本体保持各自服装配色）
+        GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        marker.name = "TagMarker";
+        marker.layer = GuestLayer;
+        marker.transform.SetParent(transform, false);
+        marker.transform.localScale = new Vector3(0.52f, 0.012f, 0.52f);
+        marker.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+        Collider markerCollider = marker.GetComponent<Collider>();
+        if (markerCollider != null)
         {
-            body.GetComponent<Renderer>(), head.GetComponent<Renderer>(),
-            armLeft.GetComponent<Renderer>(), armRight.GetComponent<Renderer>(),
-            legLeft.GetComponent<Renderer>(), legRight.GetComponent<Renderer>()
-        };
-        propertyBlock = new MaterialPropertyBlock();
-        colliders = new Collider[]
-        {
-            body.GetComponent<Collider>(), head.GetComponent<Collider>()
-        };
-        SetBodyColor(StateColor(Data));
-    }
-
-    private Transform CreateLimb(string name, int layer, float x, float y)
-    {
-        GameObject limb = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        limb.name = name;
-        limb.layer = layer;
-        limb.transform.SetParent(transform, false);
-        limb.transform.localScale = new Vector3(0.09f, 0.16f, 0.09f);
-        limb.transform.localPosition = new Vector3(x, y, 0f);
-        Collider col = limb.GetComponent<Collider>();
-        if (col != null)
-        {
-            Destroy(col);   // 纯表现，不能挡住点客人/点家具的射线
+            DestroySafe(markerCollider);
         }
 
-        return limb.transform;
+        markerRenderer = marker.GetComponent<Renderer>();
+        propertyBlock = new MaterialPropertyBlock();
+        colliders = new Collider[] { box };
+        renderers = new Renderer[] { markerRenderer };
+        modelTransform = null;
+        visualTypeId = null;
     }
 
-    private void SetBodyColor(Color color)
+    /// <summary>
+    /// 按客型挂真实人物模型（char_guest_&lt;guestTypeId&gt;）：池化复用时同客型不重建，换客型才换模型。
+    /// 模型缺失时由 CharacterVisuals 退回胶囊占位；标签色环始终重新上色。
+    /// </summary>
+    private void RefreshVisualForType(GuestData data)
     {
-        if (renderers == null)
+        string typeId = data != null ? data.guestTypeId : null;
+        string wanted = CharacterVisuals.GuestModelId(typeId);
+        if (modelTransform == null || visualTypeId != wanted)
+        {
+            if (modelTransform != null)
+            {
+                DestroySafe(modelTransform.gameObject);
+                modelTransform = null;
+            }
+
+            visualTypeId = wanted;
+            GameObject model = CharacterVisuals.Attach(transform, wanted, "Model");
+            modelTransform = model != null ? model.transform : null;
+            if (modelTransform != null)
+            {
+                modelTransform.localPosition = Vector3.zero;
+                modelTransform.localRotation = Quaternion.identity;
+            }
+        }
+
+        // 渲染器表 = 模型的所有网格 + 脚下色环（跨区显隐按它整体开关）
+        List<Renderer> list = new List<Renderer>();
+        if (modelTransform != null)
+        {
+            list.AddRange(modelTransform.GetComponentsInChildren<Renderer>(true));
+        }
+        if (markerRenderer != null)
+        {
+            list.Add(markerRenderer);
+        }
+        renderers = list.ToArray();
+        shownZone = -1;
+        shownViewedZone = -1;
+        SetMarkerColor(StateColor(data));
+    }
+
+    /// <summary>初始朝向：从门口走向等待位（+X/+Z 方向），模型正面（+Z）朝行进方向。</summary>
+    private void FaceWalkingDirection()
+    {
+        Vector3 dir = waitPosition - spawnPosition;
+        dir.y = 0f;
+        if (dir.sqrMagnitude > 0.0004f)
+        {
+            transform.rotation = Quaternion.LookRotation(dir);
+        }
+    }
+
+    private static void DestroySafe(Object obj)
+    {
+        if (obj == null)
         {
             return;
         }
 
-        for (int i = 0; i < renderers.Length; i++)
+        if (Application.isPlaying)
         {
-            if (renderers[i] == null)
-            {
-                continue;
-            }
-
-            renderers[i].GetPropertyBlock(propertyBlock);
-            propertyBlock.SetColor(ColorId, color);
-            propertyBlock.SetColor(BaseColorId, color);   // 兼容 URP/Lit
-            renderers[i].SetPropertyBlock(propertyBlock);
+            Destroy(obj);
         }
+        else
+        {
+            DestroyImmediate(obj);
+        }
+    }
+
+    private void SetMarkerColor(Color color)
+    {
+        if (markerRenderer == null || propertyBlock == null)
+        {
+            return;
+        }
+
+        markerRenderer.GetPropertyBlock(propertyBlock);
+        propertyBlock.SetColor(ColorId, color);
+        propertyBlock.SetColor(BaseColorId, color);   // 兼容 URP/Lit
+        markerRenderer.SetPropertyBlock(propertyBlock);
     }
 
     /// <summary>按想要的房间标签上色：通衢=浅蓝，静修=青绿，兵器=砖红，雅室=淡金。</summary>

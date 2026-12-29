@@ -100,6 +100,7 @@ public class InnWaiter : MonoBehaviour
     private InnWaiterStamina stamina;
     private NavMeshAgent agent;
     private Renderer[] renderers;
+    private Renderer markerRenderer;
     private MaterialPropertyBlock propertyBlock;
 
     private readonly List<Guest> targets = new List<Guest>();
@@ -152,6 +153,7 @@ public class InnWaiter : MonoBehaviour
         name = "InnWaiter";
         BuildVisual();
         ApplyColor(ColorIdle);
+        ApplyDutyVisibility(false);
     }
 
     private void Update()
@@ -176,6 +178,7 @@ public class InnWaiter : MonoBehaviour
             }
 
             ApplyColor(onDuty ? ColorIdle : ColorResting);
+            ApplyDutyVisibility(onDuty);
         }
 
         HandleHireKey();
@@ -282,6 +285,7 @@ public class InnWaiter : MonoBehaviour
         }
 
         ApplyColor(onDuty ? ColorIdle : ColorResting);
+        ApplyDutyVisibility(onDuty);
     }
 
     /// <summary>
@@ -314,6 +318,7 @@ public class InnWaiter : MonoBehaviour
 
         onDuty = director == null || director.Config == null || director.Config.waiterOnDutyAtStart;
         ApplyColor(onDuty ? ColorIdle : ColorResting);
+        ApplyDutyVisibility(onDuty);
     }
 
     /// <summary>体力模型按配置建。配置读不到时用和 InnConfig 一致的默认值，不能返回 null。</summary>
@@ -695,6 +700,17 @@ public class InnWaiter : MonoBehaviour
                 agent.Warp(hit.position);
             }
         }
+
+        // 站定在门口待客时面朝入口（模型 +Z 正面朝外，玩家能看到店小二正面）
+        if (director != null && director.Grid != null)
+        {
+            Vector3 dir = director.Grid.EntryWorldPosition - transform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.0004f)
+            {
+                transform.rotation = Quaternion.LookRotation(dir);
+            }
+        }
     }
 
     private void EnsureAgent()
@@ -800,67 +816,65 @@ public class InnWaiter : MonoBehaviour
 
     private void BuildVisual()
     {
-        const int ignoreRaycastLayer = 2;
-        gameObject.layer = ignoreRaycastLayer;
+        gameObject.layer = 2;
 
-        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        body.name = "Body";
-        body.layer = ignoreRaycastLayer;
-        body.transform.SetParent(transform, false);
-        body.transform.localScale = new Vector3(0.30f, 0.36f, 0.30f);
-        body.transform.localPosition = new Vector3(0f, 0.38f, 0f);
+        // 店小二真实模型（char_staff_waiter，白衣蓝围腰 + 肩毛巾 + 托盘）
+        GameObject model = CharacterVisuals.Attach(transform, CharacterVisuals.StaffModelId(InnStaffRole.Waiter), "Model");
 
-        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        head.name = "Head";
-        head.layer = ignoreRaycastLayer;
-        head.transform.SetParent(transform, false);
-        head.transform.localScale = Vector3.one * 0.28f;
-        head.transform.localPosition = new Vector3(0f, 0.86f, 0f);
-
-        // 布巾：头顶一个小小的方块，和客人的纯色小人区分开
-        GameObject cloth = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        cloth.name = "Cloth";
-        cloth.layer = ignoreRaycastLayer;
-        cloth.transform.SetParent(transform, false);
-        cloth.transform.localScale = new Vector3(0.34f, 0.06f, 0.34f);
-        cloth.transform.localPosition = new Vector3(0f, 0.99f, 0f);
-
-        // 碰撞体只是为了「能被点到」，跑堂不需要物理
-        Collider[] colliders = GetComponentsInChildren<Collider>();
-        for (int i = 0; i < colliders.Length; i++)
+        // 脚下状态环：待客=蓝、接客=金、歇脚=灰（改色只染色环，模型保持调色板配色）
+        GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        marker.name = "StateMarker";
+        marker.layer = 2;
+        marker.transform.SetParent(transform, false);
+        marker.transform.localScale = new Vector3(0.50f, 0.012f, 0.50f);
+        marker.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+        Collider markerCollider = marker.GetComponent<Collider>();
+        if (markerCollider != null)
         {
-            colliders[i].enabled = false;
+            Destroy(markerCollider);
         }
 
-        renderers = new Renderer[]
+        markerRenderer = marker.GetComponent<Renderer>();
+        List<Renderer> list = new List<Renderer>();
+        if (model != null)
         {
-            body.GetComponent<Renderer>(),
-            head.GetComponent<Renderer>(),
-            cloth.GetComponent<Renderer>()
-        };
-
+            list.AddRange(model.GetComponentsInChildren<Renderer>(true));
+        }
+        if (markerRenderer != null)
+        {
+            list.Add(markerRenderer);
+        }
+        renderers = list.ToArray();
         propertyBlock = new MaterialPropertyBlock();
     }
 
-    private void ApplyColor(Color color)
+    private void ApplyDutyVisibility(bool visible)
     {
-        if (renderers == null || propertyBlock == null)
+        if (renderers == null)
         {
             return;
         }
 
         for (int i = 0; i < renderers.Length; i++)
         {
-            if (renderers[i] == null)
+            if (renderers[i] != null)
             {
-                continue;
+                renderers[i].enabled = visible;
             }
-
-            renderers[i].GetPropertyBlock(propertyBlock);
-            propertyBlock.SetColor(ColorId, color);
-            propertyBlock.SetColor(BaseColorId, color);
-            renderers[i].SetPropertyBlock(propertyBlock);
         }
+    }
+
+    private void ApplyColor(Color color)
+    {
+        if (markerRenderer == null || propertyBlock == null)
+        {
+            return;
+        }
+
+        markerRenderer.GetPropertyBlock(propertyBlock);
+        propertyBlock.SetColor(ColorId, color);
+        propertyBlock.SetColor(BaseColorId, color);
+        markerRenderer.SetPropertyBlock(propertyBlock);
     }
 
     private static readonly int ColorId = Shader.PropertyToID("_Color");

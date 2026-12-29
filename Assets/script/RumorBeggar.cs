@@ -27,6 +27,7 @@ public class RumorBeggar : MonoBehaviour
 
     private GuestBubble bubble;
     private BoxCollider clickCollider;
+    private float visualHeight = 1.7f;
     private float nextBubbleRefresh;
     private int shownUnread = int.MinValue;
     private string shownLine = string.Empty;
@@ -60,45 +61,28 @@ public class RumorBeggar : MonoBehaviour
     {
         Vector3 entry = gridSystem != null ? gridSystem.EntryWorldPosition : Vector3.zero;
         transform.position = entry + offsetFromEntry;
+        // 面向画面（相机在 -X/-Z 侧），让玩家看清乞丐造型
+        transform.rotation = Quaternion.LookRotation(new Vector3(-0.64f, 0f, -0.77f).normalized, Vector3.up);
     }
 
     private void BuildVisual()
     {
-        // 坐姿：压扁的胶囊 + 头，颜色压暗，和客人区分开
-        GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        body.name = "Body";
-        body.layer = gameObject.layer;
-        body.transform.SetParent(transform, false);
-        body.transform.localScale = new Vector3(0.40f, 0.26f, 0.40f);
-        body.transform.localPosition = new Vector3(0f, 0.26f, 0f);
-        Destroy(body.GetComponent<Collider>());   // 射线统一打根上的 BoxCollider，避免重复命中
-
-        GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        head.name = "Head";
-        head.layer = gameObject.layer;
-        head.transform.SetParent(transform, false);
-        head.transform.localScale = Vector3.one * 0.30f;
-        head.transform.localPosition = new Vector3(0f, 0.62f, 0f);
-        Destroy(head.GetComponent<Collider>());
-
-        Color coat = new Color(0.36f, 0.30f, 0.24f);
-        SetColor(body, coat);
-        SetColor(head, new Color(0.52f, 0.45f, 0.36f));
-    }
-
-    private static void SetColor(GameObject go, Color color)
-    {
-        Renderer renderer = go.GetComponent<Renderer>();
-        if (renderer == null)
+        // 老乞丐用真实人物模型（char_guest_beggar：灰破衣、竹杖、破碗），不再压扁胶囊
+        GameObject model = CharacterVisuals.Attach(transform, CharacterVisuals.GuestModelId("beggar"), "Model");
+        if (model != null)
         {
-            return;
-        }
+            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length > 0)
+            {
+                Bounds bounds = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
+                {
+                    bounds.Encapsulate(renderers[i].bounds);
+                }
 
-        MaterialPropertyBlock block = new MaterialPropertyBlock();
-        renderer.GetPropertyBlock(block);
-        block.SetColor(Shader.PropertyToID("_Color"), color);
-        block.SetColor(Shader.PropertyToID("_BaseColor"), color);   // 兼容 URP/Lit
-        renderer.SetPropertyBlock(block);
+                visualHeight = Mathf.Max(1.2f, bounds.max.y - transform.position.y);
+            }
+        }
     }
 
     private void BuildCollider()
@@ -110,14 +94,14 @@ public class RumorBeggar : MonoBehaviour
         }
 
         // 只把身子圈进来：头顶气泡不该有点击判定（气泡自己也没 Collider）
-        clickCollider.center = new Vector3(0f, 0.35f, 0f);
-        clickCollider.size = new Vector3(0.8f, 0.9f, 0.8f);
+        clickCollider.center = new Vector3(0f, visualHeight * 0.5f, 0f);
+        clickCollider.size = new Vector3(0.7f, visualHeight, 0.7f);
         clickCollider.isTrigger = false;
     }
 
     private void BuildBubble()
     {
-        bubble = GuestBubble.Create(transform, bubbleHeight);
+        bubble = GuestBubble.Create(transform, Mathf.Max(bubbleHeight, visualHeight + 0.28f));
         bubble.SetHeadlineColor(new Color(0.85f, 0.78f, 0.62f));
         RefreshBubble();
     }
