@@ -10,7 +10,10 @@ using UnityEngine;
 /// 1) 清单齐全（8 类客人 + 5 岗员工 + 1 类工人），能加载出网格、面数 ≥ 250 三角；
 /// 2) pivot 居中贴地：包围盒 XZ 中心 ±0.18m 内、底面在 y=0 附近；
 /// 3) 身材尺度合理：高 1.35–2.05m、宽 ≤0.95m、深 ≤0.75m（站得进 1×1 格）；
-/// 4) 材质全部是 Assets/Materials/Characters 下的人物调色板材质（不是导入器默认灰材质）。
+/// 4) 材质全部是 Assets/Materials/Characters 下的人物调色板材质（不是导入器默认灰材质）；
+/// 5) 骨骼动画（2026-12-30）：蒙皮网格 SkinnedMeshRenderer、层级 Rig/Hips/Spine/Head/Arm/Forearm/Leg/Shin/Foot
+///    十三根骨齐全、FBX 带 12 个循环 take（Walk/Idle/Climb/Carry/Serve/Cook/Sit/SitEat/PourTea/PourWater/Bow/Wipe，
+///    所有模型同一套路径，共用 Assets/Animations/Character*.anim）。
 /// 全绿才写「通过」；报告固定写到 Temp/character_model_report.txt（批处理可读）。
 /// </summary>
 public static class CharacterModelCheck
@@ -52,11 +55,11 @@ public static class CharacterModelCheck
             GameObject instance = Object.Instantiate(model);
             try
             {
-                string problem = Validate(instance);
+                string problem = Validate(instance, path);
                 if (problem == null)
                 {
                     passed++;
-                    lines.Add($"✓ {id}：{model.GetComponentsInChildren<MeshFilter>().Length} 网格 / {Triangles(instance)} 三角");
+                    lines.Add($"✓ {id}：{model.GetComponentsInChildren<Renderer>().Length} 网格 / {Triangles(instance)} 三角 / 骨骼动画 OK");
                 }
                 else
                 {
@@ -113,14 +116,70 @@ public static class CharacterModelCheck
                 triangles += mesh.triangles.Length / 3;
             }
         }
+
+        SkinnedMeshRenderer[] skinned = instance.GetComponentsInChildren<SkinnedMeshRenderer>();
+        for (int i = 0; i < skinned.Length; i++)
+        {
+            Mesh mesh = skinned[i].sharedMesh;
+            if (mesh != null)
+            {
+                triangles += mesh.triangles.Length / 3;
+            }
+        }
+
         return triangles;
     }
 
-    private static string Validate(GameObject instance)
+    /// <summary>
+    /// 渲染器的世界包围盒。蒙皮网格不能用 Renderer.bounds —— Unity 给 SkinnedMeshRenderer 的 bounds
+    /// 是含骨骼运动范围的保守估计（rest 姿态会虚报下沉 7cm、触发「没贴地」误报），这里直接烘焙当前姿态算真实顶点包围盒。
+    /// </summary>
+    private static Bounds WorldBounds(Renderer renderer)
+    {
+        SkinnedMeshRenderer skinned = renderer as SkinnedMeshRenderer;
+        if (skinned == null || skinned.sharedMesh == null)
+        {
+            return renderer.bounds;
+        }
+
+        Mesh baked = new Mesh();
+        skinned.BakeMesh(baked);
+        Vector3[] vertices = baked.vertices;
+        Matrix4x4 matrix = skinned.transform.localToWorldMatrix;
+        Bounds bounds = vertices.Length > 0
+            ? new Bounds(matrix.MultiplyPoint3x4(vertices[0]), Vector3.zero)
+            : new Bounds(skinned.transform.position, Vector3.zero);
+        for (int i = 1; i < vertices.Length; i++)
+        {
+            bounds.Encapsulate(matrix.MultiplyPoint3x4(vertices[i]));
+        }
+
+        Object.DestroyImmediate(baked);
+        return bounds;
+    }
+
+    private static readonly string[] RequiredBones =
+    {
+        "Rig/Hips", "Rig/Hips/Spine", "Rig/Hips/Spine/Head",
+        "Rig/Hips/Spine/Arm.L", "Rig/Hips/Spine/Arm.R",
+        "Rig/Hips/Spine/Arm.L/Forearm.L", "Rig/Hips/Spine/Arm.R/Forearm.R",
+        "Rig/Hips/Leg.L", "Rig/Hips/Leg.R",
+        "Rig/Hips/Leg.L/Shin.L", "Rig/Hips/Leg.R/Shin.R",
+        "Rig/Hips/Leg.L/Shin.L/Foot.L", "Rig/Hips/Leg.R/Shin.R/Foot.R",
+    };
+
+    private static readonly string[] RequiredClips =
+    {
+        "Walk", "Idle", "Climb", "Carry", "Serve", "Cook", "Sit", "SitEat",
+        "PourTea", "PourWater", "Bow", "Wipe",
+    };
+
+    private static string Validate(GameObject instance, string assetPath)
     {
         MeshFilter[] filters = instance.GetComponentsInChildren<MeshFilter>();
+        SkinnedMeshRenderer[] skinnedMeshes = instance.GetComponentsInChildren<SkinnedMeshRenderer>();
         Renderer[] renderers = instance.GetComponentsInChildren<Renderer>();
-        if (filters.Length == 0 || renderers.Length == 0)
+        if ((filters.Length == 0 && skinnedMeshes.Length == 0) || renderers.Length == 0)
         {
             return "没有任何网格（导入失败？）";
         }
@@ -137,14 +196,15 @@ public static class CharacterModelCheck
         for (int i = 0; i < renderers.Length; i++)
         {
             Renderer r = renderers[i];
+            Bounds rb = WorldBounds(r);
             if (!hasBounds)
             {
-                bounds = r.bounds;
+                bounds = rb;
                 hasBounds = true;
             }
             else
             {
-                bounds.Encapsulate(r.bounds);
+                bounds.Encapsulate(rb);
             }
 
             Material[] mats = r.sharedMaterials;
@@ -190,6 +250,59 @@ public static class CharacterModelCheck
         {
             return $"太深：{bounds.size.z:0.00}m（>0.75）";
         }
+
+        string rigProblem = ValidateRig(instance, assetPath);
+        if (rigProblem != null)
+        {
+            return rigProblem;
+        }
+
+        return null;
+    }
+
+    /// <summary>骨骼 + 动画校验：蒙皮网格、九根骨路径、Walk/Idle take。</summary>
+    private static string ValidateRig(GameObject instance, string assetPath)
+    {
+        SkinnedMeshRenderer[] skinned = instance.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+        if (skinned.Length == 0)
+        {
+            return "没有蒙皮网格（SkinnedMeshRenderer）——骨架没导进来？";
+        }
+
+        if (skinned[0].bones == null || skinned[0].bones.Length < 12)
+        {
+            return $"蒙皮骨骼太少（{skinned[0].bones.Length}），应至少 12 根";
+        }
+
+        for (int i = 0; i < RequiredBones.Length; i++)
+        {
+            if (instance.transform.Find(RequiredBones[i]) == null)
+            {
+                return $"缺骨骼节点 {RequiredBones[i]}（层级应和 Blender 的 Rig/Hips/... 一致）";
+            }
+        }
+
+        UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(assetPath);
+        for (int c = 0; c < RequiredClips.Length; c++)
+        {
+            string want = RequiredClips[c];
+            bool found = false;
+            for (int i = 0; i < assets.Length; i++)
+            {
+                AnimationClip clip = assets[i] as AnimationClip;
+                if (clip != null && clip.name == want && clip.length > 0.5f)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                return $"缺动画 take {want}（或时长 < 0.5s），检查 CharacterModelPostprocessor 的 clip 命名";
+            }
+        }
+
         return null;
     }
 }

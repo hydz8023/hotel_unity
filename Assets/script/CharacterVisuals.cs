@@ -77,6 +77,14 @@ public static class CharacterVisuals
             visual.transform.localRotation = Quaternion.identity;
             visual.transform.localScale = Vector3.one;
             StripColliders(visual);
+            // 骨骼动画：挂 Animator + 共享 controller（Walk / Idle），由 CharacterAnim 按 Speed 切换
+            CharacterAnim anim = visual.GetComponent<CharacterAnim>();
+            if (anim == null)
+            {
+                anim = visual.AddComponent<CharacterAnim>();
+            }
+
+            anim.Ensure();
         }
         else if (allowFallback)
         {

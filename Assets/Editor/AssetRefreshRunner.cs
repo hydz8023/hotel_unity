@@ -12,8 +12,9 @@ public static class AssetRefreshRunner
     public static void Refresh()
     {
         AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-        // 人物模型导完/改动后自动重建目录（增量：内容没变不写盘）
+        // 人物模型导完/改动后自动重建目录与骨骼动画（增量：内容没变不写盘）
         CharacterModelCatalogBuilder.Rebuild();
+        CharacterAnimationSetup.Ensure();
         Debug.Log("[AssetRefreshRunner] AssetDatabase.Refresh 完成（同步导入）");
     }
 }

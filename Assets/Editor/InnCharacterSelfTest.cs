@@ -36,6 +36,7 @@ public static class InnCharacterSelfTest
         CheckAttach();
         CheckGuestVisual();
         CheckStaffActor();
+        CheckAnimationClips();
         CheckStaffStations();
 
         StringBuilder sb = new StringBuilder();
@@ -114,12 +115,19 @@ public static class InnCharacterSelfTest
             Check("挂模型返回非空且命名 Model", model != null && model.name == "Model");
             if (model != null)
             {
-                MeshFilter[] filters = model.GetComponentsInChildren<MeshFilter>(true);
-                Check("模型带网格", filters.Length >= 1);
-                bool rightFbx = filters.Length >= 1 && filters[0].sharedMesh != null
-                                && AssetDatabase.GetAssetPath(filters[0].sharedMesh)
+                SkinnedMeshRenderer skinned = model.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                Check("模型带蒙皮网格", skinned != null && skinned.sharedMesh != null);
+                bool rightFbx = skinned != null && skinned.sharedMesh != null
+                                && AssetDatabase.GetAssetPath(skinned.sharedMesh)
                                     == "Assets/Models/Characters/char_guest_scholar.fbx";
                 Check("网格引用 scholar FBX", rightFbx);
+                Check("模型带骨骼节点 Rig/Hips 与全部骨骼（含肘、膝）", model.transform.Find("Rig/Hips/Spine/Head") != null
+                                                          && model.transform.Find("Rig/Hips/Spine/Arm.L/Forearm.L") != null
+                                                          && model.transform.Find("Rig/Hips/Spine/Arm.R/Forearm.R") != null
+                                                          && model.transform.Find("Rig/Hips/Leg.L/Shin.L/Foot.L") != null
+                                                          && model.transform.Find("Rig/Hips/Leg.R/Shin.R/Foot.R") != null);
+                CharacterAnim anim = model.GetComponent<CharacterAnim>();
+                Check("模型挂 CharacterAnim 并认出骨骼", anim != null && anim.HasSkeleton);
                 Check("模型不带碰撞体", model.GetComponentsInChildren<Collider>(true).Length == 0);
                 Check("模型在 Ignore Raycast 层", AllLayer(model.transform, 2));
 
@@ -187,7 +195,19 @@ public static class InnCharacterSelfTest
                     && root.transform.Find("TagMarker").GetComponent<Renderer>() != null);
 
                 applyPose.Invoke(guest, new object[] { InnGuestPose.Walk, 0.1f });
-                Check("走路姿态让模型上下起伏", model != null && model.localPosition.y > 0.01f);
+                // 有骨骼动画的模型：走路摆腿摆臂交给 Animator（Walk），整件不再上下摇摆
+                CharacterAnim walkAnim = model != null ? model.GetComponent<CharacterAnim>() : null;
+                Check("走路姿态：骨骼动画接管，整件归零不摇摆",
+                    walkAnim != null && walkAnim.HasSkeleton && model.localPosition.sqrMagnitude < 1e-6f
+                    && Quaternion.Angle(model.localRotation, Quaternion.identity) < 0.01f);
+                applyPose.Invoke(guest, new object[] { InnGuestPose.EatSit, 0.1f });
+                Check("坐吃姿态：骨骼动画接管为 SitEat 且整件不歪",
+                    walkAnim != null && walkAnim.Action == CharacterAction.SitEat
+                    && model.localPosition.sqrMagnitude < 1e-6f
+                    && Quaternion.Angle(model.localRotation, Quaternion.identity) < 0.01f);
+                applyPose.Invoke(guest, new object[] { InnGuestPose.Sit, 0.1f });
+                Check("坐等姿态：骨骼动画切 Sit",
+                    walkAnim != null && walkAnim.Action == CharacterAction.Sit);
                 applyPose.Invoke(guest, new object[] { InnGuestPose.Lie, 0.1f });
                 Check("躺姿把模型放平到床垫高度",
                     model != null
@@ -239,6 +259,9 @@ public static class InnCharacterSelfTest
             Check("厨子实体挂上角色", actor.role == InnStaffRole.Cook && actor.Model != null);
             Check("厨子模型引用 char_staff_cook.fbx", MeshPath(actor.Model) == "Assets/Models/Characters/char_staff_cook.fbx");
             Check("厨子实体有渲染器", actor.Renderers != null && actor.Renderers.Length >= 1);
+            actor.SetAction(CharacterAction.Cook);
+            Check("厨子切做菜动作", actor.Model.GetComponent<CharacterAnim>().Action == CharacterAction.Cook);
+            actor.SetAction(CharacterAction.Idle);
 
             actor.SetStation(new Vector3(1f, 0.02f, 3f), Quaternion.Euler(0f, 90f, 0f));
             Check("员工站位可设置", (actor.transform.position - new Vector3(1f, 0.02f, 3f)).sqrMagnitude < 1e-6f
@@ -251,8 +274,11 @@ public static class InnCharacterSelfTest
 
             Vector3 before = actor.Model.localPosition;
             actor.Animate(0.4f, 2f, 0.05f);
-            Check("员工微动只改模型局部高度", actor.Model.localPosition.y > before.y
-                                              && Mathf.Abs(actor.Model.localPosition.x - before.x) < 1e-6f);
+            // 有骨骼动画的员工：站姿呼吸交给 Idle 动画，整件不再额外起伏（胶囊占位才走旧微动）
+            CharacterAnim staffAnim = actor.Model.GetComponent<CharacterAnim>();
+            Check("员工微动：骨骼动画接管，整件不额外起伏",
+                staffAnim != null && staffAnim.HasSkeleton
+                && Mathf.Abs(actor.Model.localPosition.y - before.y) < 1e-6f);
 
             actor.Configure(InnStaffRole.Steward);
             Check("换岗换模型到 char_staff_steward.fbx",
@@ -267,10 +293,39 @@ public static class InnCharacterSelfTest
             }
             Check("换岗不重复挂模型", modelCount == 1);
             Check("换岗后角色同步", actor.role == InnStaffRole.Steward);
+
+            CharacterAnim stewardAnim = actor.Model.GetComponent<CharacterAnim>();
+            actor.SetAction(CharacterAction.PourTea);
+            Check("掌柜可切倒茶动作 PourTea", stewardAnim != null && stewardAnim.Action == CharacterAction.PourTea);
+            actor.SetAction(CharacterAction.PourWater);
+            Check("员工可切倒水动作 PourWater", stewardAnim != null && stewardAnim.Action == CharacterAction.PourWater);
+            actor.SetAction(CharacterAction.Bow);
+            Check("员工可切作揖动作 Bow", stewardAnim != null && stewardAnim.Action == CharacterAction.Bow);
+            actor.SetAction(CharacterAction.Wipe);
+            Check("员工可切擦桌动作 Wipe", stewardAnim != null && stewardAnim.Action == CharacterAction.Wipe);
+            actor.SetAction(CharacterAction.Idle);
         }
         finally
         {
             Object.DestroyImmediate(root);
+        }
+    }
+
+    /// <summary>动作表对齐：CharacterAction 枚举序 = CharacterAnimationSetup.ActionNames 序（= controller 的 Action 参数值），
+    /// 且每个动作的共享 clip 资产（Assets/Animations/Character&lt;动作&gt;.anim）存在、时长 &gt;0.5s。</summary>
+    private static void CheckAnimationClips()
+    {
+        System.Array values = System.Enum.GetValues(typeof(CharacterAction));
+        Check("动作枚举数量与动画表一致", values.Length == 12
+                                             && CharacterAnimationSetup.ActionNames.Length == values.Length);
+        for (int i = 0; i < values.Length; i++)
+        {
+            string name = values.GetValue(i).ToString();
+            AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(CharacterAnimationSetup.ClipPath(name));
+            bool ok = i < CharacterAnimationSetup.ActionNames.Length
+                      && CharacterAnimationSetup.ActionNames[i] == name
+                      && clip != null && clip.length > 0.5f;
+            Check($"动作 {name} 枚举序 / 动画表序 / clip 资产一致", ok);
         }
     }
 
@@ -362,6 +417,12 @@ public static class InnCharacterSelfTest
         if (model == null)
         {
             return null;
+        }
+
+        SkinnedMeshRenderer skinned = model.GetComponentInChildren<SkinnedMeshRenderer>(true);
+        if (skinned != null && skinned.sharedMesh != null)
+        {
+            return AssetDatabase.GetAssetPath(skinned.sharedMesh);
         }
 
         MeshFilter filter = model.GetComponentInChildren<MeshFilter>(true);

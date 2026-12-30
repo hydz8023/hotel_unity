@@ -16,6 +16,8 @@ public class InnStaffActor : MonoBehaviour
     public Renderer[] Renderers { get; private set; }
 
     private Vector3 modelRestLocal;
+    private CharacterAnim characterAnim;
+    private CharacterAction action = CharacterAction.Idle;
 
     /// <summary>按岗位挂模型（重复调用会换模型）。层统一设为 Ignore Raycast（2），不挡家具/客人射线。</summary>
     public void Configure(InnStaffRole staffRole)
@@ -38,6 +40,12 @@ public class InnStaffActor : MonoBehaviour
 
         GameObject visual = CharacterVisuals.Attach(transform, CharacterVisuals.StaffModelId(staffRole), "Model");
         Model = visual != null ? visual.transform : null;
+        characterAnim = visual != null ? visual.GetComponent<CharacterAnim>() : null;
+        if (characterAnim != null)
+        {
+            characterAnim.SetAction(action);
+        }
+
         modelRestLocal = Vector3.zero;
         if (Model != null)
         {
@@ -53,7 +61,10 @@ public class InnStaffActor : MonoBehaviour
         transform.SetPositionAndRotation(worldPosition, worldRotation);
     }
 
-    /// <summary>站姿微动：轻微上下起伏（幅度按米算），不碰根节点位置。</summary>
+    /// <summary>
+    /// 站姿微动：轻微上下起伏（幅度按米算），不碰根节点位置。
+    /// 带骨骼动画的员工（厨子忙时颠勺 / 说书人开讲）由 Idle 动画的呼吸承担，整件不再额外起伏；只有胶囊占位才用。
+    /// </summary>
     public void Animate(float time, float frequency, float amplitude)
     {
         if (Model == null)
@@ -61,9 +72,32 @@ public class InnStaffActor : MonoBehaviour
             return;
         }
 
+        if (characterAnim != null && characterAnim.HasSkeleton)
+        {
+            return;
+        }
+
         Vector3 p = modelRestLocal;
         p.y += Mathf.Abs(Mathf.Sin(time * frequency)) * amplitude;
         Model.localPosition = p;
+    }
+
+    /// <summary>
+    /// 岗位动作：厨子忙时播颠勺（CharacterAction.Cook），其余默认 Idle。
+    /// 由 InnStaffPresence 按在岗 / 忙闲每帧调；换岗换模型后沿用同一个动作。
+    /// </summary>
+    public void SetAction(CharacterAction value)
+    {
+        if (action == value)
+        {
+            return;
+        }
+
+        action = value;
+        if (characterAnim != null)
+        {
+            characterAnim.SetAction(value);
+        }
     }
 
     public void SetVisible(bool visible)

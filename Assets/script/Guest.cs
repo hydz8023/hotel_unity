@@ -98,10 +98,12 @@ public class Guest : MonoBehaviour
     private Vector3 leaveSettleFrom;
     private Vector3 leaveSettleTo;
     private bool lyingVisual;
+    private bool climbVisual;
 
     // ── 第 22 周：程序化动作（姿态采样驱动整个人物模型）──
     /// <summary>当前客型挂的人物模型根（char_guest_&lt;客型&gt;；池化复用换客型时替换）。</summary>
     private Transform modelTransform;
+    private CharacterAnim characterAnim;
     private string visualTypeId;
     private Renderer markerRenderer;   // 脚下需求标签色环（模型本体保持调色板配色，不再整身染色）
     private float stateElapsed;
@@ -275,13 +277,14 @@ public class Guest : MonoBehaviour
     {
         walkElapsed += Time.deltaTime;
         stateElapsed += Time.deltaTime;
-        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        ApplyWalkPose(stateElapsed);
         PlayFootsteps();
 
         float t = Mathf.Clamp01(walkElapsed / walkDuration);
         float eased = t * t * (3f - 2f * t);
         Vector3 pos = Vector3.Lerp(spawnPosition, waitPosition, eased);
-        pos.y = Mathf.Abs(Mathf.Sin((walkElapsed + bobSeed) * 8f)) * 0.05f;
+        // 有骨骼动画时起伏由 Hips 骨骼做，整件不再蹦；胶囊占位仍用原来的弹跳兜底
+        pos.y = HasSkeletalAnimation ? 0f : Mathf.Abs(Mathf.Sin((walkElapsed + bobSeed) * 8f)) * 0.05f;
         transform.position = pos;
 
         if (t >= 1f)
@@ -330,11 +333,81 @@ public class Guest : MonoBehaviour
             sit ? Mathf.Max(0f, stateElapsed - InnGuestMotion.SitAfterSeconds) : stateElapsed);
     }
 
-    /// <summary>把纯函数姿态换算成人物模型的位移/倾角（单网格模型无骨骼，整件位移 + 微倾）。</summary>
+    /// <summary>离场步频比进门快一点（动画倍速，1 = 0.8 秒一个步态周期）。</summary>
+    private const float LeaveWalkSpeed = 1.35f;
+
+    /// <summary>这套视觉是否带骨骼动画（FBX 人物模型为 true；缺模型的胶囊占位为 false）。</summary>
+    private bool HasSkeletalAnimation
+    {
+        get { return characterAnim != null && characterAnim.HasSkeleton; }
+    }
+
+    /// <summary>靠楼梯口多近开始播上楼动画（米，按水平距离算）。</summary>
+    private const float ClimbPromptDistance = 1.6f;
+
+    /// <summary>走路的姿态入口：在往楼梯口走 / 上楼楼梯口附近时挑 Climb，否则 Walk（见 UpdateClimbVisual）。</summary>
+    private void ApplyWalkPose(float elapsed)
+    {
+        UpdateClimbVisual();
+        ApplyPoseInternal(InnGuestPose.Walk, elapsed, climbVisual);
+    }
+
+    /// <summary>
+    /// 是否该播上楼动画：上楼进店时在大堂靠近楼梯口（enterViaStairs && enterPhase == 0），
+    /// 或离店时在二楼靠近楼梯口（leavePhase == 1）。楼梯是传送上下楼的，没真实台阶，靠这段表现补。
+    /// </summary>
+    private void UpdateClimbVisual()
+    {
+        climbVisual = false;
+        if (director == null)
+        {
+            return;
+        }
+
+        if (state == State.Entering && enterViaStairs && enterPhase == 0)
+        {
+            if (director.TryGetStairWorldPosition(InnZoneId.Hall, out Vector3 hallStair))
+            {
+                climbVisual = FlatDistance(transform.position, hallStair) <= ClimbPromptDistance;
+            }
+        }
+        else if (state == State.Leaving && leavePhase == 1 && zone == (int)InnZoneId.SecondFloor)
+        {
+            if (director.TryGetStairWorldPosition(InnZoneId.SecondFloor, out Vector3 upperStair))
+            {
+                climbVisual = FlatDistance(transform.position, upperStair) <= ClimbPromptDistance;
+            }
+        }
+    }
+
+    private static float FlatDistance(Vector3 a, Vector3 b)
+    {
+        float dx = a.x - b.x;
+        float dz = a.z - b.z;
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    /// <summary>
+    /// 把纯函数姿态换算成人物模型的位移/倾角。
+    /// 带骨骼的模型：走路 / 离场 / 上楼 / 坐 / 坐吃 / 吃由 Animator 播对应动作（摆腿摆臂、坐姿由骨骼负责，
+    /// 整件只跟位置），站 / 站吃仍走整件位移 + 微倾；无骨骼占位（胶囊）走原来的整件摇摆兜底。
+    /// </summary>
     private void ApplyPose(InnGuestPose pose, float elapsed)
     {
+        ApplyPoseInternal(pose, elapsed, false);
+    }
+
+    private void ApplyPoseInternal(InnGuestPose pose, float elapsed, bool climb)
+    {
+        bool skeletal = HasSkeletalAnimation;
+
         if (pose == InnGuestPose.Lie)
         {
+            if (skeletal)
+            {
+                characterAnim.SetAction(CharacterAction.Idle);
+            }
+
             ApplyLyingVisual();
             return;
         }
@@ -347,6 +420,41 @@ public class Guest : MonoBehaviour
         if (modelTransform == null)
         {
             return;
+        }
+
+        if (skeletal)
+        {
+            switch (pose)
+            {
+                case InnGuestPose.Walk:
+                case InnGuestPose.Leave:
+                    if (climb)
+                    {
+                        characterAnim.SetAction(CharacterAction.Climb);
+                    }
+                    else
+                    {
+                        characterAnim.SetAction(CharacterAction.Walk,
+                            pose == InnGuestPose.Leave ? LeaveWalkSpeed : 1f);
+                    }
+
+                    modelTransform.localPosition = Vector3.zero;
+                    modelTransform.localRotation = Quaternion.identity;
+                    return;
+                case InnGuestPose.Sit:
+                    characterAnim.SetAction(CharacterAction.Sit);
+                    modelTransform.localPosition = Vector3.zero;
+                    modelTransform.localRotation = Quaternion.identity;
+                    return;
+                case InnGuestPose.EatSit:
+                    characterAnim.SetAction(CharacterAction.SitEat);
+                    modelTransform.localPosition = Vector3.zero;
+                    modelTransform.localRotation = Quaternion.identity;
+                    return;
+                default:
+                    characterAnim.SetAction(CharacterAction.Idle);
+                    break;
+            }
         }
 
         InnGuestPoseSample sample = InnGuestMotion.Sample(pose, elapsed);
@@ -773,7 +881,7 @@ public class Guest : MonoBehaviour
         float dt = Time.deltaTime;
         enterElapsed += dt;
         stateElapsed += dt;
-        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        ApplyWalkPose(stateElapsed);
         PlayFootsteps();
 
         // 朝向交给 NavMeshAgent（updateRotation 默认开），这里只按节拍看有没有在挪
@@ -1025,7 +1133,7 @@ public class Guest : MonoBehaviour
             leaveSettleElapsed += dt;
             float k = Mathf.Clamp01(leaveSettleElapsed / InnGuestIndoorRules.SettleSeconds);
             transform.position = Vector3.Lerp(leaveSettleFrom, leaveSettleTo, k);
-            ApplyPose(InnGuestPose.Walk, stateElapsed);
+            ApplyWalkPose(stateElapsed);
             if (k >= 1f)
             {
                 transform.position = leaveSettleTo;
@@ -1038,7 +1146,7 @@ public class Guest : MonoBehaviour
             return;
         }
 
-        ApplyPose(InnGuestPose.Walk, stateElapsed);
+        ApplyWalkPose(stateElapsed);
         PlayFootsteps();
 
         leaveCheckTimer -= dt;
@@ -1528,6 +1636,7 @@ public class Guest : MonoBehaviour
         colliders = new Collider[] { box };
         renderers = new Renderer[] { markerRenderer };
         modelTransform = null;
+        characterAnim = null;
         visualTypeId = null;
     }
 
@@ -1550,6 +1659,7 @@ public class Guest : MonoBehaviour
             visualTypeId = wanted;
             GameObject model = CharacterVisuals.Attach(transform, wanted, "Model");
             modelTransform = model != null ? model.transform : null;
+            characterAnim = model != null ? model.GetComponent<CharacterAnim>() : null;
             if (modelTransform != null)
             {
                 modelTransform.localPosition = Vector3.zero;

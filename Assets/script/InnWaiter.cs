@@ -102,6 +102,12 @@ public class InnWaiter : MonoBehaviour
     private Renderer[] renderers;
     private Renderer markerRenderer;
     private MaterialPropertyBlock propertyBlock;
+    private CharacterAnim characterAnim;
+    private Vector3 lastAnimPos;
+    private float serveVisualUntil;
+
+    /// <summary>上菜动作播一轮的时长（= Blender 里 Serve 1.2s 一个循环，只影响表现）。</summary>
+    private const float ServeVisualSeconds = 1.2f;
 
     private readonly List<Guest> targets = new List<Guest>();
     private readonly List<Vector3> targetPositions = new List<Vector3>();
@@ -224,6 +230,33 @@ public class InnWaiter : MonoBehaviour
         }
 
         Step();
+        UpdateWalkAnimation();
+    }
+
+    /// <summary>
+    /// 动作切换（骨骼动画）：到桌上完菜先播一轮「上菜」Serve；
+    /// 其余按真实位移切——走动用端托盘的 Carry，站着 Idle。兜底模式下 IsWalking() 恒为 true，
+    /// 不能拿它当动画开关，否则站着也一直迈腿。
+    /// </summary>
+    private void UpdateWalkAnimation()
+    {
+        if (characterAnim == null)
+        {
+            return;
+        }
+
+        if (Time.time < serveVisualUntil)
+        {
+            characterAnim.SetAction(CharacterAction.Serve);
+            lastAnimPos = transform.position;
+            return;
+        }
+
+        bool moving = agent != null && agent.isOnNavMesh
+            ? agent.velocity.sqrMagnitude > 0.04f
+            : (transform.position - lastAnimPos).sqrMagnitude > 0.000001f;
+        characterAnim.SetAction(moving ? CharacterAction.Carry : CharacterAction.Idle);
+        lastAnimPos = transform.position;
     }
 
     // ── 招聘 / 解雇 ──────────────────────────────────────
@@ -599,6 +632,11 @@ public class InnWaiter : MonoBehaviour
                 escortGuest = guest;
                 escortUntil = Time.time + EscortSeconds;
             }
+            else
+            {
+                // 原地吃完的客人：跑堂先做一轮「上菜」递盘动作再走
+                serveVisualUntil = Time.time + ServeVisualSeconds;
+            }
 
             return;
         }
@@ -820,6 +858,7 @@ public class InnWaiter : MonoBehaviour
 
         // 店小二真实模型（char_staff_waiter，白衣蓝围腰 + 肩毛巾 + 托盘）
         GameObject model = CharacterVisuals.Attach(transform, CharacterVisuals.StaffModelId(InnStaffRole.Waiter), "Model");
+        characterAnim = model != null ? model.GetComponent<CharacterAnim>() : null;
 
         // 脚下状态环：待客=蓝、接客=金、歇脚=灰（改色只染色环，模型保持调色板配色）
         GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);

@@ -8,10 +8,15 @@ using UnityEngine;
 ///
 /// 只做表现：不改雇佣状态、不扣钱、不参与经营判定。大堂 + 后院同屏永显，
 /// 这四岗都只站大堂或后院，所以不需要按当前分区隐藏。
+/// 骨骼动作：厨子有活 Cook / 闲 Idle；掌柜定时播一轮 PourTea 倒茶；说书人、护院 Idle。
 /// </summary>
 public class InnStaffPresence : MonoBehaviour
 {
     private const float StationRefreshSeconds = 0.5f;
+
+    /// <summary>掌柜闲时斟茶：每 14 秒里前 2.4 秒播 PourTea（动作本身 1.6s 一个循环 ≈ 一轮半），其余 Idle。</summary>
+    private const float StewardTeaPeriod = 14f;
+    private const float StewardTeaSeconds = 2.4f;
 
     public static InnStaffPresence Instance { get; private set; }
 
@@ -125,8 +130,19 @@ public class InnStaffPresence : MonoBehaviour
             if (slot.role == InnStaffRole.Cook)
             {
                 bool busy = director.Kitchen != null && !director.Kitchen.IsEmpty;
+                // 有骨骼动画的厨子忙时播「颠勺」Cook，闲着回 Idle；下面 freq/amplitude 只给胶囊占位兜底
+                slot.actor.SetAction(busy ? CharacterAction.Cook : CharacterAction.Idle);
                 frequency = busy ? 7.5f : 1.6f;
                 amplitude = busy ? 0.025f : 0.008f;
+            }
+            else if (slot.role == InnStaffRole.Steward)
+            {
+                // 掌柜在柜台后闲时倒茶待客（骨骼动画 PourTea，按 seed 错开相位）；下面 freq/amplitude 只给胶囊占位兜底
+                float phase = Mathf.Repeat(now + slot.seed * 3.1f, StewardTeaPeriod);
+                bool pouring = phase < StewardTeaSeconds;
+                slot.actor.SetAction(pouring ? CharacterAction.PourTea : CharacterAction.Idle);
+                frequency = pouring ? 2.0f : 1.6f;
+                amplitude = pouring ? 0.012f : 0.008f;
             }
             else if (slot.role == InnStaffRole.Storyteller)
             {

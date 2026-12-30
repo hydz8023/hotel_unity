@@ -3,7 +3,9 @@ using UnityEngine;
 
 /// <summary>
 /// Blender 导出人物模型（Assets/Models/Characters/*.fbx）的导入设置：
-/// - 关掉动画 / 相机 / 灯光，只留网格；
+/// - 只留网格 + 骨架 + 动画，关掉相机 / 灯光 / 混合形状；
+/// - rig = Generic（无 Avatar 也能按骨骼路径播），动画 take 按名字改成
+///   Walk / Idle / Climb / Carry / Serve / Cook / Sit / SitEat / PourTea / PourWater / Bow / Wipe 并设循环；
 /// - 材质按名字映射回人物调色板 Assets/Materials/Characters/&lt;颜色&gt;.mat
 ///   （Blender 脚本里材质名就是调色板键，如 skin / cloth_blue / leather），
 ///   进 Unity 不需要重新配材质，改色只改项目材质。
@@ -23,7 +25,9 @@ public class CharacterModelPostprocessor : AssetPostprocessor
         ModelImporter importer = (ModelImporter)assetImporter;
         importer.globalScale = 1f;
         importer.useFileScale = true;
-        importer.importAnimation = false;
+        importer.importAnimation = true;
+        importer.animationType = ModelImporterAnimationType.Generic;
+        importer.avatarSetup = ModelImporterAvatarSetup.NoAvatar;
         importer.importCameras = false;
         importer.importLights = false;
         importer.importBlendShapes = false;
@@ -31,6 +35,71 @@ public class CharacterModelPostprocessor : AssetPostprocessor
         importer.importNormals = ModelImporterNormals.Import;
         importer.meshCompression = ModelImporterMeshCompression.Off;
         importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+    }
+
+    /// <summary>动画面解析在 OnPreprocessAnimation 阶段才就绪：把 Blender 的 take 统一改名并设循环。</summary>
+    private void OnPreprocessAnimation()
+    {
+        if (!assetPath.StartsWith(ModelFolder) || !assetPath.EndsWith(".fbx"))
+        {
+            return;
+        }
+
+        ModelImporter importer = (ModelImporter)assetImporter;
+        ModelImporterClipAnimation[] clips = importer.defaultClipAnimations;
+        if (clips == null || clips.Length == 0)
+        {
+            return;
+        }
+
+        bool changed = false;
+        for (int i = 0; i < clips.Length; i++)
+        {
+            ModelImporterClipAnimation clip = clips[i];
+            string key = (clip.name + "|" + clip.takeName).ToLowerInvariant();
+            string mapped = MapClipName(key);
+            if (mapped != null)
+            {
+                clip.name = mapped;
+                clip.loopTime = true;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            importer.clipAnimations = clips;
+        }
+    }
+
+    /// <summary>Blender 的 take 名 → 统一 clip 名（"siteat" 必须先于 "sit" 判断）。</summary>
+    private static readonly string[][] ClipNameMap =
+    {
+        new[] { "siteat", "SitEat" },
+        new[] { "pourwater", "PourWater" },
+        new[] { "pourtea", "PourTea" },
+        new[] { "climb", "Climb" },
+        new[] { "carry", "Carry" },
+        new[] { "serve", "Serve" },
+        new[] { "cook", "Cook" },
+        new[] { "bow", "Bow" },
+        new[] { "wipe", "Wipe" },
+        new[] { "sit", "Sit" },
+        new[] { "walk", "Walk" },
+        new[] { "idle", "Idle" },
+    };
+
+    private static string MapClipName(string key)
+    {
+        for (int i = 0; i < ClipNameMap.Length; i++)
+        {
+            if (key.Contains(ClipNameMap[i][0]))
+            {
+                return ClipNameMap[i][1];
+            }
+        }
+
+        return null;
     }
 
     private Material OnAssignMaterialModel(Material material, Renderer renderer)
